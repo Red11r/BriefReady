@@ -347,4 +347,43 @@ describe('maskPii', () => {
       'Use rohan.demo@example.com',
     );
   });
+
+  it('excludes URLs from phone/email masking when maskUrls is false, guards ID/budget numbers, avoids placeholder collisions, and restores labels/titles', () => {
+    const raw =
+      'API: https://api.acme.com/v1/org/9876543210/info Order 9876543210 SKU: 9876543210 budget 9876543210/month. ' +
+      'Existing [EMAIL_1] token. Real: user@example.com';
+    const res = maskPii(raw, { maskUrls: false });
+
+    expect(res.maskedText).toContain('https://api.acme.com/v1/org/9876543210/info');
+    expect(res.maskedText).toContain('Order 9876543210');
+    expect(res.maskedText).toContain('SKU: 9876543210');
+    expect(res.maskedText).toContain('budget 9876543210/month');
+    expect(res.maskedText).toContain('Existing [EMAIL_1] token.');
+    expect(res.counts.phone).toBe(0);
+    expect(res.counts.email).toBe(1);
+    expect(res.piiEntries[0].placeholder).toBe('[EMAIL_2]');
+    expect(restorePlaceholders(res.maskedText, res.piiEntries)).toBe(raw);
+
+    const analysis: BriefAnalysis = {
+      isProjectRequest: true,
+      detectedProjectType: 'website',
+      spans: [],
+      ambiguousItems: [],
+      missingItems: [
+        { id: 'm1', field: 'budget', label: 'Budget for [EMAIL_2]', reason: 'Missing', severity: 'blocker' },
+      ],
+      fields: [
+        { id: 'f1', key: 'constraints', label: 'Owner [EMAIL_2]', value: 'Yes', origin: 'quote', spanIds: [] },
+      ],
+      checklist: [],
+      questions: [],
+      conflicts: [
+        { id: 'cf1', type: 'other', title: 'Mismatch for [EMAIL_2]', summary: 'Check', rawClaims: [], severity: 'warning' },
+      ],
+    };
+    const remapped = remapAnalysisToOriginal(analysis, res.piiEntries);
+    expect(remapped.missingItems[0].label).toBe('Budget for user@example.com');
+    expect(remapped.fields[0].label).toBe('Owner user@example.com');
+    expect(remapped.conflicts[0].title).toBe('Mismatch for user@example.com');
+  });
 });

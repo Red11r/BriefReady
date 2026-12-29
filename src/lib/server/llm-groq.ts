@@ -15,6 +15,11 @@ import {
   type PhaseBQuestions,
 } from '../contracts';
 import { LlmProviderError } from './env';
+import {
+  createLinkedController,
+  mapHttpStatusError,
+  parseStructuredJson,
+} from './llm-shared';
 
 const GROQ_BASE_URL = 'https://api.groq.com/openai/v1';
 // Stay under Groq's 1,000 OTPM cap on `qwen/qwen3.8-27b` fallback requests.
@@ -27,7 +32,7 @@ export interface GroqPhaseAInput {
   systemPrompt: string;
   userMessage: string;
   model: string;
-  reasoningEffort: GroqReasoningEffort;
+  reasoningEffort?: GroqReasoningEffort;
   timeoutMs: number;
   signal?: AbortSignal;
   apiKey?: string | null;
@@ -40,47 +45,6 @@ export interface GroqPhaseBInput {
   timeoutMs: number;
   signal?: AbortSignal;
   apiKey?: string | null;
-}
-
-function createLinkedController(
-  timeoutMs: number,
-  externalSignal?: AbortSignal,
-): {
-  controller: AbortController;
-  didTimeout: () => boolean;
-  cleanup: () => void;
-} {
-  const controller = new AbortController();
-  let timedOut = false;
-
-  const safeMs = Math.max(1, Math.floor(timeoutMs));
-  const timer = setTimeout(() => {
-    timedOut = true;
-    controller.abort();
-  }, safeMs);
-
-  const onExternalAbort = (): void => {
-    controller.abort();
-  };
-
-  if (externalSignal) {
-    if (externalSignal.aborted) {
-      controller.abort();
-    } else {
-      externalSignal.addEventListener('abort', onExternalAbort, { once: true });
-    }
-  }
-
-  return {
-    controller,
-    didTimeout: () => timedOut,
-    cleanup: () => {
-      clearTimeout(timer);
-      if (externalSignal) {
-        externalSignal.removeEventListener('abort', onExternalAbort);
-      }
-    },
-  };
 }
 
 function mapGroqError(
@@ -114,42 +78,7 @@ function mapGroqError(
 
   if (err instanceof OpenAI.APIError) {
     const status = typeof err.status === 'number' ? err.status : null;
-    if (status === 429) {
-      return new LlmProviderError({
-        provider: 'groq',
-        kind: 'rate_limit',
-        retryable: true,
-        status,
-        message: 'Groq rate limit reached.',
-      });
-    }
-    if (status !== null && status >= 500) {
-      return new LlmProviderError({
-        provider: 'groq',
-        kind: 'server_error',
-        retryable: true,
-        status,
-        message: `Groq service error (HTTP ${status}).`,
-      });
-    }
-    if (status === 401 || status === 403) {
-      return new LlmProviderError({
-        provider: 'groq',
-        kind: 'server_error',
-        retryable: false,
-        status,
-        message: 'Groq authentication failed.',
-      });
-    }
-    return new LlmProviderError({
-      provider: 'groq',
-      kind: 'server_error',
-      retryable: false,
-      status,
-      message: status
-        ? `Groq request failed (HTTP ${status}).`
-        : 'Groq request failed.',
-    });
+    return mapHttpStatusError('groq', 'Groq', status);
   }
 
   if (err instanceof Error && err.name === 'AbortError') {
@@ -237,42 +166,32 @@ async function runGroqStructured<T>(options: {
       { signal: controller.signal, timeout: safeTimeoutMs },
     );
 
-    const content = completion.choices[0]?.message?.content;
-    if (typeof content !== 'string' || content.trim().length === 0) {
+    const choice = completion.choices[0];
+    if (choice?.message?.refusal) {
       throw new LlmProviderError({
         provider: 'groq',
         kind: 'bad_output',
         retryable: true,
         status: null,
-        message: 'Groq returned an empty response.',
+        message: 'Groq refused the request.',
       });
     }
-
-    let parsedJson: unknown;
-    try {
-      parsedJson = JSON.parse(content);
-    } catch {
+    if (choice?.finish_reason === 'length') {
       throw new LlmProviderError({
         provider: 'groq',
         kind: 'bad_output',
         retryable: true,
         status: null,
-        message: 'Groq returned invalid JSON.',
+        message: 'Groq response was truncated.',
       });
     }
 
-    const validated = options.schema.safeParse(parsedJson);
-    if (!validated.success) {
-      throw new LlmProviderError({
-        provider: 'groq',
-        kind: 'bad_output',
-        retryable: true,
-        status: null,
-        message: 'Groq response did not match the expected schema.',
-      });
-    }
-
-    return validated.data;
+    return parseStructuredJson(
+      'groq',
+      'Groq',
+      choice?.message?.content,
+      options.schema,
+    );
   } catch (err) {
     throw mapGroqError(err, didTimeout(), Boolean(options.signal?.aborted));
   } finally {
@@ -286,13 +205,16 @@ async function runGroqStructured<T>(options: {
 export function callGroqPhaseA(
   input: GroqPhaseAInput,
 ): Promise<PhaseAExtraction> {
+  const reasoningEffort: GroqReasoningEffort = input.model.includes('gpt-oss')
+    ? 'low'
+    : 'none';
   return runGroqStructured({
     schemaName: 'briefready_phase_a_extraction',
     schema: PhaseAExtractionSchema,
     systemPrompt: input.systemPrompt,
     userMessage: input.userMessage,
     model: input.model,
-    reasoningEffort: input.reasoningEffort,
+    reasoningEffort,
     timeoutMs: input.timeoutMs,
     signal: input.signal,
     apiKey: input.apiKey,

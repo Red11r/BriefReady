@@ -321,6 +321,53 @@ describe('verifyExtraction', () => {
     expect(verificationMeta.totalSpans).toBe(40);
     expect(verificationMeta.durationMs).toBeLessThan(50);
   });
+
+  it('downgrades partial unverified spanIds, dedups span IDs, clamps ai_suggestion, checks empty quote fields, and clears bad conflict spanIds', () => {
+    const text = 'Need a website with Razorpay checkout.';
+    const { analysis, verificationMeta } = verifyExtraction(
+      emptyExtraction({
+        spans: [
+          { id: 'sp', quote: 'website', offsetHint: 0, kind: 'fact', linkedItemIds: ['f-mix'] },
+          { id: 'sp', quote: 'Razorpay checkout', offsetHint: 20, kind: 'fact', linkedItemIds: [] },
+          { id: 'sp-bad', quote: 'cryptocurrency wallet', offsetHint: null, kind: 'fact', linkedItemIds: ['f-mix', 'c-mix'] },
+        ],
+        fields: [
+          { id: 'f-mix', key: 'goal', label: 'Goal', value: 'Web + crypto', origin: 'quote', spanIds: ['sp', 'sp-bad'] },
+          { id: 'f-blank', key: 'budget', label: 'Budget', value: '   ', origin: 'quote', spanIds: ['sp'] },
+        ],
+        checklist: [
+          { id: 'c-mix', label: 'Crypto', category: 'Scope', origin: 'quote', spanIds: ['sp', 'sp-bad'], status: 'confirmed' },
+          { id: 'c-ai', label: 'Blog', category: 'Scope', origin: 'ai_suggestion', spanIds: [], status: 'confirmed' },
+        ],
+        conflicts: [
+          {
+            id: 'cf-1',
+            type: 'budget_vs_scope',
+            title: 'Clash',
+            summary: 'Check claim',
+            rawClaims: [
+              { claim: 'website', spanId: 'sp' },
+              { claim: 'crypto', spanId: 'sp-bad' },
+              { claim: 'ghost', spanId: 'does-not-exist' },
+            ],
+            severity: 'blocker',
+          },
+        ],
+      }),
+      text,
+    );
+
+    expect(analysis.spans.map((s) => s.id)).toEqual(['sp', 'sp-2', 'sp-bad']);
+    expect(analysis.fields.find((f) => f.id === 'f-mix')?.origin).toBe('needs_review');
+    expect(analysis.fields.find((f) => f.id === 'f-blank')?.origin).toBe('needs_review');
+    expect(analysis.checklist.find((c) => c.id === 'c-mix')?.origin).toBe('needs_review');
+    expect(analysis.checklist.find((c) => c.id === 'c-mix')?.status).toBe('needs_review');
+    expect(analysis.checklist.find((c) => c.id === 'c-ai')?.status).toBe('tbc');
+    expect(analysis.conflicts[0].rawClaims.map((rc) => rc.spanId)).toEqual(['sp', null, null]);
+    expect(verificationMeta.downgradedItemIds).toEqual(
+      expect.arrayContaining(['f-mix', 'f-blank', 'c-mix']),
+    );
+  });
 });
 
 describe('buildRenderRuns', () => {

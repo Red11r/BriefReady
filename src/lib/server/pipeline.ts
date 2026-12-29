@@ -25,7 +25,8 @@ import {
 } from '@/lib/contracts';
 import { detectScopeClashes } from '@/lib/scope-clash';
 import { verifyExtraction } from '@/lib/verifier';
-import { getServerEnv, LlmProviderError, type ServerEnv } from './env';
+import { getServerEnv, LlmProviderError, type LlmProvider, type ServerEnv } from './env';
+import { callAdaptionPhaseA, callAdaptionPhaseB } from './llm-adaption';
 import { callGeminiPhaseA, callGeminiPhaseB } from './llm-gemini';
 import { callGroqPhaseA, callGroqPhaseB } from './llm-groq';
 import {
@@ -37,6 +38,7 @@ import {
 } from './prompts';
 
 const MIN_CANDIDATE_BUDGET_MS = 1_500;
+const PHASE_B_PRIMARY_CAP_MS = 4_500;
 
 export class PipelineError extends Error {
   readonly status: number;
@@ -53,30 +55,36 @@ export class PipelineError extends Error {
 export interface PipelineDeps {
   env?: ServerEnv;
   now?: () => number;
+  signal?: AbortSignal;
   callGroqPhaseA?: typeof callGroqPhaseA;
   callGroqPhaseB?: typeof callGroqPhaseB;
+  callAdaptionPhaseA?: typeof callAdaptionPhaseA;
+  callAdaptionPhaseB?: typeof callAdaptionPhaseB;
   callGeminiPhaseA?: typeof callGeminiPhaseA;
   callGeminiPhaseB?: typeof callGeminiPhaseB;
 }
 
-type PhaseACandidate = 'gemini' | 'groq-primary' | 'groq-fallback';
-type PhaseBCandidate = 'gemini' | 'groq-fallback';
+type PhaseACandidate =
+  | 'adaption-primary'
+  | 'adaption-fallback'
+  | 'gemini'
+  | 'groq-primary'
+  | 'groq-fallback';
+type PhaseBCandidate = 'adaption' | 'gemini' | 'groq-fallback';
 
-function pickMostInformativeError(
-  errors: readonly LlmProviderError[],
-): LlmProviderError | null {
-  if (errors.length === 0) return null;
-  for (let i = errors.length - 1; i >= 0; i--) {
-    if (errors[i].kind !== 'missing_key') {
-      return errors[i];
-    }
-  }
-  return errors[errors.length - 1];
+function makeCancelledPhaseAError(): PipelineError {
+  return new PipelineError(504, {
+    error: 'Analysis request was cancelled before completion.',
+    code: 'timeout',
+    retryable: true,
+    phase: 'phase_a',
+  });
 }
 
 function mapPhaseAFailure(errors: readonly LlmProviderError[]): PipelineError {
-  const last = pickMostInformativeError(errors);
-  if (!last || last.kind === 'missing_key') {
+  const realErrors = errors.filter((e) => e.kind !== 'missing_key');
+  const last = realErrors.length > 0 ? realErrors[realErrors.length - 1] : null;
+  if (!last) {
     return new PipelineError(503, {
       error: 'Analysis providers are currently unavailable. Please retry or continue with a manual brief.',
       code: 'provider_unavailable',
@@ -85,26 +93,28 @@ function mapPhaseAFailure(errors: readonly LlmProviderError[]): PipelineError {
     });
   }
 
+  const retryable = !realErrors.every((e) => !e.retryable);
+
   switch (last.kind) {
     case 'rate_limit':
       return new PipelineError(429, {
         error: 'Analysis service is temporarily rate-limited. Please retry in a moment.',
         code: 'rate_limited',
-        retryable: true,
+        retryable,
         phase: 'phase_a',
       });
     case 'timeout':
       return new PipelineError(504, {
         error: 'Analysis timed out before extraction finished. Please retry or shorten the brief.',
         code: 'timeout',
-        retryable: true,
+        retryable,
         phase: 'phase_a',
       });
     case 'bad_output':
       return new PipelineError(502, {
         error: 'The analysis model returned an unusable response. Please retry.',
         code: 'bad_output',
-        retryable: true,
+        retryable,
         phase: 'phase_a',
       });
     case 'server_error':
@@ -112,7 +122,7 @@ function mapPhaseAFailure(errors: readonly LlmProviderError[]): PipelineError {
       return new PipelineError(502, {
         error: 'Analysis provider failed while processing the brief. Please retry.',
         code: 'provider_unavailable',
-        retryable: true,
+        retryable,
         phase: 'phase_a',
       });
   }
@@ -120,7 +130,7 @@ function mapPhaseAFailure(errors: readonly LlmProviderError[]): PipelineError {
 
 function toProviderError(
   err: unknown,
-  provider: 'groq' | 'gemini',
+  provider: LlmProvider,
 ): LlmProviderError {
   if (err instanceof LlmProviderError) {
     return err;
@@ -239,6 +249,145 @@ function hasAnyGaps(input: {
   );
 }
 
+function makeUniqueId(rawId: string, used: Set<string>): string {
+  const base = rawId.trim();
+  if (!used.has(base)) {
+    used.add(base);
+    return base;
+  }
+  let suffix = 2;
+  while (used.has(`${base}-${suffix}`)) {
+    suffix++;
+  }
+  const unique = `${base}-${suffix}`;
+  used.add(unique);
+  return unique;
+}
+
+function normalizeIdList(ids: readonly string[]): string[] {
+  const out: string[] = [];
+  for (const raw of ids) {
+    const trimmed = raw.trim();
+    if (trimmed.length > 0) {
+      out.push(trimmed);
+    }
+  }
+  return out;
+}
+
+function normalizeNullableId(raw: string | null): string | null {
+  if (raw === null) return null;
+  const trimmed = raw.trim();
+  return trimmed.length > 0 ? trimmed : null;
+}
+
+/**
+ * Sanitize raw Phase A LLM output so empty strings or duplicate IDs cannot
+ * crash strict domain schema validation (`AnalyzeResponseSchema.parse()`).
+ * Preserves non-empty verbatim `quote` text intact for exact verification.
+ */
+function normalizePhaseAExtraction(
+  extraction: PhaseAExtraction,
+): PhaseAExtraction {
+  const usedSpanIds = new Set<string>();
+  const spans = extraction.spans
+    .filter((s) => s.id.trim().length > 0 && s.quote.trim().length > 0)
+    .map((s) => ({
+      ...s,
+      id: makeUniqueId(s.id, usedSpanIds),
+      offsetHint:
+        s.offsetHint !== null && Number.isFinite(s.offsetHint) && s.offsetHint >= 0
+          ? Math.floor(s.offsetHint)
+          : null,
+      linkedItemIds: normalizeIdList(s.linkedItemIds),
+    }));
+
+  const usedFieldIds = new Set<string>();
+  const fields = extraction.fields
+    .filter((f) => f.id.trim().length > 0 && f.label.trim().length > 0)
+    .map((f) => ({
+      ...f,
+      id: makeUniqueId(f.id, usedFieldIds),
+      label: f.label.trim(),
+      value: f.value !== null && f.value.trim().length === 0 ? null : f.value,
+      spanIds: normalizeIdList(f.spanIds),
+    }));
+
+  const usedChecklistIds = new Set<string>();
+  const checklist = extraction.checklist
+    .filter(
+      (c) =>
+        c.id.trim().length > 0 &&
+        c.label.trim().length > 0 &&
+        c.category.trim().length > 0,
+    )
+    .map((c) => ({
+      ...c,
+      id: makeUniqueId(c.id, usedChecklistIds),
+      label: c.label.trim(),
+      category: c.category.trim(),
+      spanIds: normalizeIdList(c.spanIds),
+    }));
+
+  const usedMissingIds = new Set<string>();
+  const missingItems = extraction.missingItems
+    .filter(
+      (m) =>
+        m.id.trim().length > 0 &&
+        m.field.trim().length > 0 &&
+        m.label.trim().length > 0,
+    )
+    .map((m) => ({
+      ...m,
+      id: makeUniqueId(m.id, usedMissingIds),
+      field: m.field.trim(),
+      label: m.label.trim(),
+      reason: m.reason.trim() || 'Not specified in the brief.',
+    }));
+
+  const usedAmbiguousIds = new Set<string>();
+  const ambiguousItems = extraction.ambiguousItems
+    .filter((a) => a.id.trim().length > 0 && a.term.trim().length > 0)
+    .map((a) => ({
+      ...a,
+      id: makeUniqueId(a.id, usedAmbiguousIds),
+      term: a.term.trim(),
+      reason: a.reason.trim() || 'Wording is ambiguous and needs clarification.',
+      spanId: normalizeNullableId(a.spanId),
+    }));
+
+  const usedConflictIds = new Set<string>();
+  const conflicts = extraction.conflicts
+    .filter(
+      (cf) =>
+        cf.id.trim().length > 0 &&
+        cf.title.trim().length > 0 &&
+        cf.summary.trim().length > 0,
+    )
+    .map((cf) => ({
+      ...cf,
+      id: makeUniqueId(cf.id, usedConflictIds),
+      title: cf.title.trim(),
+      summary: cf.summary.trim(),
+      rawClaims: cf.rawClaims
+        .filter((rc) => rc.claim.trim().length > 0)
+        .map((rc) => ({
+          claim: rc.claim.trim(),
+          spanId: normalizeNullableId(rc.spanId),
+        })),
+    }));
+
+  return {
+    ...extraction,
+    spans,
+    fields,
+    checklist,
+    missingItems,
+    ambiguousItems,
+    conflicts,
+  };
+}
+
 function isEmptyProjectExtraction(extraction: PhaseAExtraction): boolean {
   return (
     extraction.isProjectRequest &&
@@ -253,44 +402,86 @@ async function runPhaseACandidates(options: {
   request: AnalyzeRequest;
   env: ServerEnv;
   now: () => number;
+  signal?: AbortSignal;
   phaseADeadline: number;
   groqPhaseA: typeof callGroqPhaseA;
+  adaptionPhaseA: typeof callAdaptionPhaseA;
   geminiPhaseA: typeof callGeminiPhaseA;
 }): Promise<PhaseAExtraction> {
-  const { request, env, now, phaseADeadline, groqPhaseA, geminiPhaseA } = options;
+  const {
+    request,
+    env,
+    now,
+    signal,
+    phaseADeadline,
+    groqPhaseA,
+    adaptionPhaseA,
+    geminiPhaseA,
+  } = options;
   const userMessage = buildPhaseAUserMessage(request.rawText, request.projectType);
 
   const isOverflow = request.rawText.length >= env.overflowChars;
-  const candidates: PhaseACandidate[] =
-    isOverflow && env.geminiApiKey
-      ? ['gemini', 'groq-primary', 'groq-fallback']
-      : ['groq-primary', 'groq-fallback', ...(env.geminiApiKey ? (['gemini'] as const) : [])];
+  const adaptionCandidates: PhaseACandidate[] = env.adaptionApiKey
+    ? ['adaption-primary', 'adaption-fallback']
+    : [];
+  const groqCandidates: PhaseACandidate[] = env.groqApiKey
+    ? ['groq-primary', 'groq-fallback']
+    : [];
+  const geminiCandidates: PhaseACandidate[] = env.geminiApiKey ? ['gemini'] : [];
+
+  const candidates: PhaseACandidate[] = isOverflow
+    ? [...adaptionCandidates, ...geminiCandidates, ...groqCandidates]
+    : [
+        ...(env.groqApiKey ? (['groq-primary'] as const) : []),
+        ...adaptionCandidates,
+        ...(env.groqApiKey ? (['groq-fallback'] as const) : []),
+        ...geminiCandidates,
+      ];
 
   const errors: LlmProviderError[] = [];
-  let emptyFallback: PhaseAExtraction | null = null;
 
-  for (const candidate of candidates) {
+  for (let i = 0; i < candidates.length; i++) {
+    if (signal?.aborted) {
+      throw makeCancelledPhaseAError();
+    }
+
+    const candidate = candidates[i];
+    const provider: LlmProvider =
+      candidate === 'gemini'
+        ? 'gemini'
+        : candidate.startsWith('adaption')
+          ? 'adaption'
+          : 'groq';
     const remainingPhaseA = phaseADeadline - now();
     if (remainingPhaseA < MIN_CANDIDATE_BUDGET_MS) {
-      errors.push(
-        new LlmProviderError({
-          provider: candidate === 'gemini' ? 'gemini' : 'groq',
-          kind: 'timeout',
-          retryable: true,
-          status: null,
-          message: 'Phase A budget exhausted.',
-        }),
-      );
+      // Only record synthetic timeout when no real upstream error was captured.
+      if (errors.length === 0) {
+        errors.push(
+          new LlmProviderError({
+            provider,
+            kind: 'timeout',
+            retryable: true,
+            status: null,
+            message: 'Phase A budget exhausted.',
+          }),
+        );
+      }
       break;
     }
 
-    const timeoutMs =
-      candidate === 'groq-primary'
-        ? Math.min(PHASE_A_PRIMARY_MS, remainingPhaseA)
-        : remainingPhaseA;
+    const hasMore = i < candidates.length - 1;
+    const timeoutMs = hasMore
+      ? Math.min(
+          i === 0 ? PHASE_A_PRIMARY_MS : remainingPhaseA,
+          Math.max(
+            MIN_CANDIDATE_BUDGET_MS,
+            i === 0 ? PHASE_A_PRIMARY_MS : Math.floor(remainingPhaseA / 2),
+          ),
+        )
+      : remainingPhaseA;
 
     try {
-      let extraction: PhaseAExtraction;
+      let rawExtraction: PhaseAExtraction;
       if (candidate === 'gemini') {
         if (!env.geminiApiKey) {
           errors.push(
@@ -304,12 +495,40 @@ async function runPhaseACandidates(options: {
           );
           continue;
         }
-        extraction = await geminiPhaseA({
+        rawExtraction = await geminiPhaseA({
           systemPrompt: PHASE_A_SYSTEM_PROMPT,
           userMessage,
           model: env.geminiModel,
           timeoutMs,
+          signal,
           apiKey: env.geminiApiKey,
+        });
+      } else if (
+        candidate === 'adaption-primary' ||
+        candidate === 'adaption-fallback'
+      ) {
+        if (!env.adaptionApiKey) {
+          errors.push(
+            new LlmProviderError({
+              provider: 'adaption',
+              kind: 'missing_key',
+              retryable: false,
+              status: null,
+              message: 'Adaption API key is not configured.',
+            }),
+          );
+          continue;
+        }
+        rawExtraction = await adaptionPhaseA({
+          systemPrompt: PHASE_A_SYSTEM_PROMPT,
+          userMessage,
+          model:
+            candidate === 'adaption-primary'
+              ? env.adaptionPhaseAModel
+              : env.adaptionPhaseAFallbackModel,
+          timeoutMs,
+          signal,
+          apiKey: env.adaptionApiKey,
         });
       } else {
         if (!env.groqApiKey) {
@@ -326,22 +545,26 @@ async function runPhaseACandidates(options: {
         }
 
         const isPrimary = candidate === 'groq-primary';
-        extraction = await groqPhaseA({
+        const model = isPrimary ? env.groqPrimaryModel : env.groqFallbackModel;
+        const reasoningEffort = model.includes('gpt-oss') ? 'low' : 'none';
+        rawExtraction = await groqPhaseA({
           systemPrompt: PHASE_A_SYSTEM_PROMPT,
           userMessage,
-          model: isPrimary ? env.groqPrimaryModel : env.groqFallbackModel,
-          reasoningEffort: isPrimary ? 'low' : 'none',
+          model,
+          reasoningEffort,
           timeoutMs,
+          signal,
           apiKey: env.groqApiKey,
         });
       }
 
+      const extraction = normalizePhaseAExtraction(rawExtraction);
+
       // Guard against LLM shortcutting a real project request with empty arrays.
       if (isEmptyProjectExtraction(extraction)) {
-        emptyFallback ??= extraction;
         errors.push(
           new LlmProviderError({
-            provider: candidate === 'gemini' ? 'gemini' : 'groq',
+            provider,
             kind: 'bad_output',
             retryable: true,
             status: null,
@@ -353,13 +576,12 @@ async function runPhaseACandidates(options: {
 
       return extraction;
     } catch (err) {
+      if (signal?.aborted) {
+        throw makeCancelledPhaseAError();
+      }
       // Never retry a timed-out model; always rotate to the next candidate.
-      errors.push(toProviderError(err, candidate === 'gemini' ? 'gemini' : 'groq'));
+      errors.push(toProviderError(err, provider));
     }
-  }
-
-  if (emptyFallback !== null) {
-    return emptyFallback;
   }
 
   throw mapPhaseAFailure(errors);
@@ -369,13 +591,24 @@ async function runPhaseBCandidates(options: {
   payloadInput: Parameters<typeof buildPhaseBPayload>[0];
   env: ServerEnv;
   now: () => number;
+  signal?: AbortSignal;
   phaseBDeadline: number;
   groqPhaseB: typeof callGroqPhaseB;
+  adaptionPhaseB: typeof callAdaptionPhaseB;
   geminiPhaseB: typeof callGeminiPhaseB;
 }): Promise<QuestionsResponse> {
-  const { payloadInput, env, now, phaseBDeadline, groqPhaseB, geminiPhaseB } = options;
+  const {
+    payloadInput,
+    env,
+    now,
+    signal,
+    phaseBDeadline,
+    groqPhaseB,
+    adaptionPhaseB,
+    geminiPhaseB,
+  } = options;
 
-  if (!hasAnyGaps(payloadInput)) {
+  if (!hasAnyGaps(payloadInput) || signal?.aborted) {
     return { questions: [], phaseBStatus: 'skipped' };
   }
 
@@ -384,28 +617,56 @@ async function runPhaseBCandidates(options: {
   const validGapIds = collectValidGapIds(payloadInput);
 
   const candidates: PhaseBCandidate[] = [
+    ...(env.adaptionApiKey ? (['adaption'] as const) : []),
     ...(env.geminiApiKey ? (['gemini'] as const) : []),
-    'groq-fallback',
+    ...(env.groqApiKey ? (['groq-fallback'] as const) : []),
   ];
 
   let attempted = false;
 
-  for (const candidate of candidates) {
+  for (let i = 0; i < candidates.length; i++) {
+    if (signal?.aborted) {
+      break;
+    }
+
+    const candidate = candidates[i];
     const remainingPhaseB = phaseBDeadline - now();
     if (remainingPhaseB < MIN_CANDIDATE_BUDGET_MS) {
       break;
     }
 
+    const hasMore = i < candidates.length - 1;
+    const timeoutMs = hasMore
+      ? Math.min(
+          PHASE_B_PRIMARY_CAP_MS,
+          remainingPhaseB,
+          Math.max(MIN_CANDIDATE_BUDGET_MS, Math.floor(remainingPhaseB * 0.65)),
+        )
+      : remainingPhaseB;
+
     try {
       let rawQuestions: readonly PhaseBQuestion[];
-      if (candidate === 'gemini') {
+      if (candidate === 'adaption') {
+        if (!env.adaptionApiKey) continue;
+        attempted = true;
+        const result = await adaptionPhaseB({
+          systemPrompt: PHASE_B_SYSTEM_PROMPT,
+          userMessage,
+          model: env.adaptionPhaseBModel,
+          timeoutMs,
+          signal,
+          apiKey: env.adaptionApiKey,
+        });
+        rawQuestions = result.questions;
+      } else if (candidate === 'gemini') {
         if (!env.geminiApiKey) continue;
         attempted = true;
         const result = await geminiPhaseB({
           systemPrompt: PHASE_B_SYSTEM_PROMPT,
           userMessage,
           model: env.geminiModel,
-          timeoutMs: remainingPhaseB,
+          timeoutMs,
+          signal,
           apiKey: env.geminiApiKey,
         });
         rawQuestions = result.questions;
@@ -416,7 +677,8 @@ async function runPhaseBCandidates(options: {
           systemPrompt: PHASE_B_SYSTEM_PROMPT,
           userMessage,
           model: env.groqFallbackModel,
-          timeoutMs: remainingPhaseB,
+          timeoutMs,
+          signal,
           apiKey: env.groqApiKey,
         });
         rawQuestions = result.questions;
@@ -433,6 +695,9 @@ async function runPhaseBCandidates(options: {
         phaseBStatus: 'ok',
       };
     } catch {
+      if (signal?.aborted) {
+        break;
+      }
       // Rotate to next candidate; total failure returns partial success below.
     }
   }
@@ -445,7 +710,7 @@ async function runPhaseBCandidates(options: {
 
 /**
  * Full BriefReady analysis pipeline:
- * Phase A (Groq / Gemini overflow) → deterministic Verify + Scope-Clash → Phase B (verified gaps only).
+ * Phase A (Groq / Adaption / Gemini overflow) → deterministic Verify + Scope-Clash → Phase B (verified gaps only).
  */
 export async function runAnalyzePipeline(
   request: AnalyzeRequest,
@@ -453,8 +718,11 @@ export async function runAnalyzePipeline(
 ): Promise<AnalyzeResponse> {
   const env = deps?.env ?? getServerEnv();
   const now = deps?.now ?? Date.now;
+  const signal = deps?.signal;
   const groqPhaseA = deps?.callGroqPhaseA ?? callGroqPhaseA;
   const groqPhaseB = deps?.callGroqPhaseB ?? callGroqPhaseB;
+  const adaptionPhaseA = deps?.callAdaptionPhaseA ?? callAdaptionPhaseA;
+  const adaptionPhaseB = deps?.callAdaptionPhaseB ?? callAdaptionPhaseB;
   const geminiPhaseA = deps?.callGeminiPhaseA ?? callGeminiPhaseA;
   const geminiPhaseB = deps?.callGeminiPhaseB ?? callGeminiPhaseB;
 
@@ -467,8 +735,10 @@ export async function runAnalyzePipeline(
     request,
     env,
     now,
+    signal,
     phaseADeadline,
     groqPhaseA,
+    adaptionPhaseA,
     geminiPhaseA,
   });
 
@@ -494,11 +764,12 @@ export async function runAnalyzePipeline(
   // Phase B: clarifying questions from verified gaps ONLY (no rawText, no spans)
   const remainingAfterVerify = totalDeadline - now();
   if (
+    signal?.aborted ||
     !mergedAnalysis.isProjectRequest ||
     !hasAnyGaps(mergedAnalysis) ||
     remainingAfterVerify < PHASE_B_MIN_REMAINING_MS
   ) {
-    return AnalyzeResponseSchema.parse({
+    const skippedParsed = AnalyzeResponseSchema.safeParse({
       analysis: {
         ...mergedAnalysis,
         questions: [],
@@ -507,6 +778,15 @@ export async function runAnalyzePipeline(
       source: 'live',
       phaseBStatus: 'skipped',
     });
+    if (!skippedParsed.success) {
+      throw new PipelineError(502, {
+        error: 'The analysis model returned an unusable response. Please retry.',
+        code: 'bad_output',
+        retryable: true,
+        phase: 'phase_a',
+      });
+    }
+    return skippedParsed.data;
   }
 
   const phaseBDeadline = Math.min(totalDeadline, now() + PHASE_B_BUDGET_MS);
@@ -521,12 +801,14 @@ export async function runAnalyzePipeline(
     },
     env,
     now,
+    signal,
     phaseBDeadline,
     groqPhaseB,
+    adaptionPhaseB,
     geminiPhaseB,
   });
 
-  return AnalyzeResponseSchema.parse({
+  const finalParsed = AnalyzeResponseSchema.safeParse({
     analysis: {
       ...mergedAnalysis,
       questions: phaseBResult.questions,
@@ -535,6 +817,15 @@ export async function runAnalyzePipeline(
     source: 'live',
     phaseBStatus: phaseBResult.phaseBStatus,
   });
+  if (!finalParsed.success) {
+    throw new PipelineError(502, {
+      error: 'The analysis model returned an unusable response. Please retry.',
+      code: 'bad_output',
+      retryable: true,
+      phase: 'phase_a',
+    });
+  }
+  return finalParsed.data;
 }
 
 /**
@@ -547,7 +838,9 @@ export async function runQuestionsPipeline(
 ): Promise<QuestionsResponse> {
   const env = deps?.env ?? getServerEnv();
   const now = deps?.now ?? Date.now;
+  const signal = deps?.signal;
   const groqPhaseB = deps?.callGroqPhaseB ?? callGroqPhaseB;
+  const adaptionPhaseB = deps?.callAdaptionPhaseB ?? callAdaptionPhaseB;
   const geminiPhaseB = deps?.callGeminiPhaseB ?? callGeminiPhaseB;
 
   const phaseBDeadline = now() + PHASE_B_BUDGET_MS;
@@ -563,10 +856,16 @@ export async function runQuestionsPipeline(
     },
     env,
     now,
+    signal,
     phaseBDeadline,
     groqPhaseB,
+    adaptionPhaseB,
     geminiPhaseB,
   });
 
-  return QuestionsResponseSchema.parse(result);
+  const parsed = QuestionsResponseSchema.safeParse(result);
+  if (!parsed.success) {
+    return { questions: [], phaseBStatus: 'failed' };
+  }
+  return parsed.data;
 }

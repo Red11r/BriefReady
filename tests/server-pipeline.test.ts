@@ -9,8 +9,9 @@ import {
   type PhaseBQuestions,
 } from '@/lib/contracts';
 import { LlmProviderError, type ServerEnv } from '@/lib/server/env';
+import type { AdaptionCallInput } from '@/lib/server/llm-adaption';
 import type { GroqPhaseAInput } from '@/lib/server/llm-groq';
-import { PipelineError, runAnalyzePipeline } from '@/lib/server/pipeline';
+import { PipelineError, runAnalyzePipeline, runQuestionsPipeline } from '@/lib/server/pipeline';
 import {
   buildPhaseAUserMessage,
   buildPhaseBPayload,
@@ -21,10 +22,14 @@ import { createRateLimiter, extractClientIp } from '@/lib/server/rate-limit';
 function makeTestEnv(overrides: Partial<ServerEnv> = {}): ServerEnv {
   return {
     groqApiKey: 'test-groq-secret-key',
+    adaptionApiKey: null,
     geminiApiKey: 'test-gemini-secret-key',
     overflowChars: OVERFLOW_CHARS_DEFAULT,
     groqPrimaryModel: 'openai/gpt-oss-120b',
     groqFallbackModel: 'qwen/qwen3.8-27b',
+    adaptionPhaseAModel: 'qwen4-35b-a3b',
+    adaptionPhaseAFallbackModel: 'deepseek-v4.1-flash-1017',
+    adaptionPhaseBModel: 'qwen4-35b-a3b',
     geminiModel: 'gemini-3.5-flash-lite',
     ...overrides,
   };
@@ -686,6 +691,390 @@ describe('runAnalyzePipeline', () => {
     expect(response.phaseBStatus).toBe('failed');
     expect(response.analysis.questions).toEqual([]);
   });
+
+  it('routes overflow brief (>= 8,000 chars) to Adaption primary → fallback before Gemini when ADAPTION_API_KEY is set', async () => {
+    const longBrief = `${SAMPLE_BRIEF} ${'extra details '.repeat(600)}`.slice(
+      0,
+      8_500,
+    );
+    const callAdaptionPhaseA = vi
+      .fn()
+      .mockRejectedValueOnce(
+        new LlmProviderError({
+          provider: 'adaption',
+          kind: 'rate_limit',
+          retryable: true,
+          status: 429,
+          message: 'Adaption rate limited',
+        }),
+      )
+      .mockResolvedValueOnce(makePhaseAExtraction());
+    const callAdaptionPhaseB = vi.fn(async (_input: AdaptionCallInput) =>
+      makePhaseBQuestions(),
+    );
+    const callGeminiPhaseA = vi.fn(async () => makePhaseAExtraction());
+    const callGeminiPhaseB = vi.fn(async () => makePhaseBQuestions());
+    const callGroqPhaseA = vi.fn(async () => makePhaseAExtraction());
+
+    const response = await runAnalyzePipeline(
+      { rawText: longBrief, projectType: null, piiCount: 0 },
+      {
+        env: makeTestEnv({ adaptionApiKey: 'test-adaption-secret-key' }),
+        callAdaptionPhaseA,
+        callAdaptionPhaseB,
+        callGeminiPhaseA,
+        callGeminiPhaseB,
+        callGroqPhaseA,
+      },
+    );
+
+    expect(response.source).toBe('live');
+    expect(response.phaseBStatus).toBe('ok');
+    expect(callAdaptionPhaseA).toHaveBeenCalledTimes(2);
+    expect(callAdaptionPhaseA.mock.calls[0]?.[0].model).toBe('qwen4-35b-a3b');
+    expect(callAdaptionPhaseA.mock.calls[1]?.[0].model).toBe(
+      'deepseek-v4.1-flash-1017',
+    );
+    expect(callGeminiPhaseA).not.toHaveBeenCalled();
+    expect(callGroqPhaseA).not.toHaveBeenCalled();
+    expect(callAdaptionPhaseB).toHaveBeenCalledTimes(1);
+    expect(callAdaptionPhaseB.mock.calls[0]?.[0].model).toBe('qwen4-35b-a3b');
+    expect(callGeminiPhaseB).not.toHaveBeenCalled();
+  });
+
+  it('rotates normal brief from Groq primary 429 to Adaption primary and falls back Phase B to Gemini', async () => {
+    const callGroqPhaseA = vi.fn(async () => {
+      throw new LlmProviderError({
+        provider: 'groq',
+        kind: 'rate_limit',
+        retryable: true,
+        status: 429,
+        message: 'Groq rate limited',
+      });
+    });
+    const callAdaptionPhaseA = vi.fn(async (_input: AdaptionCallInput) =>
+      makePhaseAExtraction(),
+    );
+    const callAdaptionPhaseB = vi.fn(async () => {
+      throw new LlmProviderError({
+        provider: 'adaption',
+        kind: 'timeout',
+        retryable: true,
+        message: 'Adaption Phase B timeout',
+      });
+    });
+    const callGeminiPhaseB = vi.fn(async () => makePhaseBQuestions());
+
+    const response = await runAnalyzePipeline(
+      { rawText: SAMPLE_BRIEF, projectType: null, piiCount: 0 },
+      {
+        env: makeTestEnv({ adaptionApiKey: 'test-adaption-secret-key' }),
+        callGroqPhaseA,
+        callAdaptionPhaseA,
+        callAdaptionPhaseB,
+        callGeminiPhaseB,
+      },
+    );
+
+    expect(response.source).toBe('live');
+    expect(response.phaseBStatus).toBe('ok');
+    expect(callGroqPhaseA).toHaveBeenCalledTimes(1);
+    expect(callAdaptionPhaseA).toHaveBeenCalledTimes(1);
+    expect(callAdaptionPhaseA.mock.calls[0]?.[0].model).toBe('qwen4-35b-a3b');
+    expect(callAdaptionPhaseB).toHaveBeenCalledTimes(1);
+    expect(callGeminiPhaseB).toHaveBeenCalledTimes(1);
+  });
+
+  it('rotates full normal-brief order and caps per-candidate timeouts (Phase A & B)', async () => {
+    const order: string[] = [];
+    const timeouts: number[] = [];
+
+    const callGroqPhaseA = vi.fn(async (input: GroqPhaseAInput) => {
+      order.push(`groq:${input.model}`);
+      timeouts.push(input.timeoutMs);
+      throw new LlmProviderError({
+        provider: 'groq',
+        kind: 'rate_limit',
+        retryable: true,
+        status: 429,
+        message: 'rate limited',
+      });
+    });
+    const callAdaptionPhaseA = vi.fn(async (input: AdaptionCallInput) => {
+      order.push(`adaption:${input.model}`);
+      timeouts.push(input.timeoutMs);
+      throw new LlmProviderError({
+        provider: 'adaption',
+        kind: input.model === 'qwen4-35b-a3b' ? 'timeout' : 'rate_limit',
+        retryable: true,
+        status: input.model === 'qwen4-35b-a3b' ? null : 429,
+        message: 'failed',
+      });
+    });
+    const callGeminiPhaseA = vi.fn(async (input: { timeoutMs: number }) => {
+      order.push('gemini');
+      timeouts.push(input.timeoutMs);
+      return makePhaseAExtraction();
+    });
+
+    const phaseBTimeouts: number[] = [];
+    const callAdaptionPhaseB = vi.fn(async (input: AdaptionCallInput) => {
+      phaseBTimeouts.push(input.timeoutMs);
+      throw new LlmProviderError({
+        provider: 'adaption',
+        kind: 'server_error',
+        retryable: true,
+        status: 503,
+        message: 'down',
+      });
+    });
+    const callGeminiPhaseB = vi.fn(async (input: { timeoutMs: number }) => {
+      phaseBTimeouts.push(input.timeoutMs);
+      throw new LlmProviderError({
+        provider: 'gemini',
+        kind: 'server_error',
+        retryable: true,
+        status: 503,
+        message: 'down',
+      });
+    });
+    const callGroqPhaseB = vi.fn(async (input: { timeoutMs: number }) => {
+      phaseBTimeouts.push(input.timeoutMs);
+      return makePhaseBQuestions();
+    });
+
+    const res = await runAnalyzePipeline(
+      { rawText: SAMPLE_BRIEF, projectType: null, piiCount: 0 },
+      {
+        env: makeTestEnv({ adaptionApiKey: 'adaption-key' }),
+        now: () => 0,
+        callGroqPhaseA,
+        callAdaptionPhaseA,
+        callGeminiPhaseA,
+        callAdaptionPhaseB,
+        callGeminiPhaseB,
+        callGroqPhaseB,
+      },
+    );
+
+    expect(res.phaseBStatus).toBe('ok');
+    expect(order).toEqual([
+      'groq:openai/gpt-oss-120b',
+      'adaption:qwen4-35b-a3b',
+      'adaption:deepseek-v4.1-flash-1017',
+      'groq:qwen/qwen3.8-27b',
+      'gemini',
+    ]);
+    // Primary capped at 9s, intermediates capped at remaining/2 (6.5s), final gets full 13s
+    expect(timeouts).toEqual([9_000, 6_500, 6_500, 6_500, 13_000]);
+    // Phase B: intermediates capped at 4.5s (min(4500, floor(7000*0.65))=4500), last gets full 7s
+    expect(phaseBTimeouts).toEqual([4_500, 4_500, 7_000]);
+  });
+
+  it('normalizes empty strings and duplicate IDs in Phase A output without crashing', async () => {
+    const callGroqPhaseA = vi.fn(async () =>
+      makePhaseAExtraction({
+        spans: [
+          { id: '', quote: 'sneaker store website', offsetHint: 0, kind: 'fact', linkedItemIds: [] },
+          { id: 'sp-dup', quote: '   ', offsetHint: 0, kind: 'fact', linkedItemIds: [] },
+          { id: 'sp-dup', quote: 'sneaker store website', offsetHint: -5, kind: 'fact', linkedItemIds: ['fld-1', ' '] },
+          { id: 'sp-dup', quote: 'Razorpay checkout', offsetHint: 37, kind: 'fact', linkedItemIds: [] },
+        ],
+        fields: [
+          { id: 'fld-1', key: 'goal', label: 'Goal', value: '   ', origin: 'quote', spanIds: ['sp-dup', ' '] },
+          { id: 'fld-1', key: 'platform', label: 'Platform', value: 'Web', origin: 'quote', spanIds: ['sp-dup'] },
+        ],
+        missingItems: [
+          { id: 'm-1', field: 'budget', label: 'Budget', reason: '   ', severity: 'blocker' },
+          { id: 'm-1', field: '', label: 'Dropped', reason: 'No field', severity: 'warning' },
+        ],
+        conflicts: [
+          {
+            id: 'cf-1',
+            type: 'other',
+            title: 'Notice',
+            summary: 'Check detail',
+            rawClaims: [
+              { claim: '   ', spanId: 'sp-dup' },
+              { claim: 'Razorpay checkout', spanId: '   ' },
+            ],
+            severity: 'info',
+          },
+        ],
+      }),
+    );
+    const callGeminiPhaseB = vi.fn(async () => makePhaseBQuestions());
+
+    const res = await runAnalyzePipeline(
+      { rawText: SAMPLE_BRIEF, projectType: null, piiCount: 0 },
+      { env: makeTestEnv(), callGroqPhaseA, callGeminiPhaseB },
+    );
+
+    expect(res.analysis.spans.map((s) => s.id)).toEqual(['sp-dup', 'sp-dup-2']);
+    expect(res.analysis.spans[0].offsetHint).toBeNull();
+    expect(res.analysis.fields.map((f) => f.id)).toEqual(['fld-1', 'fld-1-2']);
+    expect(res.analysis.fields[0].value).toBeNull();
+    expect(res.analysis.fields[0].origin).toBe('needs_review');
+    expect(res.analysis.missingItems).toHaveLength(1);
+    expect(res.analysis.missingItems[0].reason).toBe('Not specified in the brief.');
+    expect(res.analysis.conflicts[0].rawClaims).toEqual([
+      { claim: 'Razorpay checkout', spanId: null },
+    ]);
+  });
+
+  it('stops rotation immediately when external AbortSignal fires', async () => {
+    const controller = new AbortController();
+    const callGroqPhaseA = vi.fn(async () => {
+      controller.abort();
+      throw new LlmProviderError({
+        provider: 'groq',
+        kind: 'timeout',
+        retryable: true,
+        message: 'aborted',
+      });
+    });
+    const callGeminiPhaseA = vi.fn(async () => makePhaseAExtraction());
+
+    await expect(
+      runAnalyzePipeline(
+        { rawText: SAMPLE_BRIEF, projectType: null, piiCount: 0 },
+        {
+          env: makeTestEnv(),
+          signal: controller.signal,
+          callGroqPhaseA,
+          callGeminiPhaseA,
+        },
+      ),
+    ).rejects.toSatisfy((err: unknown) => {
+      expect(err).toBeInstanceOf(PipelineError);
+      expect((err as PipelineError).status).toBe(504);
+      expect((err as PipelineError).body.code).toBe('timeout');
+      return true;
+    });
+    expect(callGeminiPhaseA).not.toHaveBeenCalled();
+  });
+
+  it('throws 502 bad_output instead of HTTP 200 when all candidates return empty project extractions', async () => {
+    const empty = makePhaseAExtraction({
+      isProjectRequest: true,
+      spans: [],
+      fields: [],
+      checklist: [],
+      missingItems: [],
+      ambiguousItems: [],
+      conflicts: [],
+    });
+    const callGroqPhaseA = vi.fn(async () => empty);
+    const callGeminiPhaseA = vi.fn(async () => empty);
+
+    await expect(
+      runAnalyzePipeline(
+        { rawText: SAMPLE_BRIEF, projectType: null, piiCount: 0 },
+        { env: makeTestEnv(), callGroqPhaseA, callGeminiPhaseA },
+      ),
+    ).rejects.toMatchObject({
+      status: 502,
+      body: { code: 'bad_output', retryable: true, phase: 'phase_a' },
+    });
+  });
+
+  it('sets retryable: false when all real Phase A errors are non-retryable and does not let budget exhaustion mask them', async () => {
+    let clock = 0;
+    const callGroqPhaseA = vi.fn(async () => {
+      clock = 12_500;
+      throw new LlmProviderError({
+        provider: 'groq',
+        kind: 'server_error',
+        retryable: false,
+        status: 402,
+        message: 'Credits exhausted',
+      });
+    });
+    const callGeminiPhaseA = vi.fn(async () => makePhaseAExtraction());
+
+    await expect(
+      runAnalyzePipeline(
+        { rawText: SAMPLE_BRIEF, projectType: null, piiCount: 0 },
+        {
+          env: makeTestEnv(),
+          now: () => clock,
+          callGroqPhaseA,
+          callGeminiPhaseA,
+        },
+      ),
+    ).rejects.toMatchObject({
+      status: 502,
+      body: { code: 'provider_unavailable', retryable: false, phase: 'phase_a' },
+    });
+    expect(callGeminiPhaseA).not.toHaveBeenCalled();
+  });
+});
+
+describe('runQuestionsPipeline', () => {
+  const baseRequest = {
+    projectType: 'website' as const,
+    fields: [],
+    checklist: [],
+    missingItems: [
+      {
+        id: 'miss-1',
+        field: 'budget',
+        label: 'Budget',
+        reason: 'Missing',
+        severity: 'blocker' as const,
+      },
+    ],
+    ambiguousItems: [],
+    conflicts: [],
+  };
+
+  it('prefers Adaption, deduplicates question/option IDs, and falls back to Gemini/Groq', async () => {
+    const callAdaptionPhaseB = vi.fn(async () => ({
+      questions: [
+        {
+          id: 'q-dup',
+          rank: 2,
+          prompt: 'Second?',
+          whyItMatters: 'Matters',
+          linkedGapIds: ['miss-1', 'miss-1'],
+          options: [
+            { id: 'opt', label: 'A' as const, text: 'Yes', impact: 'Good' },
+            { id: 'opt', label: 'B' as const, text: 'No', impact: 'Also ok' },
+          ],
+        },
+        {
+          id: 'q-dup',
+          rank: 1,
+          prompt: 'First?',
+          whyItMatters: 'Matters',
+          linkedGapIds: ['miss-1'],
+          options: [{ id: 'opt-1', label: 'A' as const, text: 'A', impact: 'I' }],
+        },
+      ],
+    }));
+
+    const res = await runQuestionsPipeline(baseRequest, {
+      env: makeTestEnv({ adaptionApiKey: 'adaption-key' }),
+      callAdaptionPhaseB,
+    });
+    expect(res.phaseBStatus).toBe('ok');
+    expect(res.questions.map((q) => q.id)).toEqual(['q-dup-2', 'q-dup']);
+    expect(res.questions[1].options.map((o) => o.id)).toEqual(['opt', 'opt-2']);
+    expect(res.questions[1].linkedGapIds).toEqual(['miss-1']);
+  });
+
+  it('returns skipped when no API keys exist or no gaps exist', async () => {
+    const noKeys = await runQuestionsPipeline(baseRequest, {
+      env: makeTestEnv({ groqApiKey: null, adaptionApiKey: null, geminiApiKey: null }),
+    });
+    expect(noKeys).toEqual({ questions: [], phaseBStatus: 'skipped' });
+
+    const noGaps = await runQuestionsPipeline(
+      { ...baseRequest, missingItems: [] },
+      { env: makeTestEnv({ adaptionApiKey: 'adaption-key' }) },
+    );
+    expect(noGaps).toEqual({ questions: [], phaseBStatus: 'skipped' });
+  });
 });
 
 describe('API route POST validation', () => {
@@ -774,5 +1163,81 @@ describe('API route POST validation', () => {
     expect(rawTextRes.status).toBe(400);
     const json = await rawTextRes.json();
     expect(ApiErrorSchema.safeParse(json).success).toBe(true);
+  });
+
+  it('POST /api/analyze and /api/questions reject payloads over 128 KB with 413', async () => {
+    const oversizedBody = JSON.stringify({
+      rawText: 'a'.repeat(135_000),
+      projectType: null,
+      piiCount: 0,
+    });
+    const analyzeRes = await analyzePost(
+      new Request('http://localhost/api/analyze', {
+        method: 'POST',
+        headers: {
+          'content-type': 'application/json',
+          'x-forwarded-for': '192.0.2.50',
+        },
+        body: oversizedBody,
+      }),
+    );
+    expect(analyzeRes.status).toBe(413);
+    expect(ApiErrorSchema.safeParse(await analyzeRes.json()).success).toBe(true);
+
+    const questionsRes = await questionsPost(
+      new Request('http://localhost/api/questions', {
+        method: 'POST',
+        headers: {
+          'content-type': 'application/json',
+          'content-length': '200000',
+          'x-forwarded-for': '192.0.2.51',
+        },
+        body: '{}',
+      }),
+    );
+    expect(questionsRes.status).toBe(413);
+    expect(ApiErrorSchema.safeParse(await questionsRes.json()).success).toBe(true);
+  });
+
+  it('POST /api/analyze and /api/questions return 429 with Retry-After once IP limit is exceeded', async () => {
+    let analyze429: Response | null = null;
+    for (let i = 0; i < 13; i++) {
+      const res = await analyzePost(
+        new Request('http://localhost/api/analyze', {
+          method: 'POST',
+          headers: {
+            'content-type': 'application/json',
+            'x-forwarded-for': '198.51.100.201',
+          },
+          body: '{invalid',
+        }),
+      );
+      if (res.status === 429) {
+        analyze429 = res;
+        break;
+      }
+    }
+    expect(analyze429).not.toBeNull();
+    expect(Number(analyze429!.headers.get('Retry-After'))).toBeGreaterThan(0);
+
+    let questions429: Response | null = null;
+    for (let i = 0; i < 21; i++) {
+      const res = await questionsPost(
+        new Request('http://localhost/api/questions', {
+          method: 'POST',
+          headers: {
+            'content-type': 'application/json',
+            'x-forwarded-for': '198.51.100.202',
+          },
+          body: '{invalid',
+        }),
+      );
+      if (res.status === 429) {
+        questions429 = res;
+        break;
+      }
+    }
+    expect(questions429).not.toBeNull();
+    expect(Number(questions429!.headers.get('Retry-After'))).toBeGreaterThan(0);
   });
 });

@@ -77,20 +77,28 @@ export function computeReadiness(
 
   const totalChecklist = analysis.checklist.length;
   const confirmedChecklist = analysis.checklist.filter(
-    (item) => isConfirmedOrigin(item.origin) && item.status !== 'needs_review',
+    (item) => isConfirmedOrigin(item.origin) && item.status === 'confirmed',
   ).length;
 
   const conflictCount = analysis.conflicts.length;
   const missingCount = analysis.missingItems.length;
 
-  const unverifiedSpanCount = analysis.spans.filter(
-    (span) => span.verificationStatus === 'unverified',
+  const downgradedItemIds = new Set<string>();
+  for (const f of analysis.fields) {
+    if (f.origin === 'needs_review') downgradedItemIds.add(f.id);
+  }
+  for (const c of analysis.checklist) {
+    if (c.origin === 'needs_review') downgradedItemIds.add(c.id);
+  }
+  for (const a of analysis.ambiguousItems) {
+    if (a.origin === 'needs_review') downgradedItemIds.add(a.id);
+  }
+  const orphanUnverifiedSpanCount = analysis.spans.filter(
+    (span) =>
+      span.verificationStatus === 'unverified' &&
+      !span.linkedItemIds.some((id) => downgradedItemIds.has(id)),
   ).length;
-  const unverifiedItemCount =
-    analysis.fields.filter((f) => f.origin === 'needs_review').length +
-    analysis.checklist.filter((c) => c.origin === 'needs_review').length +
-    analysis.ambiguousItems.filter((a) => a.origin === 'needs_review').length;
-  const unverifiedCount = unverifiedSpanCount + unverifiedItemCount;
+  const unverifiedCount = downgradedItemIds.size + orphanUnverifiedSpanCount;
 
   // Gap IDs resolved by a user-selected clarifying question answer
   const resolvedGapIds = new Set<string>();

@@ -271,16 +271,28 @@ export function verifyExtraction(
 ): VerifyExtractionResult {
   const t0 = performance.now();
 
-  const resolvedSpans: Span[] = extraction.spans.map((span) => ({
-    id: span.id,
-    quote: span.quote,
-    start: null,
-    end: null,
-    offsetHint: sanitizeOffsetHint(span.offsetHint),
-    kind: span.kind,
-    linkedItemIds: [...span.linkedItemIds],
-    verificationStatus: 'unverified',
-  }));
+  const usedSpanIds = new Set<string>();
+  const resolvedSpans: Span[] = extraction.spans.map((span) => {
+    let uniqueId = span.id;
+    if (usedSpanIds.has(uniqueId)) {
+      let suffix = 2;
+      while (usedSpanIds.has(`${span.id}-${suffix}`)) {
+        suffix++;
+      }
+      uniqueId = `${span.id}-${suffix}`;
+    }
+    usedSpanIds.add(uniqueId);
+    return {
+      id: uniqueId,
+      quote: span.quote,
+      start: null,
+      end: null,
+      offsetHint: sanitizeOffsetHint(span.offsetHint),
+      kind: span.kind,
+      linkedItemIds: [...span.linkedItemIds],
+      verificationStatus: 'unverified',
+    };
+  });
 
   const claimed: Interval[] = [];
   const unmatchedIndices: number[] = [];
@@ -334,13 +346,14 @@ export function verifyExtraction(
 
   const downgradedSet = new Set<string>();
 
-  const hasVerifiedSpan = (spanIds: readonly string[]): boolean =>
-    spanIds.length > 0 && spanIds.some((id) => verifiedSpanIds.has(id));
+  const hasAllVerifiedSpans = (spanIds: readonly string[]): boolean =>
+    spanIds.length > 0 && spanIds.every((id) => verifiedSpanIds.has(id));
 
   // Propagate downgrade invariant to fields
   const fields: BriefField[] = extraction.fields.map((field) => {
     const spanIds = [...field.spanIds];
-    if (field.origin === 'quote' && !hasVerifiedSpan(spanIds)) {
+    const hasEmptyValue = field.value === null || field.value.trim().length === 0;
+    if (field.origin === 'quote' && (!hasAllVerifiedSpans(spanIds) || hasEmptyValue)) {
       downgradedSet.add(field.id);
       return {
         ...field,
@@ -357,7 +370,7 @@ export function verifyExtraction(
   // Propagate downgrade invariant to checklist items
   const checklist: ChecklistItem[] = extraction.checklist.map((item) => {
     const spanIds = [...item.spanIds];
-    if (item.origin === 'quote' && !hasVerifiedSpan(spanIds)) {
+    if (item.origin === 'quote' && !hasAllVerifiedSpans(spanIds)) {
       downgradedSet.add(item.id);
       return {
         ...item,
@@ -371,6 +384,14 @@ export function verifyExtraction(
       return {
         ...item,
         status: 'needs_review',
+        spanIds,
+      };
+    }
+    // Never allow an unconfirmed ai_suggestion to carry confirmed status
+    if (item.origin === 'ai_suggestion' && item.status === 'confirmed') {
+      return {
+        ...item,
+        status: 'tbc',
         spanIds,
       };
     }
@@ -398,7 +419,13 @@ export function verifyExtraction(
   const missingItems = extraction.missingItems.map((item) => ({ ...item }));
   const conflicts = extraction.conflicts.map((conflict) => ({
     ...conflict,
-    rawClaims: conflict.rawClaims.map((claim) => ({ ...claim })),
+    rawClaims: conflict.rawClaims.map((claim) => ({
+      ...claim,
+      spanId:
+        claim.spanId !== null && verifiedSpanIds.has(claim.spanId)
+          ? claim.spanId
+          : null,
+    })),
   }));
 
   const durationMs = Math.max(0, performance.now() - t0);

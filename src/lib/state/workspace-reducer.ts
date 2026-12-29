@@ -176,6 +176,8 @@ export function workspaceReducer(
     case 'EDIT_FIELD': {
       if (!state.analysis) return state;
       const { fieldId, value } = action.payload;
+      const normalizedValue =
+        value === null || value.trim().length === 0 ? null : value;
       let changed = false;
 
       const fields = state.analysis.fields.map((field) => {
@@ -183,7 +185,7 @@ export function workspaceReducer(
         changed = true;
         return {
           ...field,
-          value,
+          value: normalizedValue,
           origin: 'user_override' as const,
         };
       });
@@ -265,6 +267,12 @@ export function workspaceReducer(
 
       const questions = state.analysis.questions.map((question) => {
         if (question.id !== questionId) return question;
+        if (
+          optionId !== null &&
+          !question.options.some((opt) => opt.id === optionId)
+        ) {
+          return question;
+        }
         changed = true;
 
         let nextResolvedValue: string | null = null;
@@ -326,7 +334,12 @@ export function workspaceReducer(
       }
 
       const mergedById = new Map<string, ClarifyingQuestion>(existingById);
+      const seenIncomingIds = new Set<string>();
       for (const incoming of incomingQuestions) {
+        if (seenIncomingIds.has(incoming.id)) {
+          continue;
+        }
+        seenIncomingIds.add(incoming.id);
         const existing = existingById.get(incoming.id);
         if (!existing) {
           mergedById.set(incoming.id, incoming);

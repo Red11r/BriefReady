@@ -235,4 +235,88 @@ describe('serializeBriefExport', () => {
     expect(exported.unresolvedItemIds).toEqual([]);
     expect(exported.openQuestionIds).toEqual([]);
   });
+
+  it('downgrades span-less quote items, adds needs_review ambiguousItems, and filters conflict spanIds against verified spans', () => {
+    const exported = serializeBriefExport({
+      analysis: {
+        isProjectRequest: true,
+        detectedProjectType: 'website',
+        spans: [
+          {
+            id: 'sp-unv',
+            quote: 'invented quote',
+            start: null,
+            end: null,
+            offsetHint: null,
+            kind: 'fact',
+            linkedItemIds: ['f-q', 'c-q'],
+            verificationStatus: 'unverified',
+          },
+        ],
+        ambiguousItems: [
+          {
+            id: 'amb-unv',
+            term: 'modern',
+            reason: 'Unverified',
+            spanId: 'sp-unv',
+            origin: 'needs_review',
+          },
+        ],
+        missingItems: [],
+        fields: [
+          {
+            id: 'f-q',
+            key: 'goal',
+            label: 'Goal',
+            value: 'Invented',
+            origin: 'quote',
+            spanIds: ['sp-unv', 'ghost'],
+          },
+        ],
+        checklist: [
+          {
+            id: 'c-q',
+            label: 'Feature',
+            category: 'Core',
+            origin: 'quote',
+            spanIds: ['sp-unv'],
+            status: 'confirmed',
+          },
+        ],
+        questions: [],
+        conflicts: [
+          {
+            id: 'cf-1',
+            type: 'other',
+            title: 'Notice',
+            summary: 'Check',
+            rawClaims: [{ claim: 'invented', spanId: 'sp-unv' }],
+            severity: 'warning',
+          },
+        ],
+      },
+      verificationMeta: {
+        totalSpans: 1,
+        exactCount: 0,
+        normalizedCount: 0,
+        unverifiedCount: 1,
+        downgradedItemIds: [],
+        durationMs: 1,
+        clashRuleCount: 4,
+      },
+      source: 'live',
+      projectType: 'website',
+      readinessScore: 0,
+    });
+
+    expect(exported.fields[0].origin).toBe('needs_review');
+    expect(exported.fields[0].spanIds).toEqual([]);
+    expect(exported.checklist[0].origin).toBe('needs_review');
+    expect(exported.checklist[0].status).toBe('needs_review');
+    expect(exported.conflicts[0].rawClaims[0].spanId).toBeNull();
+    expect(exported.confirmedFieldIds).toEqual([]);
+    expect(exported.unresolvedItemIds).toEqual(
+      expect.arrayContaining(['f-q', 'c-q', 'amb-unv']),
+    );
+  });
 });

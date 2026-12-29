@@ -50,7 +50,7 @@ export function formatWhatsAppFollowUp(
   const open = getOpenQuestionsSorted(questions);
 
   if (open.length === 0) {
-    return `*Quick update — ${contextLabel}*\n\nNo open clarifying questions left. Everything looks ready to confirm.`;
+    return `*Quick update — ${contextLabel}*\n\nNo open clarifying questions left right now.`;
   }
 
   const intro = options.intro?.trim()
@@ -91,7 +91,7 @@ export function formatEmailFollowUp(
       '',
       'Hi,',
       '',
-      `There are no open clarifying questions remaining for ${contextLabel}. Everything is ready to confirm.`,
+      `There are no open clarifying questions remaining for ${contextLabel} right now.`,
       '',
       'Thanks,',
     ].join('\n');

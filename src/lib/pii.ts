@@ -104,6 +104,9 @@ const NON_NAME_WORDS = new Set([
 const CURRENCY_PREFIX_REGEX = /(?:[₹$€£¥]|\b(?:rs\.?|inr|usd|eur|gbp))\s*$/i;
 const CURRENCY_SUFFIX_REGEX =
   /^(?:\/-|\s*(?:k|lakh|lac|cr|crore|inr|usd|eur|gbp|rs\.?)\b)/i;
+const NON_PHONE_PREFIX_REGEX =
+  /\b(?:order|id|sku|invoice|ref|ticket|budget|cost|price|fee|amount)(?:\s*(?:id|no\.?|number|is|of|around|[:#]))?\s*$/i;
+const NON_PHONE_SUFFIX_REGEX = /^\s*\/(?:mo(?:nth)?|yr|year)\b/i;
 
 const STRICT_INTL_PHONE_SHAPE = /^\+\d{1,3}(?:[\s.-]?(?:\(\d{1,4}\)|\d{1,5}))+$/;
 const STRICT_LOCAL_PHONE_SHAPES = [
@@ -166,13 +169,13 @@ function isStrictPhoneCandidate(
     return false;
   }
 
-  // Reject currency / budget values before or after.
-  const prefix = text.slice(Math.max(0, start - 10), start);
-  if (CURRENCY_PREFIX_REGEX.test(prefix)) {
+  // Reject currency / budget / ID values before or after.
+  const prefix = text.slice(Math.max(0, start - 24), start);
+  if (CURRENCY_PREFIX_REGEX.test(prefix) || NON_PHONE_PREFIX_REGEX.test(prefix)) {
     return false;
   }
-  const suffix = text.slice(end, Math.min(text.length, end + 10));
-  if (CURRENCY_SUFFIX_REGEX.test(suffix)) {
+  const suffix = text.slice(end, Math.min(text.length, end + 16));
+  if (CURRENCY_SUFFIX_REGEX.test(suffix) || NON_PHONE_SUFFIX_REGEX.test(suffix)) {
     return false;
   }
 
@@ -251,17 +254,39 @@ export function maskPii(
 
   const accepted: CandidateMatch[] = [];
 
+  // When URLs are left unmasked (default), treat URL ranges as exclusion zones
+  // so email/phone matchers never corrupt scope-bearing URLs.
+  const urlExclusions: Array<{ start: number; end: number }> = [];
+  if (!maskUrls) {
+    URL_REGEX.lastIndex = 0;
+    let urlMatch: RegExpExecArray | null;
+    while ((urlMatch = URL_REGEX.exec(rawText)) !== null) {
+      const trimmed = trimUrlTrailingPunctuation(urlMatch[0]);
+      if (trimmed.length > 0) {
+        urlExclusions.push({
+          start: urlMatch.index,
+          end: urlMatch.index + trimmed.length,
+        });
+      }
+    }
+  }
+  const overlapsUrlExclusion = (start: number, end: number): boolean =>
+    urlExclusions.some((ex) => start < ex.end && end > ex.start);
+
   // 1. Emails (highest priority)
   if (maskEmails) {
     EMAIL_REGEX.lastIndex = 0;
     let match: RegExpExecArray | null;
     while ((match = EMAIL_REGEX.exec(rawText)) !== null) {
       const original = match[0];
+      const start = match.index;
+      const end = start + original.length;
+      if (overlapsUrlExclusion(start, end)) continue;
       tryAccept(
         {
           kind: 'email',
-          origStart: match.index,
-          origEnd: match.index + original.length,
+          origStart: start,
+          origEnd: end,
           original,
         },
         accepted,
@@ -277,6 +302,7 @@ export function maskPii(
       const original = match[0];
       const start = match.index;
       const end = start + original.length;
+      if (overlapsUrlExclusion(start, end)) continue;
       if (!isStrictPhoneCandidate(rawText, start, end, original)) continue;
       tryAccept({ kind: 'phone', origStart: start, origEnd: end, original }, accepted);
     }
@@ -318,6 +344,13 @@ export function maskPii(
     total: 0,
   };
 
+  const nextSeqByKind: Record<PiiKind, number> = {
+    email: 0,
+    phone: 0,
+    url: 0,
+    name: 0,
+  };
+
   let maskedText = '';
   let origCursor = 0;
   const piiEntries: PiiEntry[] = [];
@@ -325,8 +358,13 @@ export function maskPii(
   for (const item of accepted) {
     counts[item.kind] += 1;
     counts.total += 1;
-    const seq = counts[item.kind];
-    const placeholder = `[${PLACEHOLDER_PREFIX[item.kind]}_${seq}]`;
+    let seq = nextSeqByKind[item.kind] + 1;
+    let placeholder = `[${PLACEHOLDER_PREFIX[item.kind]}_${seq}]`;
+    while (rawText.includes(placeholder)) {
+      seq += 1;
+      placeholder = `[${PLACEHOLDER_PREFIX[item.kind]}_${seq}]`;
+    }
+    nextSeqByKind[item.kind] = seq;
 
     maskedText += rawText.slice(origCursor, item.origStart);
     const maskedStart = maskedText.length;
@@ -471,10 +509,12 @@ export function remapAnalysisToOriginal(
     })),
     missingItems: analysis.missingItems.map((item) => ({
       ...item,
+      label: restore(item.label),
       reason: restore(item.reason),
     })),
     fields: analysis.fields.map((field) => ({
       ...field,
+      label: restore(field.label),
       value: field.value === null ? null : restore(field.value),
     })),
     checklist: analysis.checklist.map((item) => ({
@@ -483,6 +523,7 @@ export function remapAnalysisToOriginal(
     })),
     conflicts: analysis.conflicts.map((conflict) => ({
       ...conflict,
+      title: restore(conflict.title),
       summary: restore(conflict.summary),
       rawClaims: conflict.rawClaims.map((claim) => ({
         ...claim,

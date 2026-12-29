@@ -5,7 +5,7 @@
  * Zero internal retries (`retryOptions.attempts = 1`) so the pipeline owns budgets.
  * Uses `ThinkingLevel.MINIMAL`, default temperature, and NO frequency/presence penalties.
  */
-import { ApiError, GoogleGenAI, ThinkingLevel } from '@google/genai';
+import { ApiError, FinishReason, GoogleGenAI, ThinkingLevel } from '@google/genai';
 import type { z } from 'zod';
 import {
   PhaseAExtractionSchema,
@@ -15,6 +15,11 @@ import {
   type PhaseBQuestions,
 } from '../contracts';
 import { LlmProviderError } from './env';
+import {
+  createLinkedController,
+  mapHttpStatusError,
+  parseStructuredJson,
+} from './llm-shared';
 
 const GEMINI_MAX_OUTPUT_TOKENS = 4096;
 
@@ -25,47 +30,6 @@ export interface GeminiPhaseInput {
   timeoutMs: number;
   signal?: AbortSignal;
   apiKey?: string | null;
-}
-
-function createLinkedController(
-  timeoutMs: number,
-  externalSignal?: AbortSignal,
-): {
-  controller: AbortController;
-  didTimeout: () => boolean;
-  cleanup: () => void;
-} {
-  const controller = new AbortController();
-  let timedOut = false;
-
-  const safeMs = Math.max(1, Math.floor(timeoutMs));
-  const timer = setTimeout(() => {
-    timedOut = true;
-    controller.abort();
-  }, safeMs);
-
-  const onExternalAbort = (): void => {
-    controller.abort();
-  };
-
-  if (externalSignal) {
-    if (externalSignal.aborted) {
-      controller.abort();
-    } else {
-      externalSignal.addEventListener('abort', onExternalAbort, { once: true });
-    }
-  }
-
-  return {
-    controller,
-    didTimeout: () => timedOut,
-    cleanup: () => {
-      clearTimeout(timer);
-      if (externalSignal) {
-        externalSignal.removeEventListener('abort', onExternalAbort);
-      }
-    },
-  };
 }
 
 function mapGeminiError(
@@ -89,51 +53,7 @@ function mapGeminiError(
 
   if (err instanceof ApiError) {
     const status = typeof err.status === 'number' ? err.status : null;
-    if (status === 429) {
-      return new LlmProviderError({
-        provider: 'gemini',
-        kind: 'rate_limit',
-        retryable: true,
-        status,
-        message: 'Gemini rate limit reached.',
-      });
-    }
-    if (status === 408 || status === 504) {
-      return new LlmProviderError({
-        provider: 'gemini',
-        kind: 'timeout',
-        retryable: true,
-        status,
-        message: 'Gemini request timed out.',
-      });
-    }
-    if (status !== null && status >= 500) {
-      return new LlmProviderError({
-        provider: 'gemini',
-        kind: 'server_error',
-        retryable: true,
-        status,
-        message: `Gemini service error (HTTP ${status}).`,
-      });
-    }
-    if (status === 401 || status === 403) {
-      return new LlmProviderError({
-        provider: 'gemini',
-        kind: 'server_error',
-        retryable: false,
-        status,
-        message: 'Gemini authentication failed.',
-      });
-    }
-    return new LlmProviderError({
-      provider: 'gemini',
-      kind: 'server_error',
-      retryable: false,
-      status,
-      message: status
-        ? `Gemini request failed (HTTP ${status}).`
-        : 'Gemini request failed.',
-    });
+    return mapHttpStatusError('gemini', 'Gemini', status);
   }
 
   if (err instanceof Error && (err.name === 'AbortError' || err.name === 'TimeoutError')) {
@@ -203,42 +123,34 @@ async function runGeminiStructured<T>(options: {
       },
     });
 
+    const finishReason = response.candidates?.[0]?.finishReason;
+    if (finishReason === FinishReason.MAX_TOKENS) {
+      throw new LlmProviderError({
+        provider: 'gemini',
+        kind: 'bad_output',
+        retryable: true,
+        status: null,
+        message: 'Gemini response was truncated.',
+      });
+    }
+
     const content = response.text;
-    if (typeof content !== 'string' || content.trim().length === 0) {
+    if (
+      (typeof content !== 'string' || content.trim().length === 0) &&
+      (finishReason === FinishReason.SAFETY ||
+        finishReason === FinishReason.RECITATION ||
+        finishReason === FinishReason.BLOCKLIST)
+    ) {
       throw new LlmProviderError({
         provider: 'gemini',
         kind: 'bad_output',
         retryable: true,
         status: null,
-        message: 'Gemini returned an empty response.',
+        message: 'Gemini blocked the response.',
       });
     }
 
-    let parsedJson: unknown;
-    try {
-      parsedJson = JSON.parse(content);
-    } catch {
-      throw new LlmProviderError({
-        provider: 'gemini',
-        kind: 'bad_output',
-        retryable: true,
-        status: null,
-        message: 'Gemini returned invalid JSON.',
-      });
-    }
-
-    const validated = options.schema.safeParse(parsedJson);
-    if (!validated.success) {
-      throw new LlmProviderError({
-        provider: 'gemini',
-        kind: 'bad_output',
-        retryable: true,
-        status: null,
-        message: 'Gemini response did not match the expected schema.',
-      });
-    }
-
-    return validated.data;
+    return parseStructuredJson('gemini', 'Gemini', content, options.schema);
   } catch (err) {
     throw mapGeminiError(err, didTimeout(), Boolean(options.signal?.aborted));
   } finally {

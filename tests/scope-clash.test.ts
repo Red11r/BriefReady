@@ -127,4 +127,60 @@ describe('detectScopeClashes', () => {
     });
     expect(rangeB.conflicts).toHaveLength(0);
   });
+
+  it('ignores non-currency counts like users 5000 / orders 100 and routine weekdays', () => {
+    const result = detectScopeClashes({
+      analyzedText:
+        'We expect users 5000 and orders 100 in month one, with customers 200 and partners 15000 later. ' +
+        'Team standups every Monday and support closed on Sunday. Build a full Swiggy clone marketplace.',
+      spans: [],
+      fields: [],
+      checklist: [],
+    });
+    expect(result.conflicts).toHaveLength(0);
+  });
+
+  it('ignores negated payment / mobile platform keywords and installment/deposit budgets', () => {
+    const negated = detectScopeClashes({
+      analyzedText:
+        'Budget is ₹15,000 for a landing page with no payment, no iOS, and no Android app. Launch by Friday.',
+      spans: [],
+      fields: [],
+      checklist: [],
+    });
+    expect(negated.conflicts).toHaveLength(0);
+
+    const installment = detectScopeClashes({
+      analyzedText:
+        'Deposit ₹15,000 to start a Swiggy clone marketplace, remaining ₹1,50,000 installment on launch.',
+      spans: [],
+      fields: [],
+      checklist: [],
+    });
+    expect(installment.conflicts).toHaveLength(0);
+  });
+
+  it('does not let an unrelated LLM budget_vs_scope conflict suppress Rule 4 internal contradiction', () => {
+    const result = detectScopeClashes({
+      analyzedText:
+        'Client wrote ₹15,000 fixed at the top and later approved ₹2,00,000 for the build.',
+      spans: [],
+      fields: [],
+      checklist: [],
+      existingConflicts: [
+        {
+          id: 'llm-cf-1',
+          type: 'budget_vs_scope',
+          title: 'Low budget vs scope',
+          summary: 'Budget may not cover requested features.',
+          rawClaims: [{ claim: '₹15,000 fixed', spanId: null }],
+          severity: 'blocker',
+        },
+      ],
+    });
+    expect(result.conflicts.some((c) => c.id === 'llm-cf-1')).toBe(true);
+    expect(result.conflicts.some((c) => c.id === 'rule-cf-budget-internal')).toBe(
+      true,
+    );
+  });
 });

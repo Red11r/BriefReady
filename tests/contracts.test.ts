@@ -6,6 +6,7 @@ import {
   BriefExportSchema,
   PhaseAExtractionSchema,
   PhaseBQuestionsSchema,
+  QuestionsRequestSchema,
   SampleBriefSchema,
   toStrictJsonSchema,
 } from '@/lib/contracts';
@@ -80,12 +81,16 @@ describe('toStrictJsonSchema', () => {
   it('produces strict cross-provider JSON Schema for PhaseAExtractionSchema', () => {
     const schema = toStrictJsonSchema(PhaseAExtractionSchema);
     expect(schema.type).toBe('object');
+    expect(schema).not.toHaveProperty('$schema');
+    expect(toStrictJsonSchema(PhaseAExtractionSchema)).toBe(schema);
     assertStrictJsonSchema(schema);
   });
 
   it('produces strict cross-provider JSON Schema for PhaseBQuestionsSchema', () => {
     const schema = toStrictJsonSchema(PhaseBQuestionsSchema);
     expect(schema.type).toBe('object');
+    expect(schema).not.toHaveProperty('$schema');
+    expect(toStrictJsonSchema(PhaseBQuestionsSchema)).toBe(schema);
     assertStrictJsonSchema(schema);
   });
 
@@ -157,6 +162,15 @@ describe('AnalyzeRequestSchema', () => {
       }).success,
     ).toBe(false);
 
+    // .max(MAX_BRIEF_CHARS) must run BEFORE .trim()
+    expect(
+      AnalyzeRequestSchema.safeParse({
+        rawText: ` ${'a'.repeat(MAX_BRIEF_CHARS)}`,
+        projectType: null,
+        piiCount: 0,
+      }).success,
+    ).toBe(false);
+
     expect(
       AnalyzeRequestSchema.safeParse({
         rawText: 'Valid text',
@@ -219,6 +233,15 @@ describe('Sample fixtures', () => {
           expect(span.start, `${sample.id}: exact span "${span.id}" missing start`).not.toBeNull();
           expect(span.end, `${sample.id}: exact span "${span.id}" missing end`).not.toBeNull();
           expect(sample.rawText.slice(span.start!, span.end!)).toBe(span.quote);
+        }
+        if (span.verificationStatus === 'normalized') {
+          expect(span.start, `${sample.id}: normalized span "${span.id}" missing start`).not.toBeNull();
+          expect(span.end, `${sample.id}: normalized span "${span.id}" missing end`).not.toBeNull();
+          expect(Number.isInteger(span.start)).toBe(true);
+          expect(Number.isInteger(span.end)).toBe(true);
+          expect(span.start!).toBeGreaterThanOrEqual(0);
+          expect(span.end!).toBeGreaterThan(span.start!);
+          expect(span.end!).toBeLessThanOrEqual(sample.rawText.length);
         }
         if (span.verificationStatus === 'unverified') {
           expect(span.start, `${sample.id}: unverified span "${span.id}" must have null start`).toBeNull();
@@ -424,6 +447,47 @@ describe('BriefExportSchema', () => {
     expect(BriefExportSchema.safeParse(base).success).toBe(false);
     expect(
       BriefExportSchema.safeParse({ ...base, schemaVersion: '2.0', readinessScore: 50 }).success,
+    ).toBe(false);
+  });
+});
+
+describe('QuestionsRequestSchema bounds', () => {
+  it('enforces array and string length bounds', () => {
+    const empty = {
+      projectType: 'website' as const,
+      fields: [],
+      checklist: [],
+      missingItems: [],
+      ambiguousItems: [],
+      conflicts: [],
+    };
+    expect(QuestionsRequestSchema.safeParse(empty).success).toBe(true);
+
+    const tooManyFields = Array.from({ length: 101 }, (_, i) => ({
+      id: `f-${i}`,
+      key: 'goal' as const,
+      label: 'Goal',
+      value: null,
+      origin: 'quote' as const,
+      spanIds: [],
+    }));
+    expect(
+      QuestionsRequestSchema.safeParse({ ...empty, fields: tooManyFields }).success,
+    ).toBe(false);
+
+    expect(
+      QuestionsRequestSchema.safeParse({
+        ...empty,
+        missingItems: [
+          {
+            id: 'm1',
+            field: 'budget',
+            label: 'x'.repeat(2_001),
+            reason: 'Too long label',
+            severity: 'blocker' as const,
+          },
+        ],
+      }).success,
     ).toBe(false);
   });
 });

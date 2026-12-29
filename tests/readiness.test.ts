@@ -169,6 +169,63 @@ describe('computeReadiness', () => {
     expect(result.confirmedChecklist).toBe(1);
     expect(result.unverifiedCount).toBe(1);
   });
+
+  it('excludes tbc quote checklist items and avoids double-counting unverified spans vs linked items', () => {
+    const analysis: BriefAnalysis = {
+      isProjectRequest: true,
+      detectedProjectType: 'website',
+      spans: [
+        {
+          id: 'sp-unv-linked',
+          quote: 'unverified quote',
+          start: null,
+          end: null,
+          offsetHint: null,
+          kind: 'fact',
+          linkedItemIds: ['f-unv'],
+          verificationStatus: 'unverified',
+        },
+        {
+          id: 'sp-unv-orphan',
+          quote: 'orphan unverified',
+          start: null,
+          end: null,
+          offsetHint: null,
+          kind: 'fact',
+          linkedItemIds: [],
+          verificationStatus: 'unverified',
+        },
+      ],
+      ambiguousItems: [],
+      missingItems: [],
+      fields: [
+        {
+          id: 'f-unv',
+          key: 'goal',
+          label: 'Goal',
+          value: 'Some goal',
+          origin: 'needs_review',
+          spanIds: ['sp-unv-linked'],
+        },
+      ],
+      checklist: [
+        {
+          id: 'c-tbc',
+          label: 'Maybe SSO',
+          category: 'Auth',
+          origin: 'quote',
+          spanIds: [],
+          status: 'tbc',
+        },
+      ],
+      questions: [],
+      conflicts: [],
+    };
+    const result = computeReadiness(analysis);
+    expect(result.confirmedChecklist).toBe(0);
+    // f-unv + orphan unverified span = 2 (sp-unv-linked is NOT double-counted)
+    expect(result.unverifiedCount).toBe(2);
+  });
 });
 
 describe('workspaceReducer & session-storage', () => {
@@ -300,5 +357,218 @@ describe('workspaceReducer & session-storage', () => {
     expect(loadSessionState()).toBeNull();
     expect(() => saveSessionState(state)).not.toThrow();
     expect(() => clearSessionState()).not.toThrow();
+  });
+
+  it('handles remaining reducer actions, invalid optionId, blank EDIT_FIELD, and duplicate MERGE_PHASE_B IDs', () => {
+    const sample = mustGetSample('hinglish-whatsapp');
+    let state = workspaceReducer(createInitialWorkspaceState(), {
+      type: 'LOAD_ANALYSIS',
+      payload: {
+        rawText: sample.rawText,
+        analysis: sample.response.analysis,
+        verificationMeta: sample.response.verificationMeta,
+        source: sample.response.source,
+        phaseBStatus: 'ok',
+      },
+    });
+
+    state = workspaceReducer(state, {
+      type: 'OVERRIDE_STATUS',
+      payload: { target: 'field', id: state.analysis!.fields[0].id },
+    });
+    expect(state.analysis!.fields[0].origin).toBe('user_override');
+
+    state = workspaceReducer(state, {
+      type: 'OVERRIDE_STATUS',
+      payload: { target: 'ambiguous', id: state.analysis!.ambiguousItems[0].id },
+    });
+    expect(state.analysis!.ambiguousItems[0].origin).toBe('user_override');
+
+    state = workspaceReducer(state, {
+      type: 'EDIT_FIELD',
+      payload: { fieldId: state.analysis!.fields[0].id, value: '   ' },
+    });
+    expect(state.analysis!.fields[0].value).toBeNull();
+
+    // Invalid optionId is a no-op
+    const beforeInvalid = state.analysis!.questions[0];
+    state = workspaceReducer(state, {
+      type: 'RESOLVE_QUESTION',
+      payload: { questionId: beforeInvalid.id, optionId: 'nonexistent-opt' },
+    });
+    expect(state.analysis!.questions[0].selectedOptionId).toBe(
+      beforeInvalid.selectedOptionId,
+    );
+
+    state = workspaceReducer(state, {
+      type: 'SET_PROJECT_TYPE',
+      payload: { projectType: 'ui_ux_design' },
+    });
+    state = workspaceReducer(state, {
+      type: 'SET_ACTIVE_ITEM',
+      payload: { itemId: 'hw-fld-goal' },
+    });
+    state = workspaceReducer(state, {
+      type: 'SET_ACTIVE_PANE',
+      payload: { pane: 'questions' },
+    });
+    state = workspaceReducer(state, {
+      type: 'SET_PII_ENABLED',
+      payload: { enabled: false },
+    });
+    state = workspaceReducer(state, {
+      type: 'SET_MASK_URLS',
+      payload: { enabled: true },
+    });
+    state = workspaceReducer(state, {
+      type: 'SET_MASK_NAMES',
+      payload: { enabled: true },
+    });
+    state = workspaceReducer(state, {
+      type: 'SET_SHOW_MASKED',
+      payload: { showMasked: true },
+    });
+    expect(state.projectTypeOverride).toBe('ui_ux_design');
+    expect(state.activeItemId).toBe('hw-fld-goal');
+    expect(state.activePane).toBe('questions');
+    expect(state.piiEnabled).toBe(false);
+    expect(state.maskUrls).toBe(true);
+    expect(state.maskNames).toBe(true);
+    expect(state.showMasked).toBe(true);
+
+    // MERGE_PHASE_B updates unresolved question and deduplicates incoming IDs (keeps first)
+    const targetQId = state.analysis!.questions[0].id;
+    state = workspaceReducer(state, {
+      type: 'MERGE_PHASE_B',
+      payload: {
+        phaseBStatus: 'ok',
+        questions: [
+          {
+            id: targetQId,
+            rank: 1,
+            prompt: 'Updated prompt',
+            whyItMatters: 'Updated reason',
+            linkedGapIds: [],
+            options: [],
+            selectedOptionId: null,
+            resolvedValue: null,
+          },
+          {
+            id: targetQId,
+            rank: 1,
+            prompt: 'Duplicate should be ignored',
+            whyItMatters: 'Ignored',
+            linkedGapIds: [],
+            options: [],
+            selectedOptionId: null,
+            resolvedValue: null,
+          },
+        ],
+      },
+    });
+    expect(
+      state.analysis!.questions.find((q) => q.id === targetQId)?.prompt,
+    ).toBe('Updated prompt');
+  });
+
+  it('persists, validates, handles quota/corruption, and clears sessionStorage with window stub', () => {
+    const store = new Map<string, string>();
+    const fakeStorage = {
+      getItem: (k: string) => store.get(k) ?? null,
+      setItem: (k: string, v: string) => {
+        store.set(k, v);
+      },
+      removeItem: (k: string) => {
+        store.delete(k);
+      },
+    };
+    const originalWindow = (globalThis as { window?: unknown }).window;
+    (globalThis as { window?: unknown }).window = { sessionStorage: fakeStorage };
+
+    try {
+      const sample = mustGetSample('one-liner');
+      const state = workspaceReducer(createInitialWorkspaceState(), {
+        type: 'LOAD_ANALYSIS',
+        payload: {
+          rawText: sample.rawText,
+          analysis: sample.response.analysis,
+          verificationMeta: sample.response.verificationMeta,
+          source: sample.response.source,
+          phaseBStatus: 'ok',
+          piiEntries: [
+            {
+              id: 'pii-1',
+              kind: 'email',
+              placeholder: '[EMAIL_1]',
+              original: 'a@b.com',
+              origStart: 0,
+              origEnd: 7,
+              maskedStart: 0,
+              maskedEnd: 9,
+            },
+          ],
+        },
+      });
+
+      saveSessionState(state);
+      expect(loadSessionState()).toEqual(state);
+
+      // Corrupt JSON rejected
+      fakeStorage.setItem('briefready.session.v1', '{bad json');
+      expect(loadSessionState()).toBeNull();
+
+      // Negative / inverted PII offsets rejected
+      fakeStorage.setItem(
+        'briefready.session.v1',
+        JSON.stringify({
+          ...state,
+          piiEntries: [
+            { ...state.piiEntries[0], origStart: -1, origEnd: 5 },
+          ],
+        }),
+      );
+      expect(loadSessionState()).toBeNull();
+
+      fakeStorage.setItem(
+        'briefready.session.v1',
+        JSON.stringify({
+          ...state,
+          piiEntries: [
+            { ...state.piiEntries[0], maskedStart: 10, maskedEnd: 2 },
+          ],
+        }),
+      );
+      expect(loadSessionState()).toBeNull();
+
+      // >15k rawText rejected
+      fakeStorage.setItem(
+        'briefready.session.v1',
+        JSON.stringify({
+          ...state,
+          rawText: 'a'.repeat(15_001),
+        }),
+      );
+      expect(loadSessionState()).toBeNull();
+
+      clearSessionState();
+      expect(store.size).toBe(0);
+
+      // Quota error safely swallowed
+      (globalThis as { window?: unknown }).window = {
+        sessionStorage: {
+          ...fakeStorage,
+          setItem: () => {
+            throw new Error('QuotaExceededError');
+          },
+        },
+      };
+      expect(() => saveSessionState(state)).not.toThrow();
+    } finally {
+      if (originalWindow === undefined) {
+        delete (globalThis as { window?: unknown }).window;
+      } else {
+        (globalThis as { window?: unknown }).window = originalWindow;
+      }
+    }
   });
 });

@@ -4,6 +4,7 @@
  * Session-only, zero permanent server storage, zero brief text in URLs.
  * Call from client `useEffect` / event handlers only.
  */
+import { MAX_BRIEF_CHARS } from '@/lib/constants';
 import {
   BriefAnalysisSchema,
   PhaseBStatusSchema,
@@ -28,6 +29,10 @@ function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === 'object' && value !== null && !Array.isArray(value);
 }
 
+function isNonNegInt(value: unknown): value is number {
+  return typeof value === 'number' && Number.isInteger(value) && value >= 0;
+}
+
 function isValidPiiEntry(value: unknown): value is PiiEntry {
   if (!isRecord(value)) return false;
   return (
@@ -36,16 +41,20 @@ function isValidPiiEntry(value: unknown): value is PiiEntry {
     VALID_PII_KINDS.has(value.kind as PiiEntry['kind']) &&
     typeof value.placeholder === 'string' &&
     typeof value.original === 'string' &&
-    typeof value.origStart === 'number' &&
-    typeof value.origEnd === 'number' &&
-    typeof value.maskedStart === 'number' &&
-    typeof value.maskedEnd === 'number'
+    isNonNegInt(value.origStart) &&
+    isNonNegInt(value.origEnd) &&
+    isNonNegInt(value.maskedStart) &&
+    isNonNegInt(value.maskedEnd) &&
+    value.origEnd >= value.origStart &&
+    value.maskedEnd >= value.maskedStart
   );
 }
 
 function parseWorkspaceState(raw: unknown): WorkspaceState | null {
   if (!isRecord(raw)) return null;
-  if (typeof raw.rawText !== 'string') return null;
+  if (typeof raw.rawText !== 'string' || raw.rawText.length > MAX_BRIEF_CHARS) {
+    return null;
+  }
   if (!Array.isArray(raw.piiEntries) || !raw.piiEntries.every(isValidPiiEntry)) {
     return null;
   }

@@ -8,14 +8,18 @@ import { MAX_BRIEF_CHARS, OVERFLOW_CHARS_DEFAULT } from '../constants';
 
 export interface ServerEnv {
   groqApiKey: string | null;
+  adaptionApiKey: string | null;
   geminiApiKey: string | null;
   overflowChars: number;
   groqPrimaryModel: string;
   groqFallbackModel: string;
+  adaptionPhaseAModel: string;
+  adaptionPhaseAFallbackModel: string;
+  adaptionPhaseBModel: string;
   geminiModel: string;
 }
 
-export type LlmProvider = 'groq' | 'gemini';
+export type LlmProvider = 'groq' | 'adaption' | 'gemini';
 
 export type LlmErrorKind =
   | 'missing_key'
@@ -65,9 +69,9 @@ function readPositiveIntClamped(
   max: number,
 ): number {
   const raw = readOptionalEnv(name);
-  if (raw === null) return fallback;
+  if (raw === null || !/^\d+$/.test(raw)) return fallback;
   const parsed = Number.parseInt(raw, 10);
-  if (!Number.isFinite(parsed) || parsed <= 0) return fallback;
+  if (!Number.isSafeInteger(parsed) || parsed <= 0) return fallback;
   return Math.min(parsed, max);
 }
 
@@ -78,6 +82,7 @@ function readPositiveIntClamped(
 export function getServerEnv(): ServerEnv {
   return {
     groqApiKey: readOptionalEnv('GROQ_API_KEY'),
+    adaptionApiKey: readOptionalEnv('ADAPTION_API_KEY'),
     geminiApiKey: readOptionalEnv('GEMINI_API_KEY'),
     overflowChars: readPositiveIntClamped(
       'OVERFLOW_CHARS',
@@ -88,6 +93,13 @@ export function getServerEnv(): ServerEnv {
       readOptionalEnv('GROQ_PRIMARY_MODEL') ?? 'openai/gpt-oss-120b',
     groqFallbackModel:
       readOptionalEnv('GROQ_FALLBACK_MODEL') ?? 'qwen/qwen3.8-27b',
+    adaptionPhaseAModel:
+      readOptionalEnv('ADAPTION_PHASE_A_MODEL') ?? 'qwen4-35b-a3b',
+    adaptionPhaseAFallbackModel:
+      readOptionalEnv('ADAPTION_PHASE_A_FALLBACK_MODEL') ??
+      'deepseek-v4.1-flash-1017',
+    adaptionPhaseBModel:
+      readOptionalEnv('ADAPTION_PHASE_B_MODEL') ?? 'qwen4-35b-a3b',
     geminiModel: readOptionalEnv('GEMINI_MODEL') ?? 'gemini-3.5-flash-lite',
   };
 }

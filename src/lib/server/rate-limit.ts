@@ -53,6 +53,8 @@ export function createRateLimiter(options: RateLimiterOptions): RateLimiter {
       const active = existing ? existing.filter((ts) => ts > cutoff) : [];
 
       if (active.length >= maxRequests) {
+        // Refresh recency so spoofed traffic cannot evict actively throttled keys first.
+        buckets.delete(key);
         buckets.set(key, active);
         const oldest = active[0];
         const retryAfterMs = Math.max(1, oldest + windowMs - current);

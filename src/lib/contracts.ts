@@ -275,7 +275,7 @@ export type PhaseBQuestions = z.infer<typeof PhaseBQuestionsSchema>;
 // ---------------------------------------------------------------------------
 
 export const AnalyzeRequestSchema = z.object({
-  rawText: z.string().trim().min(1).max(MAX_BRIEF_CHARS),
+  rawText: z.string().max(MAX_BRIEF_CHARS).trim().min(1),
   projectType: ProjectTypeSchema.nullable(),
   piiCount: z.number().int().nonnegative(),
 });
@@ -317,15 +317,68 @@ export const ApiErrorSchema = z.object({
 });
 export type ApiError = z.infer<typeof ApiErrorSchema>;
 
+// Bounded item schemas for Phase B retry to prevent oversized request payloads.
+const BoundedIdSchema = z.string().min(1).max(200);
+const BoundedTextSchema = z.string().min(1).max(2_000);
+const BoundedNullableTextSchema = z.string().max(2_000).nullable();
+
+const QuestionsRequestFieldSchema = z.object({
+  id: BoundedIdSchema,
+  key: FieldKeySchema,
+  label: BoundedTextSchema,
+  value: BoundedNullableTextSchema,
+  origin: OriginSchema,
+  spanIds: z.array(BoundedIdSchema).max(50),
+});
+
+const QuestionsRequestChecklistItemSchema = z.object({
+  id: BoundedIdSchema,
+  label: BoundedTextSchema,
+  category: BoundedTextSchema,
+  origin: OriginSchema,
+  spanIds: z.array(BoundedIdSchema).max(50),
+  status: ChecklistStatusSchema,
+});
+
+const QuestionsRequestMissingItemSchema = z.object({
+  id: BoundedIdSchema,
+  field: BoundedTextSchema,
+  label: BoundedTextSchema,
+  reason: BoundedTextSchema,
+  severity: SeveritySchema,
+});
+
+const QuestionsRequestAmbiguousItemSchema = z.object({
+  id: BoundedIdSchema,
+  term: BoundedTextSchema,
+  reason: BoundedTextSchema,
+  spanId: BoundedIdSchema.nullable(),
+  origin: OriginSchema,
+});
+
+const QuestionsRequestConflictClaimSchema = z.object({
+  claim: BoundedTextSchema,
+  spanId: BoundedIdSchema.nullable(),
+});
+
+const QuestionsRequestConflictItemSchema = z.object({
+  id: BoundedIdSchema,
+  type: ConflictTypeSchema,
+  title: BoundedTextSchema,
+  summary: BoundedTextSchema,
+  rawClaims: z.array(QuestionsRequestConflictClaimSchema).max(20),
+  severity: SeveritySchema,
+});
+
 // Strictly forbids `rawText` and `spans` so Phase B retry enforces zero raw chat exposure.
 export const QuestionsRequestSchema = z
   .object({
     projectType: ProjectTypeSchema.nullable(),
-    fields: z.array(BriefFieldSchema),
-    checklist: z.array(ChecklistItemSchema),
-    missingItems: z.array(MissingItemSchema),
-    ambiguousItems: z.array(AmbiguousItemSchema),
-    conflicts: z.array(ConflictItemSchema),
+    fields: z.array(QuestionsRequestFieldSchema).max(100),
+    checklist: z.array(QuestionsRequestChecklistItemSchema).max(100),
+    missingItems: z.array(QuestionsRequestMissingItemSchema).max(100),
+    ambiguousItems: z.array(QuestionsRequestAmbiguousItemSchema).max(100),
+    conflicts: z.array(QuestionsRequestConflictItemSchema).max(100),
   })
   .strict();
 export type QuestionsRequest = z.infer<typeof QuestionsRequestSchema>;
@@ -433,18 +486,26 @@ function enforceStrictObjectNodes(node: unknown): unknown {
   return out;
 }
 
+const strictJsonSchemaCache = new WeakMap<z.ZodType, Record<string, unknown>>();
+
 /**
  * Convert a Zod v4 schema into a cross-provider strict JSON Schema compatible
  * with OpenAI / Groq (`strict: true`) and Gemini structured outputs.
  *
- * Recursively enforces `additionalProperties: false` on every object node and
- * ensures every key in `properties` appears in `required`.
+ * Recursively enforces `additionalProperties: false` on every object node,
+ * ensures every key in `properties` appears in `required`, strips root
+ * `$schema`, and caches results by schema reference.
  */
 export function toStrictJsonSchema(schema: z.ZodType): Record<string, unknown> {
+  const cached = strictJsonSchemaCache.get(schema);
+  if (cached) return cached;
+
   const raw = z.toJSONSchema(schema);
   const strict = enforceStrictObjectNodes(raw);
   if (!isRecord(strict)) {
     throw new Error('toStrictJsonSchema expected an object JSON Schema root');
   }
+  delete strict.$schema;
+  strictJsonSchemaCache.set(schema, strict);
   return strict;
 }

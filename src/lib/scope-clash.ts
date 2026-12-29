@@ -56,7 +56,7 @@ const HIGH_SCOPE_PATTERNS: readonly RegExp[] = [
 ];
 
 const TIGHT_TIMELINE_PATTERNS: readonly RegExp[] = [
-  /\b(?:by\s+this\s+|this\s+|by\s+next\s+|by\s+)?(?:monday|tuesday|wednesday|thursday|friday|saturday|sunday)\b/gi,
+  /\b(?:(?:by|before|due)\s+(?:this\s+|next\s+)?|(?:this|next)\s+|(?:deadline|launch|live)\s+(?:is\s+|on\s+|by\s+)?)(?:monday|tuesday|wednesday|thursday|friday|saturday|sunday)\b/gi,
   /\b(?:today|tonight|tomorrow|this\s+week)\b/gi,
   /\b(?:24|48|72)\s*(?:hours?|hrs?|h)\b/gi,
   /\b(?:1\s*(?:-|–|—|to)\s*[23]|[123])\s*days?\b/gi,
@@ -84,7 +84,12 @@ const CONSTRAINT_LIMIT_PATTERNS: readonly RegExp[] = [
 ];
 
 const CURRENCY_AMOUNT_PATTERN =
-  /(₹|Rs\.?\s*|INR\s*|\$|USD\s*)(\d{1,3}(?:,\d{2,3})+|\d+(?:\.\d+)?)\s*(crores?|cr|lakhs?|lacs?|k|L)?(?![a-zA-Z0-9])/gi;
+  /(₹|\$|\b(?:Rs\.?|INR|USD)\s*)(\d{1,3}(?:,\d{2,3})+|\d+(?:\.\d+)?)\s*(crores?|cr|lakhs?|lacs?|k|L)?(?![a-zA-Z0-9])/gi;
+
+const INSTALLMENT_PREFIX_PATTERN =
+  /\b(?:deposit|advance|milestone|down\s+payment|installment|booking)\s+(?:of\s+|is\s+|amount\s+)?$/i;
+const INSTALLMENT_SUFFIX_PATTERN =
+  /^\s*(?:deposit|advance|milestone|down\s+payment|installment|booking)\b/i;
 
 const NEGATION_PREFIX_PATTERN = /(?:^|[\s,;(])(?:no|not|without|skip|exclude|excluding|never)(?:\s+a|\s+an|\s+the)?\s+$/i;
 
@@ -94,6 +99,7 @@ function normalizeForCompare(text: string): string {
     .replace(/[‘’]/g, "'")
     .replace(/[“”]/g, '"')
     .replace(/[–—−]/g, '-')
+    .replace(/(\d),(?=\d)/g, '$1')
     .replace(/[^\p{L}\p{N}₹$]+/gu, ' ')
     .trim();
 }
@@ -178,6 +184,24 @@ function findFirstMatch(
   return earliest;
 }
 
+function hasNonNegatedMatch(text: string, pattern: RegExp): boolean {
+  const flags = pattern.flags.includes('g') ? pattern.flags : `${pattern.flags}g`;
+  const regex = new RegExp(pattern.source, flags);
+  let m: RegExpExecArray | null;
+  while ((m = regex.exec(text)) !== null) {
+    if (!isNegated(text, m.index)) {
+      return true;
+    }
+  }
+  return false;
+}
+
+function isInstallmentBudget(text: string, budget: ParsedBudget): boolean {
+  const prefix = text.slice(Math.max(0, budget.start - 24), budget.start);
+  const suffix = text.slice(budget.end, Math.min(text.length, budget.end + 24));
+  return INSTALLMENT_PREFIX_PATTERN.test(prefix) || INSTALLMENT_SUFFIX_PATTERN.test(suffix);
+}
+
 function findHighScopeClaim(text: string): TextMatch | null {
   const direct = findFirstMatch(text, HIGH_SCOPE_PATTERNS);
   if (direct) return direct;
@@ -185,12 +209,13 @@ function findHighScopeClaim(text: string): TextMatch | null {
   // Composite high-scope check: admin panel + (payment OR both iOS & Android)
   const adminMatch = /\badmin\s+panel\b/i.exec(text);
   if (adminMatch) {
-    const hasPayment = /\bpayments?\b|\brazorpay\b|\bstripe\b|\bcheckout\b/i.test(text);
+    const hasPayment = hasNonNegatedMatch(
+      text,
+      /\b(?:payments?|razorpay|stripe|checkout)\b/gi,
+    );
     const hasBothMobile =
-      /\bios\b/i.test(text) &&
-      /\bandroid\b/i.test(text) &&
-      !isNegated(text, text.toLowerCase().indexOf('ios')) &&
-      !isNegated(text, text.toLowerCase().indexOf('android'));
+      hasNonNegatedMatch(text, /\bios\b/gi) &&
+      hasNonNegatedMatch(text, /\bandroid\b/gi);
     if (hasPayment || hasBothMobile) {
       return {
         raw: adminMatch[0].trim(),
@@ -290,13 +315,25 @@ function isDuplicateConflict(
   candidate: ConflictItem,
   existing: readonly ConflictItem[],
 ): boolean {
+  const isInternalBudgetCandidate = candidate.id.startsWith('rule-cf-budget-internal');
   for (const item of existing) {
     if (item.type !== candidate.type) continue;
+    if (isInternalBudgetCandidate && item.id.startsWith('rule-cf-budget-internal')) {
+      return true;
+    }
     let overlappingClaims = 0;
     for (const cClaim of candidate.rawClaims) {
       if (item.rawClaims.some((eClaim) => claimsOverlap(cClaim.claim, eClaim.claim))) {
         overlappingClaims++;
       }
+    }
+    // For Rule 4 internal budget contradictions, only deduplicate when the
+    // existing conflict already references BOTH conflicting amounts.
+    if (isInternalBudgetCandidate) {
+      if (overlappingClaims >= candidate.rawClaims.length) {
+        return true;
+      }
+      continue;
     }
     if (overlappingClaims > 0) {
       return true;
@@ -369,7 +406,11 @@ export function detectScopeClashes(input: ScopeClashInput): ScopeClashResult {
 
   // Rule 1: Low budget vs high-complexity scope
   if (highScope) {
-    const lowGroup = rangeGroups.find((group) => group.every(isLowBudget));
+    const lowGroup = rangeGroups.find(
+      (group) =>
+        group.every(isLowBudget) &&
+        !group.some((b) => isInstallmentBudget(corpus, b)),
+    );
     if (lowGroup) {
       const first = lowGroup[0];
       const last = lowGroup[lowGroup.length - 1];
@@ -439,7 +480,9 @@ export function detectScopeClashes(input: ScopeClashInput): ScopeClashResult {
   // Rule 4: Internal budget contradiction (two non-range same-currency budgets differing by >= 2x)
   let foundInternalBudgetClash = false;
   for (let i = 0; i < rangeGroups.length && !foundInternalBudgetClash; i++) {
+    if (rangeGroups[i].some((b) => isInstallmentBudget(corpus, b))) continue;
     for (let j = i + 1; j < rangeGroups.length && !foundInternalBudgetClash; j++) {
+      if (rangeGroups[j].some((b) => isInstallmentBudget(corpus, b))) continue;
       const a = rangeGroups[i][rangeGroups[i].length - 1];
       const b = rangeGroups[j][0];
       if (a.currency !== b.currency) continue;

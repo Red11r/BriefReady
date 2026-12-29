@@ -53,6 +53,11 @@ export function serializeBriefExport(input: SerializeBriefInput): BriefExport {
   } = input;
 
   const validSpanIds = new Set(analysis.spans.map((span) => span.id));
+  const verifiedSpanIds = new Set(
+    analysis.spans
+      .filter((span) => span.verificationStatus !== 'unverified')
+      .map((span) => span.id),
+  );
   const validItemIds = new Set<string>([
     ...analysis.fields.map((item) => item.id),
     ...analysis.checklist.map((item) => item.id),
@@ -78,15 +83,46 @@ export function serializeBriefExport(input: SerializeBriefInput): BriefExport {
     ),
   }));
 
-  const fields = analysis.fields.map((field) => ({
-    ...field,
-    spanIds: uniqueIds(field.spanIds.filter((id) => validSpanIds.has(id))),
-  }));
+  const fields = analysis.fields.map((field) => {
+    const isQuote = field.origin === 'quote';
+    const spanIds = uniqueIds(
+      field.spanIds.filter((id) =>
+        isQuote ? verifiedSpanIds.has(id) : validSpanIds.has(id),
+      ),
+    );
+    if (isQuote && spanIds.length === 0) {
+      return {
+        ...field,
+        origin: 'needs_review' as const,
+        spanIds,
+      };
+    }
+    return {
+      ...field,
+      spanIds,
+    };
+  });
 
-  const checklist = analysis.checklist.map((item) => ({
-    ...item,
-    spanIds: uniqueIds(item.spanIds.filter((id) => validSpanIds.has(id))),
-  }));
+  const checklist = analysis.checklist.map((item) => {
+    const isQuote = item.origin === 'quote';
+    const spanIds = uniqueIds(
+      item.spanIds.filter((id) =>
+        isQuote ? verifiedSpanIds.has(id) : validSpanIds.has(id),
+      ),
+    );
+    if (isQuote && spanIds.length === 0) {
+      return {
+        ...item,
+        origin: 'needs_review' as const,
+        status: 'needs_review' as const,
+        spanIds,
+      };
+    }
+    return {
+      ...item,
+      spanIds,
+    };
+  });
 
   const ambiguousItems = analysis.ambiguousItems.map((item) => ({
     ...item,
@@ -101,7 +137,7 @@ export function serializeBriefExport(input: SerializeBriefInput): BriefExport {
     rawClaims: conflict.rawClaims.map((rawClaim) => ({
       ...rawClaim,
       spanId:
-        rawClaim.spanId !== null && validSpanIds.has(rawClaim.spanId)
+        rawClaim.spanId !== null && verifiedSpanIds.has(rawClaim.spanId)
           ? rawClaim.spanId
           : null,
     })),
@@ -149,6 +185,9 @@ export function serializeBriefExport(input: SerializeBriefInput): BriefExport {
           item.origin === 'needs_review' ||
           item.origin === 'ai_suggestion',
       )
+      .map((item) => item.id),
+    ...ambiguousItems
+      .filter((item) => item.origin === 'needs_review')
       .map((item) => item.id),
     ...missingItems.map((item) => item.id),
   ]);

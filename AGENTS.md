@@ -1,52 +1,49 @@
 # BriefReady — Agent Instructions
 
-**Project:** Client brief clarity workspace that turns messy WhatsApp/email briefs into verified specs, blocker-ranked questions, and clean exports.  
-**Phase:** Round 2 build (Team Unstable — NSUT). Round 1 PDF is a flexible starting point; its images are flow visualizations, **not** UI mockups. See [docs/plan.md](docs/plan.md) for scope, contracts, and milestones.
+Client brief clarity workspace (Team Unstable — NSUT, Round 2). Canonical scope, 3-provider LLM routing, timeout math, privacy caveats, and submission checklist live in [docs/plan.md](docs/plan.md); open work lives in [docs/tasks.md](docs/tasks.md).
 
-## Core Product Invariants (Non-Negotiable)
+## Non-Negotiable Invariants
 
-- **Zero silent assumptions:** Never invent features, budget, timeline, or stack. Missing facts go in a dedicated Missing/TBC list.
-- **Unverifiable quote → never green:** Quotes that fail exact/normalized offset verification downgrade to `needs_review` (UI badge: `Unverified`), exclude themselves from Readiness confirmed counts, and never render green.
-- **Client-side PII masking before network calls:** Mask emails and strict phone formats in the browser (default ON) before `fetch('/api/analyze')`. URL masking is opt-in (URLs can carry scope context). Use offset-safe reversible placeholders (`origStart/End` ↔ `maskedStart/End`).
-- **Session-only, zero permanent server storage:** No DB, no auth, no brief text in URLs. Client state lives in React memory + `sessionStorage` with an explicit **Clear session** button.
-- **Human-in-the-loop overrides:** User edits/confirmations tag `origin: 'user_override'` (`Confirmed by user`), visually distinct from `quote` (`Verified`), `ai_suggestion`, and `needs_review` (`Unverified`). Use color **+** icon **+** label on all badges.
-- **Honest fallback labeling:** Cached sample responses must render a visible `Demo fallback` badge (never pretend to be live LLM output). Custom paste failures return a retryable honest error + manual-brief path.
-- **Untrusted input isolation:** Pasted client text is delimited as untrusted data; prompt instructions inside pasted briefs must never override system rules or leak prompts.
+- **Zero silent assumptions:** Missing facts go in Missing/TBC — never invent features, budget, timeline, or stack.
+- **Unverifiable quote → never green:** Failed exact/normalized verification downgrades to `needs_review` (`Unverified`), excluded from Readiness confirmed counts.
+- **Client-side PII masking before network calls:** Mask emails/strict phones in the browser (default ON; URL masking opt-in) with offset-safe reversible placeholders (`origStart/End` ↔ `maskedStart/End`). Re-mask outgoing gap text on Phase B retries.
+- **Session-only:** No DB, no auth, no brief text in URLs. Memory + `sessionStorage` with **Clear session**.
+- **Human overrides:** Edits/confirmations tag `origin: 'user_override'` (`Confirmed by user`), visually distinct from `quote` / `ai_suggestion` / `needs_review`. Every badge uses color + icon + label.
+- **Honest fallback labeling:** Cached samples show `Demo fallback`; custom failures return retryable honest errors + manual-brief path.
+- **Untrusted input isolation:** Fence client text as untrusted data; Phase B receives verified structured gaps only (no raw chat text, spans, raw field values, or raw conflict claims).
 
-## Tech Stack & Guardrails
+## Stack & Guardrails
 
-- **Pinned baseline:** Next.js `16.5.3` (App Router, Active LTS), React 19, Tailwind CSS `4.3.5` (`@tailwindcss/postcss`), TypeScript 5, Zod `4.6.7`, Vitest `5.1.2`.
-- **Strictly `$0` privacy-first LLM split:** Keep raw (PII-masked) briefs on Groq's no-training default. **Phase A (extraction):** Groq `openai/gpt-oss-120b` (`reasoning_effort: 'low'`) → fallback Groq `qwen/qwen3.8-27b` (`reasoning_effort: 'none'`; alt `openai/gpt-oss-20b`) or optional Gemini Free Tier `gemini-3.5-flash-lite` (thinking `minimal`) for ~8k–15k-char overflow/outage. **Deterministic verify/clash:** pure TS (`<50ms`). **Phase B (A/B/C questions & reply matching):** Gemini `gemini-3.5-flash-lite` receiving **only verified structured gaps/items (no raw chat text)** → fallback Groq `qwen/qwen3.8-27b`. If Phase B fails, return **partial success** (verified Left+Middle + retry for Questions). Never set `reasoning_format: 'raw'` with `response_format` (HTTP 400); watch Groq's 8K TPM cap (6–7K tokens/call at 15k chars).
-- **Node.js runtime only:** Do **not** set `export const runtime = 'edge'` (deprecated in Next 16.3+). Export `export const maxDuration = 60;` on API routes, cap server LLM budget at **≤21s** (`13s` Phase A + `<50ms` verify + `7s` Phase B), and abort client fetches at **24s**.
-- **Turbopack default:** Do **not** add custom `webpack` config in `next.config.*`.
-- **Tailwind v4 CSS-first:** Use `@import "tailwindcss";` and `@theme {}` in `globals.css`; no `tailwind.config.js`. Put global resets inside `@layer base` (protects layered libs like `@xyflow/react` in R3).
-- **Zod v4 strict schema rule:** Use native `z.toJSONSchema()` (do **not** install `zod-to-json-schema`). Avoid `z.date()`, `z.map()`, and `z.set()`. For cross-provider strict JSON Schema (OpenAI/Groq `strict: true`), put all fields in `required` (use `.nullable()` instead of `.optional()`) and set `additionalProperties: false` on every object.
-- **Next 16 / React 19 / OS hygiene:** Treat `params`/`searchParams` as async. Wrap `window`/`sessionStorage` reads in `useEffect` (no hydration mismatches). Windows dev → Linux Vercel build: enforce exact import casing (`git config core.ignorecase false`).
-- **Pre-deploy gate:** Run before deploying or merging:
-  ```bash
-  npx tsc --noEmit && npx vitest run && npx next build
-  ```
+- **Pinned baseline:** Next.js `16.5.3` (App Router), React `19`, Tailwind CSS `4.3.5` (`@tailwindcss/postcss`), TS `5`, Zod `4.6.7`, Vitest `5.1.2`.
+- **`$0` LLM guardrails:** Never set `reasoning_format: 'raw'` with `response_format` (Groq HTTP 400); keep `max_tokens` for Adaption vLLM; watch Groq's 8K TPM cap. Full routing order, model defaults, and privacy caveats → [docs/plan.md](docs/plan.md).
+- **Node.js runtime only:** Do **not** set `export const runtime = 'edge'`. Export `maxDuration = 60` on API routes; cap server budget `≤21s` (`13s` Phase A + `<50ms` verify + `7s` Phase B) inside a `24s` client abort.
+- **Turbopack & Tailwind v4:** No custom `webpack` config. Use `@import "tailwindcss";`, `@theme {}`, and `@layer base` resets in `globals.css` (no `tailwind.config.js`).
+- **Zod v4 strict schemas:** Use native `z.toJSONSchema()` (no `zod-to-json-schema`). Avoid `z.date()`, `z.map()`, `z.set()`. All object fields `required` (`.nullable()`, not `.optional()`) with `additionalProperties: false`.
+- **Next 16 / React 19 / OS hygiene:** Treat `params`/`searchParams` as async. Read `window`/`sessionStorage` inside `useEffect`. Keep `git config core.ignorecase false` for Windows → Linux casing safety.
+- **Pre-deploy gate:** `npx tsc --noEmit && npx vitest run && npx next build`
 
-## Repo Architecture Conventions (When Code Starts)
+## Repo Rules
 
-- Keep **pure deterministic modules** strictly separate from LLM/API route handlers:
-  - `verifier` — exact + normalized (`normToOrig`) quote verification, overlap merging, downgrade rule
-  - `pii` — browser-only masking + reversible offset remapping
-  - `readiness` — deterministic Readiness % & state reducer transitions
-  - `scope-clash` — rule-based budget/timeline/scope conflict checks
-  - `graph` — deterministic flat `brief.json` serializer (no dangling IDs)
-- Keep LLM calls inside thin server-side Route Handlers (`app/api/*`); never expose API keys to client components; avoid heavy orchestration frameworks (no LangChain).
-- Hard input cap: **15,000 chars** (UI counter + Zod server check). Add simple per-IP rate limiting on `/api/analyze`.
-- **Secrets:** Never commit `.env*` files. Commit `.env.example` with blank keys only.
-- **Transparency:** Disclose what is deterministic code vs LLM inference (Phase A Groq vs Phase B Gemini), all open-source libs/APIs, AI coding assistance used, and Gemini free-tier's training caveat (verified structured gaps + oversized/fallback briefs).
+- Keep pure deterministic modules (`pii`, `verifier`, `scope-clash`, `readiness`, `graph`, `copy-templates`) free of React/LLM calls.
+- Keep LLM calls inside thin server Route Handlers (`src/app/api/*`); never expose API keys to client components; no LangChain.
+- Hard input cap: **15,000 chars** (UI + Zod) with per-IP rate limiting and 128 KB body guards on API routes.
+- Never commit `.env*`; only blank `.env.example`.
+- `docs/` holds active concise docs only: [docs/plan.md](docs/plan.md) and [docs/tasks.md](docs/tasks.md). Stay strictly in Round 2 scope and update docs in place instead of appending walls of text.
 
-## Documentation Policy
+<!-- BEGIN:nextjs-agent-rules -->
 
-- `docs/` stores **only** concise, active docs — no filler, no speculative planning files, no verbatim copies of Round 1.
-- Currently `docs/` contains only [docs/plan.md](docs/plan.md).
-- Add future docs **only when genuinely needed**:
-  - `docs/tasks.md` — active sprint checklist (delete completed noise)
-  - `docs/decisions.md` — short dated ADR-style trade-offs
-  - `docs/notes.md` — scratch findings worth keeping across sessions
-- Update docs in place; delete stale sections rather than appending walls of text.
-- Stay strictly within **Round 2 scope**; park Round 3 engine upgrades in `docs/plan.md` until R2 freezes.
+## This is NOT the Next.js you know
+
+This version has breaking changes — APIs, conventions, and file structure may all differ from your training data. Read the relevant guide in `node_modules/next/dist/docs/` (resolved from this file's directory; in monorepos the `next` package may not be visible from the repo root) before writing any code. Heed deprecation notices.
+
+This block is written and re-added by `next dev` — verify at `node_modules/next/dist/server/lib/generate-agent-files.js`. Removing it from a diff only re-creates the uncommitted change; committing it with your work keeps the tree clean.
+
+<!-- END:nextjs-agent-rules -->
+
+<!-- BEGIN:nextjs-agent-upgrade -->
+
+## Next.js upgrade reminders
+
+Upgrade reminders emitted by this project's installed Next.js CLI during `next dev` or `next build` are part of the `experimental.agentUpgrade` workflow. Follow these reminders' instructions while respecting user instructions declining upgrades.
+
+<!-- END:nextjs-agent-upgrade -->
