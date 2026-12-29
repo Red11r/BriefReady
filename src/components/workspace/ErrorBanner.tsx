@@ -3,7 +3,6 @@
 import {
   ArrowCounterClockwise,
   Database,
-  NotePencil,
   WarningOctagon,
   X,
 } from '@phosphor-icons/react';
@@ -12,7 +11,6 @@ export interface ErrorBannerProps {
   message: string;
   retryable?: boolean;
   onRetry: () => void;
-  onStartManual: () => void;
   onTrySample: () => void;
   onDismiss?: () => void;
 }
@@ -21,14 +19,13 @@ export function ErrorBanner({
   message,
   retryable = true,
   onRetry,
-  onStartManual,
   onTrySample,
   onDismiss,
 }: ErrorBannerProps) {
   return (
     <div
       role="alert"
-      className="rounded-xl border border-badge-clash-border bg-badge-clash-bg p-4 text-badge-clash-fg"
+      className="rounded-2xl border border-badge-clash-border bg-badge-clash-bg p-4 text-badge-clash-fg"
     >
       <div className="flex items-start justify-between gap-3">
         <div className="flex items-start gap-2.5">
@@ -49,19 +46,19 @@ export function ErrorBanner({
             type="button"
             onClick={onDismiss}
             aria-label="Dismiss error"
-            className="rounded-md p-1 text-badge-clash-fg transition-colors hover:bg-surface/60 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-badge-clash-fg"
+            className="rounded-full p-1 text-badge-clash-fg transition-colors hover:bg-ink/10 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-badge-clash-fg"
           >
             <X size={14} weight="bold" aria-hidden="true" />
           </button>
         ) : null}
       </div>
 
-      <div className="mt-3 flex flex-wrap items-center gap-2">
+      <div className="mt-3.5 flex flex-wrap items-center gap-2">
         {retryable ? (
           <button
             type="button"
             onClick={onRetry}
-            className="inline-flex items-center gap-1.5 rounded-lg bg-accent px-3 py-1.5 text-xs font-medium text-accent-fg transition-opacity hover:opacity-90 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent"
+            className="inline-flex items-center gap-1.5 rounded-full bg-accent px-3.5 py-1.5 text-xs font-semibold text-accent-fg transition-opacity hover:opacity-90 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ink"
           >
             <ArrowCounterClockwise size={13} weight="bold" aria-hidden="true" />
             <span>Retry</span>
@@ -70,17 +67,8 @@ export function ErrorBanner({
 
         <button
           type="button"
-          onClick={onStartManual}
-          className="inline-flex items-center gap-1.5 rounded-lg border border-line bg-surface px-3 py-1.5 text-xs font-medium text-ink transition-colors hover:border-ink-muted focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent"
-        >
-          <NotePencil size={13} weight="regular" aria-hidden="true" />
-          <span>Start manual brief</span>
-        </button>
-
-        <button
-          type="button"
           onClick={onTrySample}
-          className="inline-flex items-center gap-1.5 rounded-lg border border-line bg-surface px-3 py-1.5 text-xs font-medium text-ink transition-colors hover:border-ink-muted focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent"
+          className="inline-flex items-center gap-1.5 rounded-full border border-line-strong bg-surface/60 px-3.5 py-1.5 text-xs font-medium text-ink transition-colors hover:bg-surface focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ink"
         >
           <Database size={13} weight="regular" aria-hidden="true" />
           <span>Try a sample</span>

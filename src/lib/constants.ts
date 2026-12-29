@@ -39,7 +39,6 @@ export const BADGE_VARIANTS = [
   'user_override',
   'ai_suggestion',
   'needs_review',
-  'demo_fallback',
   'scope_clash',
 ] as const;
 export type BadgeVariant = (typeof BADGE_VARIANTS)[number];
@@ -80,13 +79,6 @@ export const BADGE_META: Record<BadgeVariant, BadgeMetaEntry> = {
     bgToken: 'badge-unverified-bg',
     fgToken: 'badge-unverified-fg',
     borderToken: 'badge-unverified-border',
-  },
-  demo_fallback: {
-    label: 'Demo fallback',
-    description: 'Cached sample output shown instead of a live LLM call.',
-    bgToken: 'badge-fallback-bg',
-    fgToken: 'badge-fallback-fg',
-    borderToken: 'badge-fallback-border',
   },
   scope_clash: {
     label: 'Scope-Clash',

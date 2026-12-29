@@ -52,8 +52,6 @@ function isQuestionActive(
     return true;
   }
 
-  // Also highlight when the active ID is a source span backing a linked item
-  // (e.g., clicking a field title sets activeItemId to field.spanIds[0]).
   for (const field of analysis.fields) {
     if (
       field.spanIds.includes(activeItemId) &&
@@ -184,34 +182,35 @@ export function QuestionsPane({
   }
 
   return (
-    <div ref={containerRef} className="flex min-w-0 flex-col gap-4">
-      <div className="rounded-xl border border-line bg-surface p-4">
-        <div className="flex flex-wrap items-center justify-between gap-2 border-b border-line pb-2.5">
+    <div ref={containerRef} className="flex min-w-0 flex-col gap-6">
+      {/* Blocker-ranked questions */}
+      <div>
+        <div className="flex flex-wrap items-center justify-between gap-2 border-b border-line pb-4">
           <div className="flex items-center gap-2">
             <ChatCircleText
-              size={16}
+              size={18}
               weight="duotone"
               aria-hidden="true"
               className="shrink-0 text-ink-muted"
             />
             <h2
               id="heading-questions"
-              className="text-sm font-semibold text-ink"
+              className="font-display text-lg font-medium tracking-[-0.02em] text-ink"
             >
-              Blocker-Ranked Questions
+              Blocker Questions
             </h2>
           </div>
-          <span className="tabular-nums text-[11px] font-medium text-ink-muted">
-            {openCount} open / {sortedQuestions.length} total
+          <span className="tabular-nums text-xs font-medium text-ink-muted">
+            {openCount} open / {sortedQuestions.length}
           </span>
         </div>
 
         {showRetryBanner && (
           <div
             role="status"
-            className="mt-3 rounded-lg border border-badge-unverified-border bg-badge-unverified-bg p-3 text-badge-unverified-fg"
+            className="mt-4 rounded-2xl border border-badge-unverified-border bg-badge-unverified-bg p-3.5 text-badge-unverified-fg"
           >
-            <div className="flex items-start gap-2">
+            <div className="flex items-start gap-2.5">
               <WarningCircle
                 size={16}
                 weight="bold"
@@ -224,7 +223,7 @@ export function QuestionsPane({
                     ? 'Questions generation failed (partial success)'
                     : 'Questions were skipped for this run'}
                 </p>
-                <p className="mt-0.5 text-[11px] leading-relaxed">
+                <p className="mt-1 text-[11px] leading-relaxed text-ink-muted">
                   Your verified Source and Brief panes are intact. Retry Phase B
                   using verified structured gaps only (zero raw chat sent).
                 </p>
@@ -237,7 +236,7 @@ export function QuestionsPane({
                   type="button"
                   onClick={onRetryQuestions}
                   disabled={isRetryingQuestions}
-                  className="mt-2 inline-flex items-center gap-1.5 rounded-lg border border-badge-unverified-border bg-surface px-2.5 py-1.5 text-xs font-medium text-ink transition-colors hover:bg-surface-muted focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent disabled:cursor-not-allowed disabled:opacity-60"
+                  className="mt-2.5 inline-flex items-center gap-1.5 rounded-full border border-badge-unverified-border bg-void/60 px-3 py-1.5 text-xs font-medium text-ink transition-colors hover:bg-void focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ink disabled:cursor-not-allowed disabled:opacity-60"
                 >
                   <ArrowClockwise
                     size={13}
@@ -259,29 +258,31 @@ export function QuestionsPane({
         )}
 
         {sortedQuestions.length === 0 ? (
-          <p className="mt-3 text-xs leading-relaxed text-ink-muted">
+          <p className="mt-4 text-xs leading-relaxed text-ink-muted">
             {hasGaps
               ? 'No clarifying questions loaded yet. Use Retry questions above to generate A/B/C options from verified gaps.'
               : 'No clarifying questions needed — zero open gaps flagged.'}
           </p>
         ) : (
-          <ol className="mt-3 space-y-3">
+          <ol className="divide-y divide-line">
             {sortedQuestions.map((question) => {
-              const isActive = isQuestionActive(question, activeItemId, analysis);
+              const isActive = isQuestionActive(
+                question,
+                activeItemId,
+                analysis,
+              );
               const hasSelection = question.selectedOptionId !== null;
 
               return (
                 <li
                   key={question.id}
                   data-question-id={question.id}
-                  className={`rounded-lg border p-3 transition-colors ${
-                    isActive
-                      ? 'border-accent bg-surface-elevated ring-2 ring-accent'
-                      : 'border-line bg-surface-muted'
+                  className={`rounded-xl px-2 py-4 transition-colors ${
+                    isActive ? 'bg-surface ring-1 ring-ink/50' : ''
                   }`}
                 >
-                  <div className="flex items-start gap-2">
-                    <span className="tabular-nums inline-flex h-5 min-w-5 shrink-0 items-center justify-center rounded-full bg-accent px-1.5 text-[11px] font-semibold text-accent-fg">
+                  <div className="flex items-start gap-2.5">
+                    <span className="tabular-nums inline-flex h-5 min-w-5 shrink-0 items-center justify-center rounded-full bg-surface-elevated px-1.5 text-[11px] font-semibold text-ink">
                       {question.rank}
                     </span>
 
@@ -296,7 +297,7 @@ export function QuestionsPane({
                               : (question.linkedGapIds[0] ?? question.id),
                           )
                         }
-                        className="w-full text-left focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent"
+                        className="w-full text-left focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ink"
                       >
                         <span className="block text-xs font-semibold leading-snug text-ink">
                           {question.prompt}
@@ -321,7 +322,7 @@ export function QuestionsPane({
                             onClick={() =>
                               onResolveQuestion(question.id, null)
                             }
-                            className="inline-flex items-center gap-0.5 text-[11px] font-medium text-ink-muted hover:text-ink focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent"
+                            className="inline-flex items-center gap-0.5 text-[11px] font-medium text-ink-muted hover:text-ink focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ink"
                           >
                             <X size={11} weight="bold" aria-hidden="true" />
                             <span>Clear choice</span>
@@ -331,7 +332,11 @@ export function QuestionsPane({
                     </div>
                   </div>
 
-                  <div className="mt-2.5 space-y-1.5" role="group" aria-label={`Options for question ${question.rank}`}>
+                  <div
+                    className="mt-3 space-y-1.5"
+                    role="group"
+                    aria-label={`Options for question ${question.rank}`}
+                  >
                     {question.options.map((option) => {
                       const isSelected =
                         question.selectedOptionId === option.id;
@@ -346,18 +351,18 @@ export function QuestionsPane({
                               isSelected ? null : option.id,
                             )
                           }
-                          className={`w-full rounded-md border px-2.5 py-2 text-left transition-colors focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent ${
+                          className={`w-full rounded-xl border px-3 py-2.5 text-left transition-colors focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ink ${
                             isSelected
                               ? 'border-badge-override-border bg-badge-override-bg text-ink'
-                              : 'border-line bg-surface text-ink hover:border-accent/50 hover:bg-surface-elevated'
+                              : 'border-line bg-surface-muted/70 text-ink hover:border-line-strong hover:bg-surface'
                           }`}
                         >
-                          <div className="flex items-start gap-2">
+                          <div className="flex items-start gap-2.5">
                             <span
-                              className={`inline-flex h-4 w-4 shrink-0 items-center justify-center rounded border text-[10px] font-semibold ${
+                              className={`inline-flex h-4 w-4 shrink-0 items-center justify-center rounded-full border text-[10px] font-semibold ${
                                 isSelected
-                                  ? 'border-badge-override-fg bg-badge-override-fg text-accent-fg'
-                                  : 'border-line bg-surface-muted text-ink'
+                                  ? 'border-badge-override-fg bg-badge-override-fg text-void'
+                                  : 'border-line-strong bg-transparent text-ink-muted'
                               }`}
                             >
                               {isSelected ? (
@@ -390,25 +395,23 @@ export function QuestionsPane({
         )}
       </div>
 
-      {/* Copy for Client panel */}
-      <div className="rounded-xl border border-line bg-surface p-4">
-        <div className="flex flex-wrap items-center justify-between gap-2 border-b border-line pb-2.5">
-          <h3 className="text-xs font-semibold uppercase tracking-wide text-ink-muted">
-            Copy for Client
-          </h3>
+      {/* Copy for Client section */}
+      <div className="border-t border-line pt-5">
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <h3 className="text-xs font-semibold text-ink">Copy for Client</h3>
 
           <div
             role="group"
             aria-label="Follow-up message format"
-            className="inline-flex rounded-lg border border-line bg-surface-muted p-0.5"
+            className="inline-flex rounded-full border border-line bg-surface-muted p-0.5"
           >
             <button
               type="button"
               aria-pressed={copyChannel === 'whatsapp'}
               onClick={() => setCopyChannel('whatsapp')}
-              className={`inline-flex items-center gap-1 rounded-md px-2 py-1 text-[11px] font-medium transition-colors focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent ${
+              className={`inline-flex items-center gap-1 rounded-full px-2.5 py-1 text-[11px] font-medium transition-colors focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ink ${
                 copyChannel === 'whatsapp'
-                  ? 'bg-surface text-ink shadow-xs'
+                  ? 'bg-accent text-accent-fg'
                   : 'text-ink-muted hover:text-ink'
               }`}
             >
@@ -423,9 +426,9 @@ export function QuestionsPane({
               type="button"
               aria-pressed={copyChannel === 'email'}
               onClick={() => setCopyChannel('email')}
-              className={`inline-flex items-center gap-1 rounded-md px-2 py-1 text-[11px] font-medium transition-colors focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent ${
+              className={`inline-flex items-center gap-1 rounded-full px-2.5 py-1 text-[11px] font-medium transition-colors focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ink ${
                 copyChannel === 'email'
-                  ? 'bg-surface text-ink shadow-xs'
+                  ? 'bg-accent text-accent-fg'
                   : 'text-ink-muted hover:text-ink'
               }`}
             >
@@ -439,12 +442,12 @@ export function QuestionsPane({
           </div>
         </div>
 
-        <pre className="mt-3 max-h-60 overflow-auto whitespace-pre-wrap break-words rounded-lg border border-line bg-surface-muted p-3 font-sans text-[11px] leading-relaxed text-ink">
+        <pre className="mt-3 max-h-60 overflow-auto whitespace-pre-wrap break-words rounded-2xl bg-surface-muted p-4 font-sans text-xs leading-relaxed text-ink/90">
           {formattedMessage}
         </pre>
 
         <div className="mt-3 flex flex-wrap items-center justify-between gap-2">
-          <span className="text-[11px] text-ink-muted">
+          <span className="text-[11px] text-ink-subtle">
             {piiEntries.length > 0
               ? 'Open questions only · PII restored locally on copy'
               : 'Open questions only — resolved choices omitted'}
@@ -461,7 +464,7 @@ export function QuestionsPane({
           <button
             type="button"
             onClick={handleCopyMessage}
-            className="inline-flex min-w-[7.5rem] items-center justify-center gap-1.5 rounded-lg bg-accent px-3 py-1.5 text-xs font-medium text-accent-fg transition-opacity hover:opacity-90 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent"
+            className="inline-flex min-w-[8rem] items-center justify-center gap-1.5 rounded-full bg-accent px-4 py-1.5 text-xs font-semibold text-accent-fg transition-opacity hover:opacity-90 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ink"
           >
             {copyFeedback === 'copied' ? (
               <>

@@ -12,7 +12,6 @@ import {
   X,
 } from '@phosphor-icons/react';
 import { useEffect, useMemo, useRef, useState } from 'react';
-import { StatusBadge } from '@/components/ui/StatusBadge';
 import type { BriefExport } from '@/lib/contracts';
 
 export interface BriefExportDrawerProps {
@@ -102,34 +101,29 @@ export function BriefExportDrawer({
           onClose();
         }
       }}
-      className="my-0 ml-auto mr-0 h-dvh max-h-dvh w-full max-w-2xl border-l border-line bg-surface-elevated p-0 text-ink shadow-2xl backdrop:bg-ink/35 backdrop:backdrop-blur-[1px]"
+      className="my-0 ml-auto mr-0 h-dvh max-h-dvh w-full max-w-2xl border-l border-line-strong bg-surface-muted p-0 text-ink shadow-2xl backdrop:bg-void/70 backdrop:backdrop-blur-xs"
     >
-      {/* Slide-over panel */}
       <div className="flex h-full w-full flex-col">
-        {/* Header */}
-        <div className="flex items-start justify-between gap-3 border-b border-line px-5 py-4">
-          <div className="flex items-start gap-2.5">
+        <div className="flex items-start justify-between gap-3 border-b border-line px-6 py-5">
+          <div className="flex items-start gap-3">
             <span
-              className="mt-0.5 inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-lg border border-line bg-surface-muted text-ink"
+              className="mt-0.5 inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-full border border-line bg-surface text-ink-muted"
               aria-hidden="true"
             >
-              <FileCode size={18} weight="bold" />
+              <FileCode size={17} weight="bold" />
             </span>
             <div>
               <div className="flex flex-wrap items-center gap-2">
                 <h2
                   id="brief-export-drawer-title"
-                  className="text-base font-semibold tracking-tight text-ink"
+                  className="font-display text-xl font-medium tracking-[-0.02em] text-ink"
                 >
                   Export brief.json
                 </h2>
-                {exportData?.source === 'sample-cache' && (
-                  <StatusBadge variant="demo_fallback" size="sm" />
-                )}
                 {exportData?.source === 'fallback' && (
                   <span
                     title="Manual brief or fallback workspace — not live LLM output"
-                    className="inline-flex shrink-0 items-center gap-1 whitespace-nowrap rounded-full border border-badge-fallback-border bg-badge-fallback-bg px-2 py-0.5 text-[11px] font-medium leading-tight text-badge-fallback-fg"
+                    className="inline-flex shrink-0 items-center gap-1 whitespace-nowrap rounded-full border border-badge-fallback-border bg-badge-fallback-bg px-2.5 py-0.5 text-[11px] font-medium leading-tight text-badge-fallback-fg"
                   >
                     <NotePencil
                       size={12}
@@ -141,7 +135,7 @@ export function BriefExportDrawer({
                   </span>
                 )}
               </div>
-              <p className="mt-0.5 text-xs text-ink-muted">
+              <p className="mt-1 text-xs text-ink-muted">
                 Flat schema-validated export with explicit ID references.
                 {exportData
                   ? ` Schema v${exportData.schemaVersion} · Readiness ${exportData.readinessScore}%`
@@ -154,15 +148,14 @@ export function BriefExportDrawer({
             type="button"
             onClick={onClose}
             aria-label="Close export drawer"
-            className="inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-lg border border-line bg-surface text-ink-muted transition-colors hover:bg-surface-muted hover:text-ink focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent"
+            className="inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-full border border-line bg-transparent text-ink-muted transition-colors hover:border-line-strong hover:text-ink focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ink"
           >
             <X size={16} weight="bold" aria-hidden="true" />
           </button>
         </div>
 
-        {/* Integrity pills + actions */}
         {exportData && (
-          <div className="space-y-3 border-b border-line bg-surface-muted/60 px-5 py-3">
+          <div className="space-y-3 border-b border-line bg-void/40 px-6 py-4">
             <div className="flex flex-wrap items-center gap-2">
               <span className="inline-flex items-center gap-1 rounded-full border border-badge-verified-border bg-badge-verified-bg px-2.5 py-0.5 text-[11px] font-medium tabular-nums text-badge-verified-fg">
                 <CheckCircle
@@ -206,7 +199,7 @@ export function BriefExportDrawer({
               <button
                 type="button"
                 onClick={handleCopy}
-                className="inline-flex min-w-[6.75rem] items-center justify-center gap-1.5 rounded-lg border border-line bg-surface px-3 py-1.5 text-xs font-medium text-ink transition-colors hover:bg-surface-muted focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent"
+                className="inline-flex min-w-[7rem] items-center justify-center gap-1.5 rounded-full border border-line-strong bg-transparent px-3.5 py-1.5 text-xs font-medium text-ink transition-colors hover:bg-surface focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ink"
               >
                 {copied ? (
                   <>
@@ -229,7 +222,7 @@ export function BriefExportDrawer({
               <button
                 type="button"
                 onClick={handleDownload}
-                className="inline-flex items-center gap-1.5 rounded-lg bg-accent px-3 py-1.5 text-xs font-medium text-accent-fg transition-opacity hover:opacity-90 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent"
+                className="inline-flex items-center gap-1.5 rounded-full bg-accent px-4 py-1.5 text-xs font-semibold text-accent-fg transition-opacity hover:opacity-90 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ink"
               >
                 <DownloadSimple size={14} weight="bold" aria-hidden="true" />
                 <span>Download brief.json</span>
@@ -248,20 +241,19 @@ export function BriefExportDrawer({
           </div>
         )}
 
-        {/* JSON Preview */}
-        <div className="min-h-0 flex-1 overflow-auto overscroll-contain bg-surface-muted/30 p-4 sm:p-5">
+        <div className="min-h-0 flex-1 overflow-auto overscroll-contain p-5 sm:p-6">
           {exportData ? (
             <pre
               tabIndex={0}
-              className="overflow-x-auto rounded-xl border border-line bg-surface p-4 font-mono text-xs leading-relaxed text-ink focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent"
+              className="overflow-x-auto rounded-2xl bg-void p-5 font-mono text-xs leading-relaxed text-ink/90 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ink"
             >
               {formattedJson}
             </pre>
           ) : (
-            <div className="flex h-full items-center justify-center rounded-xl border border-dashed border-line bg-surface p-8 text-center">
+            <div className="flex h-full items-center justify-center rounded-2xl border border-dashed border-line p-8 text-center">
               <p className="text-sm text-ink-muted">
-                Analyze a brief or open a sample to preview and export{' '}
-                <code className="rounded bg-surface-muted px-1 py-0.5 font-mono text-xs text-ink">
+                Analyze a brief to preview and export{' '}
+                <code className="rounded bg-surface px-1.5 py-0.5 font-mono text-xs text-ink">
                   brief.json
                 </code>
                 .

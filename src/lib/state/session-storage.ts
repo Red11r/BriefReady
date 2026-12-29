@@ -50,7 +50,7 @@ function isValidPiiEntry(value: unknown): value is PiiEntry {
   );
 }
 
-function parseWorkspaceState(raw: unknown): WorkspaceState | null {
+export function parseWorkspaceState(raw: unknown): WorkspaceState | null {
   if (!isRecord(raw)) return null;
   if (typeof raw.rawText !== 'string' || raw.rawText.length > MAX_BRIEF_CHARS) {
     return null;

@@ -2,7 +2,6 @@
 
 import {
   CheckCircle,
-  Database,
   Lightning,
   Sparkle,
   UserCheck,
@@ -26,8 +25,7 @@ interface VariantVisualConfig {
 
 /**
  * Static class mapping ensures Tailwind v4 detects every semantic token utility
- * at build time. `needs_review` ("Unverified") strictly uses amber tokens —
- * never green.
+ * at build time. `needs_review` ("Unverified") strictly uses muted ochre tokens.
  */
 const VARIANT_VISUALS: Record<BadgeVariant, VariantVisualConfig> = {
   quote: {
@@ -52,12 +50,6 @@ const VARIANT_VISUALS: Record<BadgeVariant, VariantVisualConfig> = {
     weight: 'bold',
     colorClasses:
       'bg-badge-unverified-bg text-badge-unverified-fg border-badge-unverified-border',
-  },
-  demo_fallback: {
-    Icon: Database,
-    weight: 'regular',
-    colorClasses:
-      'bg-badge-fallback-bg text-badge-fallback-fg border-badge-fallback-border',
   },
   scope_clash: {
     Icon: Lightning,
@@ -87,7 +79,7 @@ export function StatusBadge({
       className={`inline-flex shrink-0 items-center whitespace-nowrap rounded-full border font-medium ${sizeClasses} ${colorClasses} ${className}`.trim()}
     >
       <Icon size={iconSize} weight={weight} aria-hidden="true" className="shrink-0" />
-      <span>{meta.label}</span>
+      <span className="text-trim">{meta.label}</span>
     </span>
   );
 }

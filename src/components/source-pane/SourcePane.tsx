@@ -109,7 +109,10 @@ function buildMaskedDisplay(
       return { ...span, start: null, end: null };
     }
     const clampedStart = Math.max(0, Math.min(rawText.length, span.start));
-    const clampedEnd = Math.max(clampedStart, Math.min(rawText.length, span.end));
+    const clampedEnd = Math.max(
+      clampedStart,
+      Math.min(rawText.length, span.end),
+    );
     const nextStart = mapOrigOffset(clampedStart, 'start');
     const nextEnd = mapOrigOffset(clampedEnd, 'end');
     return {
@@ -124,16 +127,21 @@ function buildMaskedDisplay(
 
 const HIGHLIGHT_CLASSES: Record<Exclude<RenderHighlight, 'none'>, string> = {
   verified:
-    'bg-badge-verified-bg text-badge-verified-fg border-b-2 border-badge-verified-fg/65 hover:brightness-95',
+    'bg-badge-verified-bg text-badge-verified-fg border-b border-badge-verified-fg/70 hover:brightness-115',
   ambiguous:
-    'bg-badge-unverified-bg text-badge-unverified-fg border-b-2 border-dashed border-badge-unverified-fg/75 hover:brightness-95',
+    'bg-badge-unverified-bg text-badge-unverified-fg border-b border-dashed border-badge-unverified-fg/75 hover:brightness-115',
   clash:
-    'bg-badge-clash-bg text-badge-clash-fg border-b-2 border-badge-clash-fg/85 hover:brightness-95',
+    'bg-badge-clash-bg text-badge-clash-fg border-b border-badge-clash-fg/85 hover:brightness-115',
 };
 
 const SEVERITY_CONFIG: Record<
   Severity,
-  { label: string; classes: string; Icon: typeof Warning; weight: 'fill' | 'bold' }
+  {
+    label: string;
+    classes: string;
+    Icon: typeof Warning;
+    weight: 'fill' | 'bold';
+  }
 > = {
   blocker: {
     label: 'Blocker',
@@ -215,28 +223,28 @@ export function SourcePane({
   }, [activeItemId]);
 
   return (
-    <div
-      ref={paneRef}
-      className="flex min-w-0 flex-col gap-4 rounded-xl border border-line bg-surface p-4 shadow-xs"
-    >
+    <div ref={paneRef} className="flex min-w-0 flex-col gap-6">
       {/* Header */}
-      <div className="flex flex-wrap items-start justify-between gap-2 border-b border-line pb-3">
+      <div className="flex flex-wrap items-start justify-between gap-2 border-b border-line pb-4">
         <div className="min-w-0">
           <div className="flex items-center gap-2">
             <FileText
               size={18}
               weight="duotone"
               aria-hidden="true"
-              className="shrink-0 text-ink"
+              className="shrink-0 text-ink-muted"
             />
-            <h2 id="heading-source" className="text-sm font-semibold text-ink">
+            <h2
+              id="heading-source"
+              className="font-display text-lg font-medium tracking-[-0.02em] text-ink"
+            >
               Source Brief
             </h2>
           </div>
           <p className="mt-1 flex flex-wrap items-center gap-x-2 gap-y-0.5 text-xs text-ink-muted tabular-nums">
             <span>{verifiedCount} verified quotes</span>
             {verificationMeta.unverifiedCount > 0 && (
-              <span className="text-badge-unverified-fg font-medium">
+              <span className="font-medium text-badge-unverified-fg">
                 · {verificationMeta.unverifiedCount} unverified
               </span>
             )}
@@ -248,7 +256,7 @@ export function SourcePane({
             type="button"
             aria-pressed={showMasked}
             onClick={() => onToggleShowMasked(!showMasked)}
-            className="inline-flex min-w-[9.5rem] shrink-0 items-center justify-center gap-1.5 rounded-lg border border-line bg-surface-muted px-2.5 py-1.5 text-xs font-medium text-ink transition hover:bg-badge-fallback-bg focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent"
+            className="inline-flex min-w-[9.5rem] shrink-0 items-center justify-center gap-1.5 rounded-full border border-line bg-surface/60 px-3 py-1.5 text-xs font-medium text-ink transition hover:border-line-strong hover:bg-surface focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ink"
           >
             {showMasked ? (
               <EyeSlash size={14} weight="bold" aria-hidden="true" />
@@ -265,17 +273,23 @@ export function SourcePane({
       </div>
 
       {/* Highlighted source text */}
-      <div className="rounded-lg border border-line bg-surface-muted p-3">
-        <div className="mb-2 flex items-center justify-between gap-2">
-          <span className="text-[11px] font-medium uppercase tracking-wide text-ink-muted">
+      <div className="rounded-2xl bg-surface-muted/90 p-4 sm:p-5">
+        <div className="mb-3 flex items-center justify-between gap-2">
+          <span className="text-[11px] font-medium text-ink-subtle">
             {effectiveMasked
               ? 'Client text (PII masked preview)'
               : 'Original client text'}
           </span>
           {hasPii && (
             <span className="inline-flex items-center gap-1 text-[11px] font-medium text-ink-muted tabular-nums">
-              <ShieldCheck size={13} weight="fill" aria-hidden="true" />
-              {piiEntries.length} {piiEntries.length === 1 ? 'item' : 'items'} masked
+              <ShieldCheck
+                size={13}
+                weight="fill"
+                aria-hidden="true"
+                className="text-badge-verified-fg"
+              />
+              {piiEntries.length}{' '}
+              {piiEntries.length === 1 ? 'item' : 'items'} masked
             </span>
           )}
         </div>
@@ -285,7 +299,7 @@ export function SourcePane({
             No source text loaded. Add brief details manually in the Brief pane.
           </p>
         ) : (
-          <p className="whitespace-pre-wrap break-words font-sans text-sm leading-relaxed text-ink">
+          <p className="whitespace-pre-wrap break-words font-sans text-sm leading-7 text-ink/92">
             {renderRuns.map((run) => {
               const segment = display.text.slice(run.start, run.end);
               if (run.highlight === 'none') {
@@ -305,9 +319,9 @@ export function SourcePane({
                   onClick={() => onSelectItem(isActive ? null : targetId)}
                   aria-pressed={isActive}
                   title={`Linked highlight (${run.highlight}) — click to sync panes`}
-                  className={`inline cursor-pointer rounded-xs px-0.5 text-left transition focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent ${HIGHLIGHT_CLASSES[run.highlight]} ${
+                  className={`inline cursor-pointer rounded-xs px-0.5 text-left transition focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ink ${HIGHLIGHT_CLASSES[run.highlight]} ${
                     isActive
-                      ? 'ring-2 ring-accent ring-offset-1 ring-offset-surface-muted'
+                      ? 'ring-2 ring-ink ring-offset-1 ring-offset-surface-muted'
                       : ''
                   }`.trim()}
                 >
@@ -319,9 +333,9 @@ export function SourcePane({
         )}
       </div>
 
-      {/* Unverified spans — strictly amber, never green */}
+      {/* Unverified spans — strictly muted ochre, never green */}
       {unverifiedSpans.length > 0 && (
-        <div className="space-y-2">
+        <div className="space-y-3">
           <div className="flex items-center justify-between gap-2">
             <h3 className="flex items-center gap-1.5 text-xs font-semibold text-ink">
               <WarningCircle
@@ -334,7 +348,7 @@ export function SourcePane({
             </h3>
             <StatusBadge variant="needs_review" size="sm" />
           </div>
-          <ul className="space-y-1.5">
+          <ul className="space-y-2">
             {unverifiedSpans.map((span) => {
               const isActive =
                 activeItemId !== null &&
@@ -349,14 +363,14 @@ export function SourcePane({
                     data-active-match={isActive ? 'true' : undefined}
                     onClick={() => onSelectItem(isActive ? null : targetId)}
                     aria-pressed={isActive}
-                    className={`w-full rounded-lg border border-badge-unverified-border bg-badge-unverified-bg p-2.5 text-left transition hover:brightness-95 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent ${
-                      isActive ? 'ring-2 ring-accent' : ''
+                    className={`w-full rounded-xl border border-badge-unverified-border bg-badge-unverified-bg p-3 text-left transition hover:brightness-110 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ink ${
+                      isActive ? 'ring-2 ring-ink' : ''
                     }`.trim()}
                   >
                     <p className="break-words text-xs font-medium text-badge-unverified-fg">
                       &ldquo;{span.quote}&rdquo;
                     </p>
-                    <p className="mt-1 text-[11px] text-badge-unverified-fg">
+                    <p className="mt-1 text-[11px] text-ink-muted">
                       Could not be matched to the source text — excluded from
                       Readiness until confirmed.
                     </p>
@@ -370,7 +384,7 @@ export function SourcePane({
 
       {/* Ambiguous terms */}
       {analysis.ambiguousItems.length > 0 && (
-        <div className="space-y-2">
+        <div className="space-y-2 border-t border-line pt-5">
           <h3 className="flex items-center gap-1.5 text-xs font-semibold text-ink">
             <Question
               size={14}
@@ -380,7 +394,7 @@ export function SourcePane({
             />
             <span>Ambiguous Phrases ({analysis.ambiguousItems.length})</span>
           </h3>
-          <ul className="space-y-1.5">
+          <ul className="divide-y divide-line">
             {analysis.ambiguousItems.map((item) => {
               const isActive =
                 activeItemId !== null &&
@@ -394,8 +408,8 @@ export function SourcePane({
                     data-active-match={isActive ? 'true' : undefined}
                     onClick={() => onSelectItem(isActive ? null : item.id)}
                     aria-pressed={isActive}
-                    className={`w-full rounded-lg border border-line bg-surface-muted p-2.5 text-left transition hover:bg-badge-unverified-bg/60 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent ${
-                      isActive ? 'ring-2 ring-accent' : ''
+                    className={`w-full rounded-lg px-2 py-3 text-left transition hover:bg-surface/60 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ink ${
+                      isActive ? 'bg-surface ring-1 ring-ink/50' : ''
                     }`.trim()}
                   >
                     <div className="flex flex-wrap items-center justify-between gap-2">
@@ -404,7 +418,7 @@ export function SourcePane({
                       </span>
                       <StatusBadge variant={item.origin} size="sm" />
                     </div>
-                    <p className="mt-1 text-xs leading-snug text-ink-muted">
+                    <p className="mt-1.5 text-xs leading-relaxed text-ink-muted">
                       {item.reason}
                     </p>
                   </button>
@@ -416,7 +430,7 @@ export function SourcePane({
       )}
 
       {/* Missing / TBC tray */}
-      <div className="space-y-2 border-t border-line pt-3">
+      <div className="space-y-2 border-t border-line pt-5">
         <div className="flex items-center justify-between gap-2">
           <h3 className="flex items-center gap-1.5 text-xs font-semibold text-ink">
             <Warning
@@ -430,11 +444,11 @@ export function SourcePane({
         </div>
 
         {analysis.missingItems.length === 0 ? (
-          <p className="rounded-lg border border-line bg-surface-muted px-3 py-2 text-xs text-ink-muted">
+          <p className="py-2 text-xs text-ink-muted">
             No missing facts flagged.
           </p>
         ) : (
-          <ul className="space-y-1.5">
+          <ul className="divide-y divide-line">
             {analysis.missingItems.map((item) => {
               const sev = SEVERITY_CONFIG[item.severity];
               const isActive = activeItemId === item.id;
@@ -446,8 +460,8 @@ export function SourcePane({
                     data-active-match={isActive ? 'true' : undefined}
                     onClick={() => onSelectItem(isActive ? null : item.id)}
                     aria-pressed={isActive}
-                    className={`w-full rounded-lg border border-line bg-surface-muted p-2.5 text-left transition hover:border-ink-muted/40 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent ${
-                      isActive ? 'ring-2 ring-accent' : ''
+                    className={`w-full rounded-lg px-2 py-3 text-left transition hover:bg-surface/60 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ink ${
+                      isActive ? 'bg-surface ring-1 ring-ink/50' : ''
                     }`.trim()}
                   >
                     <div className="flex flex-wrap items-center justify-between gap-2">
@@ -466,7 +480,7 @@ export function SourcePane({
                         <span>{sev.label}</span>
                       </span>
                     </div>
-                    <p className="mt-1 text-xs leading-snug text-ink-muted">
+                    <p className="mt-1.5 text-xs leading-relaxed text-ink-muted">
                       {item.reason}
                     </p>
                   </button>

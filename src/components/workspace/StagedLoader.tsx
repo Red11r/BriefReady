@@ -55,14 +55,14 @@ export function StagedLoader({
       role="status"
       aria-live="polite"
       aria-busy="true"
-      className="mx-auto my-8 max-w-2xl rounded-xl border border-line bg-surface p-5 sm:p-6"
+      className="mx-auto w-full max-w-xl"
     >
-      <div className="flex flex-wrap items-start justify-between gap-3">
+      <div className="flex flex-wrap items-end justify-between gap-4 border-b border-line pb-6">
         <div>
-          <h2 className="text-base font-semibold text-ink">
-            Analyzing brief — {current.label}…
+          <h2 className="font-display text-3xl font-medium tracking-[-0.025em] text-ink">
+            {current.label}…
           </h2>
-          <p className="mt-1 text-xs text-ink-muted">
+          <p className="mt-2 text-xs text-ink-muted">
             {maskedCount > 0 ? (
               <span className="tabular-nums">
                 {maskedCount} PII {maskedCount === 1 ? 'item' : 'items'} masked
@@ -76,29 +76,25 @@ export function StagedLoader({
         <button
           type="button"
           onClick={onCancel}
-          className="inline-flex items-center gap-1 rounded-lg border border-line bg-surface-muted px-3 py-1.5 text-xs font-medium text-ink-muted transition-colors hover:border-ink-muted hover:text-ink focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent"
+          className="inline-flex items-center gap-1.5 rounded-full border border-line bg-transparent px-3.5 py-1.5 text-xs font-medium text-ink-muted transition-colors hover:border-line-strong hover:text-ink focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ink"
         >
           <X size={13} weight="bold" aria-hidden="true" />
           <span>Cancel</span>
         </button>
       </div>
 
-      <ol className="mt-5 space-y-2.5">
+      <ol className="divide-y divide-line">
         {STAGES.map(({ id, label, detail, Icon }) => {
           const isComplete = id < stage;
           const isActive = id === stage;
-
-          const rowClasses = isActive
-            ? 'border-accent bg-surface-elevated text-ink'
-            : isComplete
-              ? 'border-badge-verified-border bg-badge-verified-bg/60 text-ink'
-              : 'border-line bg-surface-muted text-ink-muted';
 
           return (
             <li
               key={id}
               aria-current={isActive ? 'step' : undefined}
-              className={`flex min-h-[3.75rem] items-start gap-3 rounded-lg border px-3 py-2.5 transition-colors ${rowClasses}`}
+              className={`flex min-h-[4.25rem] items-start gap-3.5 py-4 transition-opacity ${
+                isActive || isComplete ? 'opacity-100' : 'opacity-45'
+              }`}
             >
               <span className="mt-0.5 shrink-0">
                 {isComplete ? (
@@ -120,19 +116,19 @@ export function StagedLoader({
                     size={18}
                     weight="regular"
                     aria-hidden="true"
-                    className="text-ink-muted/70"
+                    className="text-ink-subtle"
                   />
                 )}
               </span>
 
               <div className="min-w-0 flex-1">
                 <div className="flex items-center justify-between gap-2">
-                  <span className="text-xs font-semibold">{label}</span>
+                  <span className="text-sm font-medium text-ink">{label}</span>
                   <span className="min-w-[4.5rem] shrink-0 text-right text-[11px] font-medium text-ink-muted">
                     {isComplete ? 'Done' : isActive ? 'In progress' : 'Pending'}
                   </span>
                 </div>
-                <p className="mt-0.5 text-[11px] text-ink-muted">{detail}</p>
+                <p className="mt-1 text-xs text-ink-muted">{detail}</p>
               </div>
             </li>
           );

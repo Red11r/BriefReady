@@ -131,6 +131,9 @@ export type WorkspaceAction =
       payload: { showMasked: boolean };
     }
   | {
+      type: 'RESET_TO_PASTE';
+    }
+  | {
       type: 'CLEAR_SESSION';
     };
 
@@ -387,6 +390,22 @@ export function workspaceReducer(
 
     case 'SET_SHOW_MASKED': {
       return { ...state, showMasked: action.payload.showMasked };
+    }
+
+    case 'RESET_TO_PASTE': {
+      return {
+        ...state,
+        rawText: '',
+        piiEntries: [],
+        showMasked: false,
+        analysis: null,
+        verificationMeta: null,
+        source: null,
+        phaseBStatus: null,
+        activeItemId: null,
+        activePane: 'source',
+        activeSampleId: null,
+      };
     }
 
     case 'CLEAR_SESSION': {
