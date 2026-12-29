@@ -155,7 +155,7 @@ export function SettingsPopover({
       aria-label="Settings"
       className={`settings-popover ${
         placement === 'sidebar' ? 'settings-popover-sidebar' : ''
-      } z-40 max-h-[calc(100dvh-5.5rem)] w-[min(21.5rem,calc(100vw-2rem))] overflow-y-auto overscroll-contain rounded-2xl border border-line-strong bg-surface-elevated/95 text-ink shadow-2xl backdrop-blur-xl`}
+      } z-40 max-h-[calc(100dvh-5.5rem)] w-[min(21.5rem,calc(100vw-2rem))] overflow-y-auto overscroll-contain rounded-2xl border border-line-strong bg-surface-elevated/95 text-ink shadow-2xl backdrop-blur-xl [scrollbar-width:none] [&::-webkit-scrollbar]:hidden`}
     >
       <div className="divide-y divide-line">
         {/* Appearance */}
@@ -244,11 +244,11 @@ export function SettingsPopover({
                 className="text-ink-subtle transition-transform duration-200 ease-[var(--ease-out)] group-open:rotate-180"
               />
             </summary>
-            <ul className="space-y-2.5 px-2.5 pb-3 pt-2">
+            <ul className="space-y-1.5 px-2.5 pb-2 pt-1.5">
               {BADGE_VARIANTS.map((variant) => (
                 <li
                   key={variant}
-                  className="flex flex-col items-start gap-1 border-b border-line pb-2 last:border-b-0 last:pb-0"
+                  className="flex flex-col items-start gap-1 border-b border-line pb-1.5 last:border-b-0 last:pb-0"
                 >
                   <StatusBadge variant={variant} size="sm" />
                   <p className="text-xs leading-snug text-ink-muted">
@@ -262,10 +262,15 @@ export function SettingsPopover({
           <Link
             href="/privacy"
             onClick={hidePopover}
-            className="flex w-full items-center justify-between gap-2 rounded-xl px-2.5 py-2 text-sm font-medium text-ink-muted transition-colors hover:bg-surface-muted hover:text-ink focus-visible:outline-2 focus-visible:outline-offset-[-2px] focus-visible:outline-ink"
+            className="group flex w-full items-center justify-between gap-2 rounded-xl px-2.5 py-2 text-sm font-medium text-ink-muted transition-colors hover:bg-surface-muted hover:text-ink focus-visible:outline-2 focus-visible:outline-offset-[-2px] focus-visible:outline-ink"
           >
             <span className="text-trim">Privacy &amp; AI Disclosure</span>
-            <ArrowUpRight size={14} weight="bold" aria-hidden="true" />
+            <ArrowUpRight
+              size={14}
+              weight="bold"
+              aria-hidden="true"
+              className="transition-[translate] duration-150 ease-[var(--ease-out)] group-hover:-translate-y-0.5 group-hover:translate-x-0.5 motion-reduce:transition-none motion-reduce:group-hover:translate-x-0 motion-reduce:group-hover:translate-y-0"
+            />
           </Link>
         </section>
 

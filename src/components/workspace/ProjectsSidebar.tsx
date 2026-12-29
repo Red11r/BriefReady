@@ -527,7 +527,7 @@ export function ProjectsSidebar({
             onCloseMobile();
           }
         }}
-        className="projects-drawer my-0 ml-0 mr-auto h-dvh max-h-dvh w-[min(19rem,84vw)] border-r border-line-strong bg-surface-muted p-0 text-ink shadow-2xl backdrop:bg-void/65 backdrop:backdrop-blur-xs lg:hidden"
+        className="projects-drawer my-0 ml-0 mr-auto h-dvh max-h-dvh w-[min(19rem,84vw)] border-r border-line-strong bg-surface-muted p-0 text-ink shadow-2xl lg:hidden"
       >
         <div className="flex h-full min-h-0 flex-col bg-surface-muted/45 text-ink">
           <div className="flex h-14 shrink-0 items-center justify-between gap-2 border-b border-line pl-2.5 pr-3">

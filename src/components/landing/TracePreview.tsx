@@ -14,7 +14,9 @@ import {
   useCallback,
   useEffect,
   useMemo,
+  useRef,
   useState,
+  type CSSProperties,
   type ReactNode,
 } from 'react';
 import { useWorkspace } from '@/components/workspace/WorkspaceProvider';
@@ -102,8 +104,8 @@ const WHATSAPP_STEPS: readonly PreviewStep[] = [
     shortLabel: 'Hide info',
     tag: 'Hidden',
     title: 'Private info hidden',
-    before: 'rohan.demo@example.com',
-    after: '[EMAIL_1]',
+    before: 'email & phone',
+    after: '[EMAIL_1], [PHONE_1]',
     operator: 'arrow',
     note: 'Emails and phone numbers are swapped out before anything leaves your device.',
     tone: 'override',
@@ -213,13 +215,16 @@ function HighlightedSource({
 
   const mark = (text: string, targetQuote: string): ReactNode => {
     const isHit = activeStep.sourceQuote === targetQuote;
-    if (!isHit) return text;
     return (
-      <mark
-        className={`rounded px-1 py-0.5 font-medium ${tone.bg} ${tone.text} ring-1 ${tone.border}`}
+      <span
+        className={`rounded box-decoration-clone px-0.5 -mx-0.5 py-0.5 transition-[background-color,color,box-shadow] duration-300 ease-[var(--ease-out)] ${
+          isHit
+            ? `${tone.bg} ${tone.text} ring-1 ring-inset ${tone.border}`
+            : 'bg-transparent ring-1 ring-inset ring-transparent'
+        }`}
       >
         {text}
-      </mark>
+      </span>
     );
   };
 
@@ -238,7 +243,7 @@ function HighlightedSource({
           {mark('Budget dekhte hain', 'Budget dekhte hain')} pehle design
           dikhao, deadline ka koi scene nahi abhi.
         </p>
-        <p className="font-mono text-[11.5px] leading-relaxed text-ink-subtle">
+        <p className="space-y-1 font-mono text-[11.5px] leading-relaxed text-ink-subtle">
           <span className="block">
             {mark(
               showMasked ? maskedEmail : 'rohan.demo@example.com',
@@ -246,7 +251,10 @@ function HighlightedSource({
             )}
           </span>
           <span className="block">
-            {showMasked ? maskedPhone : '+91 98765 43210'}
+            {mark(
+              showMasked ? maskedPhone : '+91 98765 43210',
+              'rohan.demo@example.com',
+            )}
           </span>
         </p>
       </div>
@@ -282,10 +290,19 @@ function HighlightedSource({
 export function TracePreview() {
   const { handleSelectSample } = useWorkspace();
   const [mode, setMode] = useState<SampleMode>('hinglish-whatsapp');
+  const [slideDir, setSlideDir] = useState<1 | -1>(1);
   const [stepIndex, setStepIndex] = useState(0);
   const [isPaused, setIsPaused] = useState(false);
   const [reducedMotion, setReducedMotion] = useState(false);
   const [cycleKey, setCycleKey] = useState(0);
+  const [tabIndicator, setTabIndicator] = useState<{
+    left: number;
+    width: number;
+  } | null>(null);
+
+  const tabListRef = useRef<HTMLDivElement | null>(null);
+  const waTabRef = useRef<HTMLButtonElement | null>(null);
+  const emailTabRef = useRef<HTMLButtonElement | null>(null);
 
   const steps = mode === 'hinglish-whatsapp' ? WHATSAPP_STEPS : EMAIL_STEPS;
   const activeStep = steps[stepIndex] ?? steps[0];
@@ -315,20 +332,50 @@ export function TracePreview() {
     return () => mq.removeEventListener('change', sync);
   }, []);
 
-  useEffect(() => {
-    if (isPaused || reducedMotion) return;
-    const timer = window.setTimeout(() => {
-      setStepIndex((prev) => (prev + 1) % steps.length);
-      setCycleKey((k) => k + 1);
-    }, STEP_DURATION_MS);
-    return () => window.clearTimeout(timer);
-  }, [stepIndex, isPaused, reducedMotion, steps.length, mode]);
-
-  const handleModeChange = useCallback((nextMode: SampleMode) => {
-    setMode(nextMode);
-    setStepIndex(0);
+  const advanceStep = useCallback(() => {
+    if (stepIndex < steps.length - 1) {
+      setStepIndex(stepIndex + 1);
+    } else {
+      const nextMode: SampleMode =
+        mode === 'hinglish-whatsapp'
+          ? 'contradictory-email'
+          : 'hinglish-whatsapp';
+      setSlideDir(nextMode === 'contradictory-email' ? 1 : -1);
+      setMode(nextMode);
+      setStepIndex(0);
+    }
     setCycleKey((k) => k + 1);
-  }, []);
+  }, [stepIndex, steps.length, mode]);
+
+  const measureTabIndicator = useCallback(() => {
+    const activeTab =
+      mode === 'hinglish-whatsapp' ? waTabRef.current : emailTabRef.current;
+    if (!activeTab) return;
+    setTabIndicator({
+      left: activeTab.offsetLeft,
+      width: activeTab.offsetWidth,
+    });
+  }, [mode]);
+
+  useEffect(() => {
+    measureTabIndicator();
+    const listEl = tabListRef.current;
+    if (!listEl || typeof ResizeObserver === 'undefined') return;
+    const observer = new ResizeObserver(measureTabIndicator);
+    observer.observe(listEl);
+    return () => observer.disconnect();
+  }, [measureTabIndicator]);
+
+  const handleModeChange = useCallback(
+    (nextMode: SampleMode) => {
+      if (nextMode === mode) return;
+      setSlideDir(nextMode === 'contradictory-email' ? 1 : -1);
+      setMode(nextMode);
+      setStepIndex(0);
+      setCycleKey((k) => k + 1);
+    },
+    [mode],
+  );
 
   const handleStepSelect = useCallback((idx: number) => {
     setStepIndex(idx);
@@ -344,121 +391,142 @@ export function TracePreview() {
       {/* Clean top bar */}
       <div className="flex items-center justify-between gap-4 border-b border-line px-5">
         <div
+          ref={tabListRef}
           role="tablist"
           aria-label="Preview sample brief"
-          className="flex items-center gap-5"
+          className="relative flex items-center gap-5"
         >
           <button
+            ref={waTabRef}
             type="button"
             role="tab"
             aria-selected={mode === 'hinglish-whatsapp'}
             onClick={() => handleModeChange('hinglish-whatsapp')}
-            className={`relative py-3 text-xs font-medium transition-colors focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ink ${
+            className={`relative py-3 text-xs font-medium transition-colors duration-200 ease-[var(--ease-out)] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ink ${
               mode === 'hinglish-whatsapp'
                 ? 'text-ink'
                 : 'text-ink-subtle hover:text-ink-muted'
             }`}
           >
             WhatsApp chat
-            {mode === 'hinglish-whatsapp' && (
-              <span
-                aria-hidden="true"
-                className="absolute inset-x-0 bottom-0 h-[1.5px] bg-ink"
-              />
-            )}
           </button>
           <button
+            ref={emailTabRef}
             type="button"
             role="tab"
             aria-selected={mode === 'contradictory-email'}
             onClick={() => handleModeChange('contradictory-email')}
-            className={`relative py-3 text-xs font-medium transition-colors focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ink ${
+            className={`relative py-3 text-xs font-medium transition-colors duration-200 ease-[var(--ease-out)] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ink ${
               mode === 'contradictory-email'
                 ? 'text-ink'
                 : 'text-ink-subtle hover:text-ink-muted'
             }`}
           >
             Client email
-            {mode === 'contradictory-email' && (
-              <span
-                aria-hidden="true"
-                className="absolute inset-x-0 bottom-0 h-[1.5px] bg-ink"
-              />
-            )}
           </button>
+
+          {tabIndicator && (
+            <span
+              aria-hidden="true"
+              className="pointer-events-none absolute bottom-0 left-0 h-[1.5px] bg-ink transition-[transform,width] duration-250 ease-[var(--ease-out)]"
+              style={{
+                width: `${tabIndicator.width}px`,
+                transform: `translate3d(${tabIndicator.left}px, 0, 0)`,
+              }}
+            />
+          )}
         </div>
 
         <button
           type="button"
           onClick={() => handleSelectSample(mode, true)}
-          className="inline-flex shrink-0 items-center gap-1 py-3 text-xs font-medium text-ink-muted transition-colors hover:text-ink focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ink"
+          className="group inline-flex shrink-0 items-center gap-1 py-3 text-xs font-medium text-ink-muted transition-colors hover:text-ink focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ink"
         >
-          <span>Try sample</span>
-          <ArrowUpRight size={13} weight="bold" aria-hidden="true" />
+          <span className="underline decoration-line-strong underline-offset-4 transition-colors group-hover:decoration-ink">
+            Try sample
+          </span>
+          <ArrowUpRight
+            size={13}
+            weight="bold"
+            aria-hidden="true"
+            className="transition-[translate] duration-150 ease-[var(--ease-out)] group-hover:-translate-y-0.5 group-hover:translate-x-0.5 motion-reduce:transition-none motion-reduce:group-hover:translate-x-0 motion-reduce:group-hover:translate-y-0"
+          />
         </button>
       </div>
 
       {/* Fixed-height split stage: exact 50/50 seam aligned with footer bar */}
       <div className="grid grid-cols-1 md:h-[312px] md:grid-cols-2">
         {/* Left: Client message */}
-        <div className="flex min-h-[210px] flex-col justify-center gap-4 border-b border-line p-6 md:min-h-0 md:border-b-0 md:border-r">
-          <span className="font-mono text-[10.5px] uppercase tracking-[0.08em] text-ink-subtle">
-            Client sent
-          </span>
-          <HighlightedSource
-            activeStep={activeStep}
-            mode={mode}
-            maskedEmail={maskedEmail}
-            maskedPhone={maskedPhone}
-          />
+        <div className="flex min-h-[210px] flex-col justify-center border-b border-line p-6 md:min-h-0 md:border-b-0 md:border-r">
+          <div
+            key={mode}
+            className="trace-source-enter"
+            style={
+              {
+                '--trace-slide-x': `${slideDir * 10}px`,
+              } as CSSProperties
+            }
+          >
+            <HighlightedSource
+              activeStep={activeStep}
+              mode={mode}
+              maskedEmail={maskedEmail}
+              maskedPhone={maskedPhone}
+            />
+          </div>
         </div>
 
         {/* Right: Single plain-English takeaway */}
-        <div className="flex min-h-[210px] flex-col justify-center gap-4 bg-void/45 p-6 md:min-h-0">
-          <span
-            className={`inline-flex items-center gap-1.5 text-xs font-medium ${tone.text}`}
+        <div className="flex min-h-[210px] flex-col justify-center bg-void/45 p-6 md:min-h-0">
+          <div
+            key={`${mode}-${activeStep.id}`}
+            className="trace-panel-enter flex flex-col gap-4"
           >
-            <ToneIcon tone={activeStep.tone} />
-            <span>{activeStep.tag}</span>
-          </span>
-
-          <h3 className="font-display text-2xl font-medium tracking-[-0.02em] text-ink">
-            {activeStep.title}
-          </h3>
-
-          <div className="flex flex-wrap items-center gap-2 border-y border-line py-2.5 font-mono text-[11.5px]">
-            <span className="truncate text-ink-muted">{activeStep.before}</span>
-            {activeStep.operator === 'arrow' && (
-              <ArrowRight
-                size={13}
-                aria-hidden="true"
-                className={`shrink-0 ${tone.text}`}
-              />
-            )}
-            {activeStep.operator === 'conflict' && (
-              <span
-                aria-label="conflicts with"
-                className={`shrink-0 font-semibold ${tone.text}`}
-              >
-                vs
-              </span>
-            )}
-            {activeStep.operator === 'blocked' && (
-              <X
-                size={13}
-                weight="bold"
-                aria-hidden="true"
-                className={`shrink-0 ${tone.text}`}
-              />
-            )}
-            <span className={`truncate font-medium ${tone.text}`}>
-              {activeStep.after}
+            <span
+              className={`inline-flex items-center gap-1.5 text-xs font-medium ${tone.text}`}
+            >
+              <ToneIcon tone={activeStep.tone} />
+              <span>{activeStep.tag}</span>
             </span>
-          </div>
 
-          <p className="text-[13.5px] leading-relaxed text-ink-muted">
-            {activeStep.note}
-          </p>
+            <h3 className="font-display text-2xl font-medium tracking-[-0.02em] text-ink">
+              {activeStep.title}
+            </h3>
+
+            <div className="flex flex-wrap items-center gap-2 border-y border-line py-2.5 font-mono text-[11.5px]">
+              <span className="truncate text-ink-muted">{activeStep.before}</span>
+              {activeStep.operator === 'arrow' && (
+                <ArrowRight
+                  size={13}
+                  aria-hidden="true"
+                  className={`shrink-0 ${tone.text}`}
+                />
+              )}
+              {activeStep.operator === 'conflict' && (
+                <span
+                  aria-label="conflicts with"
+                  className={`shrink-0 font-semibold ${tone.text}`}
+                >
+                  vs
+                </span>
+              )}
+              {activeStep.operator === 'blocked' && (
+                <X
+                  size={13}
+                  weight="bold"
+                  aria-hidden="true"
+                  className={`shrink-0 ${tone.text}`}
+                />
+              )}
+              <span className={`truncate font-medium ${tone.text}`}>
+                {activeStep.after}
+              </span>
+            </div>
+
+            <p className="text-[13.5px] leading-relaxed text-ink-muted">
+              {activeStep.note}
+            </p>
+          </div>
         </div>
       </div>
 
@@ -502,6 +570,14 @@ export function TracePreview() {
                 {isActive && (
                   <span
                     key={`${mode}-${step.id}-${cycleKey}`}
+                    onAnimationEnd={(event) => {
+                      if (
+                        !reducedMotion &&
+                        event.animationName === 'traceStepProgress'
+                      ) {
+                        advanceStep();
+                      }
+                    }}
                     className={`block h-full w-full origin-left ${stepTone.bar} ${
                       reducedMotion ? '' : 'trace-progress-bar'
                     }`}

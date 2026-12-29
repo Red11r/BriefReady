@@ -2,6 +2,8 @@
 
 import {
   ArrowRight,
+  Export,
+  NotePencil,
   ShieldCheck,
   SidebarSimple,
   WarningCircle,
@@ -13,17 +15,14 @@ import {
   useState,
   type KeyboardEvent,
 } from 'react';
+import { ProjectTypeSelect } from '@/components/ui/ProjectTypeSelect';
+import { StatusBadge } from '@/components/ui/StatusBadge';
 import { NonProjectState } from '@/components/workspace/NonProjectState';
 import { ProjectsSidebar } from '@/components/workspace/ProjectsSidebar';
 import { StagedLoader } from '@/components/workspace/StagedLoader';
 import { useWorkspace } from '@/components/workspace/WorkspaceProvider';
 import { WorkspaceShell } from '@/components/workspace/WorkspaceShell';
-import {
-  MAX_BRIEF_CHARS,
-  PROJECT_TYPES,
-  PROJECT_TYPE_LABELS,
-} from '@/lib/constants';
-import type { ProjectType } from '@/lib/contracts';
+import { MAX_BRIEF_CHARS } from '@/lib/constants';
 import { maskPii } from '@/lib/pii';
 import { SAMPLES } from '@/lib/samples';
 
@@ -86,6 +85,12 @@ export function WorkspaceRouteView() {
   const canSubmit = trimmedLen > 0 && !isOverCap;
   const maxCharsLabel = MAX_BRIEF_CHARS.toLocaleString('en-US');
 
+  const isResultView =
+    !isAnalyzing && inWorkspace && Boolean(state.analysis?.isProjectRequest);
+  const hasConflicts =
+    isResultView && (state.analysis?.conflicts.length ?? 0) > 0;
+  const isManualFallback = isResultView && state.source === 'fallback';
+
   const piiPreviewCount = useMemo(() => {
     if (!state.piiEnabled || charCount === 0) return 0;
     return maskPii(draftText, {
@@ -134,33 +139,6 @@ export function WorkspaceRouteView() {
       ? 'text-badge-unverified-fg font-medium'
       : 'text-ink-subtle';
 
-  const mobileMenuButton = (
-    <button
-      type="button"
-      onClick={() => setMobileSidebarOpen(true)}
-      aria-label="Open navigation drawer"
-      aria-expanded={mobileSidebarOpen}
-      className="inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-lg text-ink-muted transition-colors hover:bg-surface hover:text-ink focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ink lg:hidden"
-    >
-      <SidebarSimple size={17} aria-hidden="true" />
-    </button>
-  );
-
-  const projectTitleInput = (
-    <input
-      type="text"
-      value={titleDraft}
-      onFocus={() => setIsEditingTitle(true)}
-      onChange={(e) => setTitleDraft(e.target.value)}
-      onBlur={handleTitleCommit}
-      onKeyDown={handleTitleKeyDown}
-      maxLength={56}
-      placeholder="Untitled brief"
-      aria-label="Current project name"
-      className="min-w-0 max-w-md flex-1 truncate rounded-md bg-transparent px-2 py-1 font-display text-[15px] font-medium tracking-[-0.015em] text-ink placeholder:text-ink-subtle transition-colors hover:bg-surface/60 focus:bg-surface focus:outline-none focus:ring-1 focus:ring-line-strong"
-    />
-  );
-
   const sidebarElement = (
     <ProjectsSidebar
       projects={projects}
@@ -194,12 +172,12 @@ export function WorkspaceRouteView() {
     );
   }
 
-  let mainContent: React.ReactNode;
+  let mainBody: React.ReactNode;
 
   if (isAnalyzing) {
-    mainContent = (
-      <main className="flex min-h-0 min-w-0 flex-1 items-center justify-center px-6 py-12 sm:px-10">
-        <div className="page-enter w-full max-w-xl">
+    mainBody = (
+      <main className="page-enter flex min-h-0 min-w-0 flex-1 items-center justify-center px-6 py-12 sm:px-10">
+        <div className="w-full max-w-xl">
           <StagedLoader
             stage={loaderStage}
             onCancel={handleCancelAnalyze}
@@ -209,69 +187,8 @@ export function WorkspaceRouteView() {
       </main>
     );
   } else if (!inWorkspace) {
-    mainContent = (
+    mainBody = (
       <main className="page-enter flex min-h-0 min-w-0 flex-1 flex-col bg-void">
-        {/* Top ribbon: exact h-14 aligned with sidebar brand header */}
-        <div className="flex h-14 shrink-0 items-center justify-between gap-4 border-b border-line bg-surface-muted/45 px-4 sm:px-6">
-          <div className="flex min-w-0 flex-1 items-center gap-2">
-            {mobileMenuButton}
-            {projectTitleInput}
-          </div>
-
-          <div className="flex shrink-0 items-center gap-3 text-xs sm:gap-4">
-            <span
-              role={state.piiEnabled && piiPreviewCount > 0 ? 'status' : undefined}
-              aria-live={
-                state.piiEnabled && piiPreviewCount > 0 ? 'polite' : undefined
-              }
-              className={`hidden items-center gap-1.5 sm:inline-flex ${
-                !state.piiEnabled
-                  ? 'text-badge-unverified-fg'
-                  : piiPreviewCount > 0
-                    ? 'text-badge-override-fg'
-                    : 'text-ink-subtle'
-              }`}
-            >
-              {!state.piiEnabled ? (
-                <>
-                  <WarningCircle size={13} weight="bold" aria-hidden="true" />
-                  <span>PII masking off</span>
-                </>
-              ) : piiPreviewCount > 0 ? (
-                <>
-                  <ShieldCheck size={13} weight="fill" aria-hidden="true" />
-                  <span className="tabular-nums">
-                    {piiPreviewCount}{' '}
-                    {piiPreviewCount === 1 ? 'item' : 'items'} masked on send
-                  </span>
-                </>
-              ) : (
-                <>
-                  <ShieldCheck
-                    size={13}
-                    weight="regular"
-                    aria-hidden="true"
-                    className="text-badge-verified-fg"
-                  />
-                  <span>PII masking on</span>
-                </>
-              )}
-            </span>
-
-            <span
-              aria-hidden="true"
-              className="hidden h-3.5 w-px bg-line sm:block"
-            />
-
-            <span
-              className={`min-w-[5.75rem] text-right font-mono text-[11.5px] tabular-nums ${counterColorClass}`}
-              aria-live="polite"
-            >
-              {charCount.toLocaleString('en-US')} / {maxCharsLabel}
-            </span>
-          </div>
-        </div>
-
         {/* Full-canvas writing surface — zero nested horizontal dividers */}
         <div className="flex min-h-0 flex-1 flex-col">
           <label htmlFor="brief-paste-input" className="sr-only">
@@ -289,148 +206,126 @@ export function WorkspaceRouteView() {
             className="min-h-[48dvh] w-full flex-1 resize-none border-0 bg-transparent px-5 py-6 text-[15px] leading-[1.7] text-ink placeholder:text-ink-subtle focus:outline-none sm:px-6 sm:py-7 sm:text-base lg:min-h-0 lg:px-10 lg:py-8"
           />
 
-          {/* Quiet sample links tucked inside the empty canvas (no extra dividing ribbon) */}
-          {charCount === 0 && (
-            <div className="flex shrink-0 flex-wrap items-center gap-x-5 gap-y-2 px-5 pb-4 sm:px-6 lg:px-10">
-              <span className="text-xs text-ink-subtle">Try a sample</span>
-              {SAMPLES.map((sample) => (
-                <button
-                  key={sample.id}
-                  type="button"
-                  onClick={() => {
-                    handleSelectSample(sample.id, false);
-                    textareaRef.current?.focus();
-                  }}
-                  className="text-[13px] text-ink-muted underline decoration-line-strong underline-offset-4 transition-colors hover:text-ink hover:decoration-ink focus-visible:outline-2 focus-visible:outline-offset-4 focus-visible:outline-ink"
-                >
-                  {sample.title}
-                </button>
-              ))}
-            </div>
-          )}
-
-          {/* Inline cap warning strip (only rendered when near/over limit) */}
-          {isOverCap ? (
-            <div
-              id="brief-cap-warning"
-              role="alert"
-              className="flex shrink-0 items-center gap-2 border-t border-badge-clash-border bg-badge-clash-bg px-5 py-2.5 text-xs font-medium text-badge-clash-fg sm:px-6 lg:px-10"
-            >
-              <WarningCircle
-                size={15}
-                weight="bold"
-                aria-hidden="true"
-                className="shrink-0"
-              />
-              <span>
-                Exceeds the {maxCharsLabel}-character cap by{' '}
-                <span className="tabular-nums">
-                  {(charCount - MAX_BRIEF_CHARS).toLocaleString('en-US')}
-                </span>{' '}
-                characters. Trim older replies before analyzing.
-              </span>
-            </div>
-          ) : isNearCap ? (
-            <div className="flex shrink-0 items-center gap-2 border-t border-badge-unverified-border bg-badge-unverified-bg px-5 py-2.5 text-xs font-medium text-badge-unverified-fg sm:px-6 lg:px-10">
-              <WarningCircle
-                size={15}
-                weight="bold"
-                aria-hidden="true"
-                className="shrink-0"
-              />
-              <span>
-                Approaching the {maxCharsLabel}-character limit. Long briefs
-                (&ge;&nbsp;8,000 chars) route via Adaption overflow first.
-              </span>
-            </div>
-          ) : null}
-
-          {/* Error banner docked cleanly above bottom ribbon */}
+          {/* Error banner docked cleanly inside canvas */}
           {errorBannerNode ? (
             <div className="shrink-0 border-t border-line px-5 py-3 sm:px-6 lg:px-10">
               {errorBannerNode}
             </div>
           ) : null}
-        </div>
 
-        {/* Bottom ribbon: exact h-14 matching sidebar Settings bar & top ribbon */}
-        <div className="flex h-14 shrink-0 items-center justify-between gap-3 border-t border-line bg-surface-muted/45 px-4 sm:px-6">
-          <div className="flex min-w-0 items-center gap-2.5">
-            <label
-              htmlFor="compose-project-type"
-              className="sr-only sm:not-sr-only sm:shrink-0 sm:text-xs sm:font-medium sm:text-ink-subtle"
-            >
-              Type
-            </label>
-            <select
-              id="compose-project-type"
-              value={state.projectTypeOverride ?? ''}
-              onChange={(e) => {
-                const value = e.target.value;
-                dispatch({
-                  type: 'SET_PROJECT_TYPE',
-                  payload: {
-                    projectType: value === '' ? null : (value as ProjectType),
-                  },
-                });
-              }}
-              className="h-9 rounded-lg border border-line bg-surface px-2.5 text-xs font-medium text-ink transition-colors hover:border-line-strong focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ink"
-            >
-              <option value="">Auto-detect</option>
-              {PROJECT_TYPES.map((pt) => (
-                <option key={pt} value={pt}>
-                  {PROJECT_TYPE_LABELS[pt]}
-                </option>
-              ))}
-            </select>
+          {/* Unified h-14 bottom bar mirroring the top ribbon & sidebar Settings row */}
+          <div className="flex min-h-14 shrink-0 flex-wrap items-center justify-between gap-3 border-t border-line bg-surface-muted/45 px-4 py-2 sm:px-6 lg:h-14 lg:flex-nowrap lg:py-0">
+            <div className="flex min-w-0 flex-wrap items-center gap-x-5 gap-y-2">
+              {charCount === 0 ? (
+                <>
+                  <span className="text-xs text-ink-subtle">Try a sample</span>
+                  {SAMPLES.map((sample) => (
+                    <button
+                      key={sample.id}
+                      type="button"
+                      onClick={() => {
+                        handleSelectSample(sample.id, false);
+                        textareaRef.current?.focus();
+                      }}
+                      className="text-[13px] text-ink-muted underline decoration-line-strong underline-offset-4 transition-colors hover:text-ink hover:decoration-ink focus-visible:outline-2 focus-visible:outline-offset-4 focus-visible:outline-ink"
+                    >
+                      {sample.title}
+                    </button>
+                  ))}
+                </>
+              ) : isOverCap ? (
+                <p
+                  id="brief-cap-warning"
+                  role="alert"
+                  className="flex items-center gap-1.5 text-xs font-medium text-badge-clash-fg"
+                >
+                  <WarningCircle
+                    size={14}
+                    weight="bold"
+                    aria-hidden="true"
+                    className="shrink-0"
+                  />
+                  <span>
+                    Over the {maxCharsLabel}-character limit by{' '}
+                    <span className="tabular-nums">
+                      {(charCount - MAX_BRIEF_CHARS).toLocaleString('en-US')}
+                    </span>{' '}
+                    — trim older replies.
+                  </span>
+                </p>
+              ) : isNearCap ? (
+                <p className="flex items-center gap-1.5 text-xs font-medium text-badge-unverified-fg">
+                  <WarningCircle
+                    size={14}
+                    weight="bold"
+                    aria-hidden="true"
+                    className="shrink-0"
+                  />
+                  <span>
+                    Approaching {maxCharsLabel} limit &middot; &ge;&nbsp;8,000
+                    chars use Adaption overflow.
+                  </span>
+                </p>
+              ) : null}
+            </div>
+
+            <div className="ml-auto flex shrink-0 items-center gap-2.5">
+              <div className="sm:hidden">
+                <ProjectTypeSelect
+                  id="compose-project-type-mobile"
+                  placement="up"
+                  value={state.projectTypeOverride}
+                  onChange={(projectType) =>
+                    dispatch({
+                      type: 'SET_PROJECT_TYPE',
+                      payload: { projectType },
+                    })
+                  }
+                />
+              </div>
+
+              <button
+                type="button"
+                onClick={() => {
+                  void runLiveAnalyze(draftText);
+                }}
+                disabled={!canSubmit}
+                title="Analyze brief (Ctrl/Cmd + Enter)"
+                className="group inline-flex h-9 shrink-0 items-center gap-2 rounded-full bg-accent px-4 text-[13px] font-semibold text-accent-fg transition-transform duration-150 hover:scale-[1.02] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ink disabled:cursor-not-allowed disabled:bg-surface-elevated disabled:text-ink-subtle disabled:hover:scale-100 sm:px-5"
+              >
+                <span>Analyze brief</span>
+                <ArrowRight
+                  size={14}
+                  weight="bold"
+                  aria-hidden="true"
+                  className="transition-[translate] duration-150 ease-[var(--ease-out)] group-hover:group-enabled:translate-x-0.5 motion-reduce:transition-none motion-reduce:group-hover:translate-x-0"
+                />
+              </button>
+            </div>
           </div>
-
-          <button
-            type="button"
-            onClick={() => {
-              void runLiveAnalyze(draftText);
-            }}
-            disabled={!canSubmit}
-            title="Analyze brief (Ctrl/Cmd + Enter)"
-            className="group inline-flex h-9 shrink-0 items-center gap-2 rounded-full bg-accent px-4 text-[13px] font-semibold text-accent-fg transition-transform duration-150 hover:scale-[1.02] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ink disabled:cursor-not-allowed disabled:bg-surface-elevated disabled:text-ink-subtle disabled:hover:scale-100 sm:px-5"
-          >
-            <span>Analyze brief</span>
-            <ArrowRight
-              size={14}
-              weight="bold"
-              aria-hidden="true"
-              className="transition-transform duration-150 group-hover:translate-x-0.5"
-            />
-          </button>
         </div>
       </main>
     );
   } else if (!state.analysis!.isProjectRequest) {
-    mainContent = (
-      <div className="flex min-h-0 min-w-0 flex-1 flex-col">
-        <div className="flex h-14 shrink-0 items-center gap-2 border-b border-line bg-surface-muted/45 px-4 sm:px-6">
-          {mobileMenuButton}
-          {projectTitleInput}
-        </div>
-        <NonProjectState
-          onBackToPaste={() => {
-            dispatch({ type: 'RESET_TO_PASTE' });
-          }}
-          onSelectSample={(sampleId) => handleSelectSample(sampleId)}
-        />
-      </div>
+    mainBody = (
+      <NonProjectState
+        onBackToEditor={() => {
+          dispatch({ type: 'RESET_TO_PASTE' });
+        }}
+      />
     );
   } else {
-    mainContent = (
+    mainBody = (
       <div className="flex min-h-0 min-w-0 flex-1 flex-col">
         {analyzeError && (
-          <div className="w-full px-4 pt-3 sm:px-6">{errorBannerNode}</div>
+          <div className="w-full shrink-0 border-b border-line px-4 py-3 sm:px-6">
+            {errorBannerNode}
+          </div>
         )}
         <WorkspaceShell
           rawText={state.rawText}
           analysis={state.analysis!}
           verificationMeta={state.verificationMeta!}
-          source={state.source}
           phaseBStatus={state.phaseBStatus}
           piiEntries={state.piiEntries}
           showMasked={state.showMasked}
@@ -438,9 +333,6 @@ export function WorkspaceRouteView() {
             dispatch({ type: 'SET_SHOW_MASKED', payload: { showMasked } })
           }
           projectTypeOverride={state.projectTypeOverride}
-          onProjectTypeChange={(projectType) =>
-            dispatch({ type: 'SET_PROJECT_TYPE', payload: { projectType } })
-          }
           activeItemId={state.activeItemId}
           onSelectItem={(itemId) =>
             dispatch({ type: 'SET_ACTIVE_ITEM', payload: { itemId } })
@@ -466,13 +358,6 @@ export function WorkspaceRouteView() {
           }}
           isRetryingQuestions={isRetryingQuestions}
           retryError={retryError}
-          onOpenExport={openExport}
-          leadingSlot={
-            <div className="flex min-w-0 items-center gap-2">
-              {mobileMenuButton}
-              {projectTitleInput}
-            </div>
-          }
         />
       </div>
     );
@@ -481,7 +366,165 @@ export function WorkspaceRouteView() {
   return (
     <div className="flex min-h-dvh w-full flex-1 lg:h-dvh lg:min-h-0 lg:overflow-hidden">
       {sidebarElement}
-      {mainContent}
+
+      <div className="flex min-h-0 min-w-0 flex-1 flex-col bg-void">
+        {/* Permanent stationary h-14 top ribbon — border-b stays locked at exact y=56px across every project state */}
+        <header className="flex h-14 shrink-0 items-center justify-between gap-3 border-b border-line bg-surface-muted/45 px-4 sm:px-6">
+          <div className="flex min-w-0 flex-1 items-center gap-2 sm:gap-2.5">
+            <button
+              type="button"
+              onClick={() => setMobileSidebarOpen(true)}
+              aria-label="Open navigation drawer"
+              aria-expanded={mobileSidebarOpen}
+              className="inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-lg text-ink-muted transition-colors hover:bg-surface hover:text-ink focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ink lg:hidden"
+            >
+              <SidebarSimple size={17} aria-hidden="true" />
+            </button>
+
+            <input
+              type="text"
+              value={titleDraft}
+              onFocus={() => setIsEditingTitle(true)}
+              onChange={(e) => setTitleDraft(e.target.value)}
+              onBlur={handleTitleCommit}
+              onKeyDown={handleTitleKeyDown}
+              maxLength={56}
+              placeholder="Untitled brief"
+              aria-label="Current project name"
+              className="min-w-0 max-w-md flex-1 truncate rounded-md bg-transparent px-2 py-1 font-display text-[15px] font-medium tracking-[-0.015em] text-ink placeholder:text-ink-subtle transition-colors hover:bg-surface/60 focus:bg-surface focus:outline-none focus:ring-1 focus:ring-line-strong"
+            />
+
+            {!isAnalyzing && (!inWorkspace || isResultView) && (
+              <>
+                <span
+                  aria-hidden="true"
+                  className="hidden h-4 w-px shrink-0 bg-line sm:block"
+                />
+                <label
+                  htmlFor="workspace-project-type"
+                  className="sr-only xl:not-sr-only xl:shrink-0 xl:text-xs xl:font-medium xl:text-ink-subtle"
+                >
+                  Type
+                </label>
+                <div className="hidden shrink-0 sm:block">
+                  <ProjectTypeSelect
+                    id="workspace-project-type"
+                    placement="down"
+                    value={state.projectTypeOverride}
+                    detectedProjectType={
+                      isResultView ? state.analysis!.detectedProjectType : null
+                    }
+                    onChange={(projectType) =>
+                      dispatch({
+                        type: 'SET_PROJECT_TYPE',
+                        payload: { projectType },
+                      })
+                    }
+                  />
+                </div>
+              </>
+            )}
+
+            {isResultView && (
+              <>
+                {isManualFallback && (
+                  <span
+                    title="Manual brief or fallback workspace — not live LLM output"
+                    className="hidden shrink-0 items-center gap-1 whitespace-nowrap rounded-full border border-badge-fallback-border bg-badge-fallback-bg px-2.5 py-0.5 text-[11px] font-medium leading-tight text-badge-fallback-fg md:inline-flex"
+                  >
+                    <NotePencil
+                      size={12}
+                      weight="bold"
+                      aria-hidden="true"
+                      className="shrink-0"
+                    />
+                    <span>Manual / Fallback</span>
+                  </span>
+                )}
+
+                {hasConflicts && (
+                  <span className="hidden shrink-0 md:inline-flex">
+                    <StatusBadge variant="scope_clash" size="sm" />
+                  </span>
+                )}
+              </>
+            )}
+          </div>
+
+          {!isAnalyzing && !inWorkspace ? (
+            <div className="flex shrink-0 items-center gap-3 text-xs sm:gap-4">
+              <span
+                role={
+                  state.piiEnabled && piiPreviewCount > 0 ? 'status' : undefined
+                }
+                aria-live={
+                  state.piiEnabled && piiPreviewCount > 0 ? 'polite' : undefined
+                }
+                className={`hidden items-center gap-1.5 sm:inline-flex ${
+                  !state.piiEnabled
+                    ? 'text-badge-unverified-fg'
+                    : piiPreviewCount > 0
+                      ? 'text-badge-override-fg'
+                      : 'text-ink-subtle'
+                }`}
+              >
+                {!state.piiEnabled ? (
+                  <>
+                    <WarningCircle
+                      size={13}
+                      weight="bold"
+                      aria-hidden="true"
+                    />
+                    <span>PII masking off</span>
+                  </>
+                ) : piiPreviewCount > 0 ? (
+                  <>
+                    <ShieldCheck size={13} weight="fill" aria-hidden="true" />
+                    <span className="tabular-nums">
+                      {piiPreviewCount}{' '}
+                      {piiPreviewCount === 1 ? 'item' : 'items'} masked on send
+                    </span>
+                  </>
+                ) : (
+                  <>
+                    <ShieldCheck
+                      size={13}
+                      weight="regular"
+                      aria-hidden="true"
+                      className="text-badge-verified-fg"
+                    />
+                    <span>PII masking on</span>
+                  </>
+                )}
+              </span>
+
+              <span
+                aria-hidden="true"
+                className="hidden h-3.5 w-px bg-line sm:block"
+              />
+
+              <span
+                className={`min-w-[5.75rem] text-right font-mono text-[11.5px] tabular-nums ${counterColorClass}`}
+                aria-live="polite"
+              >
+                {charCount.toLocaleString('en-US')} / {maxCharsLabel}
+              </span>
+            </div>
+          ) : isResultView ? (
+            <button
+              type="button"
+              onClick={openExport}
+              className="inline-flex h-8 shrink-0 items-center gap-1.5 rounded-full bg-accent px-3.5 text-xs font-semibold text-accent-fg transition-opacity hover:opacity-90 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ink sm:px-4"
+            >
+              <Export size={13} weight="bold" aria-hidden="true" />
+              <span className="hidden sm:inline">Export brief.json</span>
+              <span className="sm:hidden">Export</span>
+            </button>
+          ) : null}
+        </header>
+
+        {mainBody}
+      </div>
     </div>
   );
 }

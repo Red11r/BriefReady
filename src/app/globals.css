@@ -379,6 +379,73 @@
   }
 }
 
+/* Anchored project-type dropdown popover matching SettingsPopover */
+.type-menu-popover {
+  position: fixed;
+  inset: auto;
+  margin: 0;
+  opacity: 0;
+  transition-property: opacity, translate, display, overlay;
+  transition-duration: 180ms;
+  transition-timing-function: var(--ease-out);
+  transition-behavior: allow-discrete;
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .type-menu-popover {
+    translate: 0 -4px;
+  }
+
+  .type-menu-popover-up {
+    translate: 0 4px;
+  }
+}
+
+.type-menu-popover:is(:popover-open, .\:popover-open) {
+  opacity: 1;
+
+  @starting-style {
+    opacity: 0;
+  }
+
+  @media (prefers-reduced-motion: no-preference) {
+    translate: 0 0;
+
+    @starting-style {
+      translate: 0 -4px;
+    }
+  }
+}
+
+.type-menu-popover-up:is(:popover-open, .\:popover-open) {
+  @media (prefers-reduced-motion: no-preference) {
+    @starting-style {
+      translate: 0 4px;
+    }
+  }
+}
+
+@supports (position-area: block-end) {
+  .type-menu-popover {
+    inset: auto;
+    margin: 0.5rem 0 0 0;
+    position-area: block-end span-inline-end;
+    position-try-fallbacks: flip-block, flip-inline, flip-block flip-inline;
+  }
+
+  .type-menu-popover-up {
+    margin: 0 0 0.5rem 0;
+    position-area: block-start span-inline-end;
+    position-try-fallbacks: flip-block, flip-inline, flip-block flip-inline;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .type-menu-popover {
+    transition-duration: 100ms;
+  }
+}
+
 /* Native popover / top-layer entry & exit animations */
 .settings-popover {
   opacity: 0;
@@ -654,6 +721,47 @@
   animation-fill-mode: forwards;
 }
 
+@keyframes tracePanelEnter {
+  from {
+    opacity: 0;
+    transform: translateY(6px);
+    filter: blur(1.5px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+    filter: blur(0);
+  }
+}
+
+@keyframes traceSourceEnter {
+  from {
+    opacity: 0;
+    transform: translateX(var(--trace-slide-x, 8px));
+    filter: blur(1.5px);
+  }
+  to {
+    opacity: 1;
+    transform: translateX(0);
+    filter: blur(0);
+  }
+}
+
+.trace-panel-enter {
+  animation: tracePanelEnter 300ms var(--ease-out) both;
+}
+
+.trace-source-enter {
+  animation: traceSourceEnter 320ms var(--ease-out) both;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .trace-panel-enter,
+  .trace-source-enter {
+    animation: none;
+  }
+}
+
 /* Page entrance animation */
 @keyframes pageEnter {
   from {
@@ -688,14 +796,44 @@
   }
 }
 
-/* Mobile projects drawer entrance transition */
+/* Mobile workspace pane directional slide (desktop >= 1024px shows all 3 panes statically) */
+@keyframes mobilePaneEnter {
+  from {
+    opacity: 0;
+    transform: translateX(var(--pane-slide-x, 12px));
+  }
+  to {
+    opacity: 1;
+    transform: translateX(0);
+  }
+}
+
+@media (max-width: 1023px) and (prefers-reduced-motion: no-preference) {
+  .mobile-pane-enter {
+    animation: mobilePaneEnter 240ms var(--ease-out) both;
+  }
+}
+
+/* Mobile projects drawer & backdrop synchronized open/close transitions */
+.projects-drawer::backdrop {
+  background-color: transparent;
+  -webkit-backdrop-filter: blur(0px);
+  backdrop-filter: blur(0px);
+}
+
+.projects-drawer[open]::backdrop {
+  background-color: color-mix(in oklab, var(--color-void) 65%, transparent);
+  -webkit-backdrop-filter: blur(4px);
+  backdrop-filter: blur(4px);
+}
+
 @media (prefers-reduced-motion: no-preference) {
   .projects-drawer {
     transform: translateX(-100%);
-    transition:
-      transform 220ms var(--ease-out),
-      display 220ms allow-discrete,
-      overlay 220ms allow-discrete;
+    transition-property: transform, display, overlay;
+    transition-duration: 220ms;
+    transition-timing-function: var(--ease-out);
+    transition-behavior: allow-discrete;
   }
 
   .projects-drawer[open] {
@@ -704,6 +842,31 @@
     @starting-style {
       transform: translateX(-100%);
     }
+  }
+
+  .projects-drawer::backdrop {
+    transition-property:
+      background-color, backdrop-filter, -webkit-backdrop-filter, display,
+      overlay;
+    transition-duration: 220ms;
+    transition-timing-function: var(--ease-out);
+    transition-behavior: allow-discrete;
+  }
+
+  .projects-drawer[open]::backdrop {
+    @starting-style {
+      background-color: transparent;
+      -webkit-backdrop-filter: blur(0px);
+      backdrop-filter: blur(0px);
+    }
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .projects-drawer::backdrop {
+    transition-property: background-color, display, overlay;
+    transition-duration: 120ms;
+    transition-behavior: allow-discrete;
   }
 }
 

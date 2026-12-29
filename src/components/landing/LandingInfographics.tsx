@@ -23,7 +23,7 @@ const STEPS = [
     example: (
       <div className="space-y-2 font-mono text-[11.5px]">
         <div className="flex items-center gap-2 text-ink-muted">
-          <span className="truncate">rohan@example.com</span>
+          <span className="truncate">rohan.demo@example.com</span>
           <ArrowRight
             size={12}
             aria-hidden="true"
@@ -165,10 +165,15 @@ export function HowItWorksInfographic() {
         Want the technical details and AI provider rules?{' '}
         <Link
           href="/privacy"
-          className="inline-flex items-center gap-1 font-medium text-ink underline decoration-line-strong underline-offset-4 transition-colors hover:decoration-ink focus-visible:outline-2 focus-visible:outline-offset-4 focus-visible:outline-ink"
+          className="group inline-flex items-center gap-1 font-medium text-ink underline decoration-line-strong underline-offset-4 transition-colors hover:decoration-ink focus-visible:outline-2 focus-visible:outline-offset-4 focus-visible:outline-ink"
         >
           <span>Privacy &amp; AI Disclosure</span>
-          <ArrowUpRight size={13} weight="bold" aria-hidden="true" />
+          <ArrowUpRight
+            size={13}
+            weight="bold"
+            aria-hidden="true"
+            className="transition-[translate] duration-150 ease-[var(--ease-out)] group-hover:-translate-y-0.5 group-hover:translate-x-0.5 motion-reduce:transition-none motion-reduce:group-hover:translate-x-0 motion-reduce:group-hover:translate-y-0"
+          />
         </Link>
       </p>
     </div>
