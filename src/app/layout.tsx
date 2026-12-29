@@ -28,7 +28,10 @@ const jetbrainsMono = JetBrains_Mono({
 });
 
 export const metadata: Metadata = {
-  title: 'BriefReady — Client Brief Clarity Workspace',
+  title: {
+    default: 'BriefReady',
+    template: '%s · BriefReady',
+  },
   description:
     'Turn messy WhatsApp and email briefs into verified specs, blocker-ranked questions, and clean exports.',
 };

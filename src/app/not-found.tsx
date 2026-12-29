@@ -9,7 +9,15 @@ const ROUTE_RECEIPT = [
 
 export default function NotFound() {
   return (
-    <div className="relative flex flex-1 flex-col">
+    <div className="relative flex flex-1 flex-col overflow-hidden">
+      <div
+        aria-hidden="true"
+        className="hero-glow pointer-events-none absolute inset-0"
+      />
+      <div
+        aria-hidden="true"
+        className="hero-grid pointer-events-none absolute inset-0"
+      />
       <main
         aria-labelledby="not-found-heading"
         className="page-enter relative z-10 mx-auto flex w-full max-w-5xl flex-1 items-center px-6 py-16 sm:px-10"

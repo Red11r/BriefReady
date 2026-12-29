@@ -1,12 +1,13 @@
 import type { Metadata } from 'next';
 import Link from 'next/link';
+import type { CSSProperties } from 'react';
 import {
   PrivacyTocNav,
   type PrivacyTocItem,
 } from '@/components/privacy/PrivacyTocNav';
 
 export const metadata: Metadata = {
-  title: 'Privacy & AI Disclosure — BriefReady',
+  title: 'Privacy',
   description:
     'How BriefReady masks client PII, verifies quotes deterministically, stores sessions locally, and routes optional LLM calls.',
 };
@@ -72,7 +73,7 @@ const NORMAL_CHAIN = [
   },
   {
     step: '3',
-    provider: 'Groq fallback',
+    provider: 'Groq',
     models: ['openai/gpt-oss-20b'],
   },
   {
@@ -84,7 +85,7 @@ const NORMAL_CHAIN = [
 
 const OVERFLOW_CHAIN = ['Adaption Labs', 'Gemini', 'Groq'] as const;
 
-const PHASE_B_CHAIN = ['Adaption Labs', 'Gemini', 'Groq fallback'] as const;
+const PHASE_B_CHAIN = ['Adaption Labs', 'Gemini', 'Groq'] as const;
 
 const PROVIDERS = [
   {
@@ -92,7 +93,7 @@ const PROVIDERS = [
     badge: 'No-training default',
     icon: 'check' as const,
     tone: 'border-badge-verified-border bg-badge-verified-bg text-badge-verified-fg',
-    cardBorder: 'border-line',
+    cardBorder: 'border-line hover:border-line-strong',
     cardBg: 'bg-surface-muted/45',
     summary: 'No-training default with abuse logs retained for up to 30 days.',
     role: 'Primary on normal briefs (< 8,000 chars) and fallback across both phases.',
@@ -102,7 +103,7 @@ const PROVIDERS = [
     badge: 'Caveat · Feb 2026 policy',
     icon: 'warning' as const,
     tone: 'border-badge-unverified-border bg-badge-unverified-bg text-badge-unverified-fg',
-    cardBorder: 'border-badge-unverified-border/60',
+    cardBorder: 'border-badge-unverified-border/60 hover:border-badge-unverified-border',
     cardBg: 'bg-badge-unverified-bg/35',
     summary:
       'Routes AI inputs and outputs through third-party sub-processors (e.g., Google Cloud AI, Fireworks, Together.ai, AWS AI, FriendliAI) with no explicit zero-data-retention or general API non-training clause stated. Retention up to 3 months post-account termination.',
@@ -113,7 +114,7 @@ const PROVIDERS = [
     badge: 'Caveat · Free tier',
     icon: 'warning' as const,
     tone: 'border-badge-unverified-border bg-badge-unverified-bg text-badge-unverified-fg',
-    cardBorder: 'border-badge-unverified-border/60',
+    cardBorder: 'border-badge-unverified-border/60 hover:border-badge-unverified-border',
     cardBg: 'bg-badge-unverified-bg/35',
     summary:
       'Google may review or use prompts to improve models. By default only verified structured gaps reach Phase B.',
@@ -124,14 +125,33 @@ const PROVIDERS = [
 export default function PrivacyPage() {
   return (
     <div className="relative flex-1 bg-void text-ink">
-      <div className="page-enter mx-auto w-full max-w-[1440px] px-6 pb-16 pt-12 sm:px-10 sm:pb-20 sm:pt-16">
+      <div className="px-6 pb-16 pt-12 sm:px-10 sm:pb-20 sm:pt-16">
+        <div className="mx-auto w-full max-w-[1440px]">
         {/* Full-width editorial hero with clean 3-layer trust schematic */}
         <header className="grid gap-10 border-b border-line pb-14 lg:grid-cols-[minmax(0,1.08fr)_minmax(0,0.92fr)] lg:items-center lg:gap-16 lg:pb-16">
           <div className="max-w-xl">
-            <h1 className="font-display text-[clamp(2.35rem,4.6vw,4.05rem)] font-medium leading-[1.03] tracking-[-0.03em] text-ink">
+            <h1
+              className="hero-stagger font-display text-[clamp(2.2rem,3.6vw,3.4rem)] font-medium leading-[1.03] tracking-[-0.03em] text-ink"
+              style={
+                {
+                  '--hero-delay': '0ms',
+                  '--hero-dur': '600ms',
+                  '--hero-y': '14px',
+                } as CSSProperties
+              }
+            >
               How BriefReady handles your data.
             </h1>
-            <p className="mt-5 max-w-lg text-base leading-relaxed text-ink-muted sm:text-lg">
+            <p
+              className="hero-stagger mt-5 max-w-lg text-base leading-relaxed text-ink-muted sm:text-lg"
+              style={
+                {
+                  '--hero-delay': '70ms',
+                  '--hero-dur': '520ms',
+                  '--hero-y': '10px',
+                } as CSSProperties
+              }
+            >
               No accounts, no backend database, and brief text never goes into
               the URL. Everything stays in this browser tab until you clear it.
             </p>
@@ -140,7 +160,7 @@ export default function PrivacyPage() {
           {/* Technically accurate 2-zone boundary diagram: Browser -> masked on send -> AI */}
           <div
             aria-hidden="true"
-            className="relative w-full overflow-hidden rounded-2xl border border-line bg-surface-muted/40 p-5 sm:p-6"
+            className="hero-preview-enter relative w-full overflow-hidden rounded-2xl border border-line bg-surface-muted/40 p-5 sm:p-6"
           >
             {/* Subtle dot-grid texture echoing the landing hero */}
             <div
@@ -215,7 +235,16 @@ export default function PrivacyPage() {
         </header>
 
         {/* Two-column body: sticky section index + rich full-width content */}
-        <div className="mt-12 grid gap-12 lg:mt-16 lg:grid-cols-[minmax(0,220px)_minmax(0,1fr)] lg:gap-16">
+        <div
+          className="hero-stagger mt-12 grid gap-12 lg:mt-16 lg:grid-cols-[minmax(0,220px)_minmax(0,1fr)] lg:gap-16"
+          style={
+            {
+              '--hero-delay': '160ms',
+              '--hero-dur': '560ms',
+              '--hero-y': '12px',
+            } as CSSProperties
+          }
+        >
           <aside className="hidden lg:block">
             <PrivacyTocNav items={TOC_ITEMS} />
           </aside>
@@ -223,19 +252,24 @@ export default function PrivacyPage() {
           <div className="min-w-0 divide-y divide-line">
             {/* 01 — Client-side PII masking */}
             <section id="local" className="scroll-mt-24 pb-14">
-              <div className="flex flex-wrap items-baseline justify-between gap-3">
-                <h2 className="font-display text-2xl font-medium tracking-[-0.025em] text-ink sm:text-3xl">
-                  What stays local
-                </h2>
-                <span className="font-mono text-xs tabular-nums text-ink-subtle">
+              <div className="relative">
+                <span
+                  aria-hidden="true"
+                  className="step-numeral-parallax pointer-events-none select-none absolute -top-2 right-0 font-display text-[clamp(4.75rem,8vw,7.25rem)] font-medium leading-[0.82] tracking-[-0.05em] text-ink/[0.07] tabular-nums sm:-top-3"
+                >
                   01
                 </span>
+                <div className="relative z-10">
+                  <h2 className="font-display text-2xl font-medium tracking-[-0.025em] text-ink sm:text-3xl">
+                    What stays local
+                  </h2>
+                  <p className="mt-3 max-w-2xl text-sm leading-relaxed text-ink-muted sm:text-base">
+                    Sensitive contact details are masked inside your browser before
+                    any request leaves your device, then restored locally so you
+                    still read the natural brief.
+                  </p>
+                </div>
               </div>
-              <p className="mt-3 max-w-2xl text-sm leading-relaxed text-ink-muted sm:text-base">
-                Sensitive contact details are masked inside your browser before
-                any request leaves your device, then restored locally so you
-                still read the natural brief.
-              </p>
 
               <div className="mt-8 grid border-y border-line md:grid-cols-3 md:divide-x md:divide-line">
                 {LOCAL_PROTECTIONS.map((item) => (
@@ -259,21 +293,26 @@ export default function PrivacyPage() {
 
             {/* 02 — Deterministic checks vs bounded AI */}
             <section id="checks" className="scroll-mt-24 py-14">
-              <div className="flex flex-wrap items-baseline justify-between gap-3">
-                <h2 className="font-display text-2xl font-medium tracking-[-0.025em] text-ink sm:text-3xl">
-                  Plain code vs. AI
-                </h2>
-                <span className="font-mono text-xs tabular-nums text-ink-subtle">
+              <div className="relative">
+                <span
+                  aria-hidden="true"
+                  className="step-numeral-parallax pointer-events-none select-none absolute -top-2 right-0 font-display text-[clamp(4.75rem,8vw,7.25rem)] font-medium leading-[0.82] tracking-[-0.05em] text-ink/[0.07] tabular-nums sm:-top-3"
+                >
                   02
                 </span>
+                <div className="relative z-10">
+                  <h2 className="font-display text-2xl font-medium tracking-[-0.025em] text-ink sm:text-3xl">
+                    Plain code vs. AI
+                  </h2>
+                  <p className="mt-3 max-w-2xl text-sm leading-relaxed text-ink-muted sm:text-base">
+                    Every trust check, score, and export runs in pure deterministic
+                    TypeScript — AI never gets the final word on whether a quote is
+                    real.
+                  </p>
+                </div>
               </div>
-              <p className="mt-3 max-w-2xl text-sm leading-relaxed text-ink-muted sm:text-base">
-                Every trust check, score, and export runs in pure deterministic
-                TypeScript — AI never gets the final word on whether a quote is
-                real.
-              </p>
 
-              <div className="mt-8 overflow-hidden rounded-2xl border border-line bg-surface-muted/45">
+              <div className="privacy-card-reveal mt-8 overflow-hidden rounded-2xl border border-line bg-surface-muted/45 transition-colors duration-200 hover:border-line-strong">
                 <div className="grid md:grid-cols-2 md:divide-x md:divide-line">
                   <div className="p-6 sm:p-7">
                     <div className="flex items-center justify-between gap-2 font-mono text-[11px]">
@@ -338,24 +377,29 @@ export default function PrivacyPage() {
 
             {/* 03 — Live LLM routing map */}
             <section id="routing" className="scroll-mt-24 py-14">
-              <div className="flex flex-wrap items-baseline justify-between gap-3">
-                <h2 className="font-display text-2xl font-medium tracking-[-0.025em] text-ink sm:text-3xl">
-                  How AI routes
-                </h2>
-                <span className="font-mono text-xs tabular-nums text-ink-subtle">
+              <div className="relative">
+                <span
+                  aria-hidden="true"
+                  className="step-numeral-parallax pointer-events-none select-none absolute -top-2 right-0 font-display text-[clamp(4.75rem,8vw,7.25rem)] font-medium leading-[0.82] tracking-[-0.05em] text-ink/[0.07] tabular-nums sm:-top-3"
+                >
                   03
                 </span>
+                <div className="relative z-10">
+                  <h2 className="font-display text-2xl font-medium tracking-[-0.025em] text-ink sm:text-3xl">
+                    How AI routes
+                  </h2>
+                  <p className="mt-3 max-w-2xl text-sm leading-relaxed text-ink-muted sm:text-base">
+                    Requests stay inside a hard server timeout budget of{' '}
+                    <span className="font-mono text-[0.9em] text-ink">≤ 21s</span>{' '}
+                    with automatic fallback across three providers if one rate-limits
+                    or times out.
+                  </p>
+                </div>
               </div>
-              <p className="mt-3 max-w-2xl text-sm leading-relaxed text-ink-muted sm:text-base">
-                Requests stay inside a hard server timeout budget of{' '}
-                <span className="font-mono text-[0.9em] text-ink">≤ 21s</span>{' '}
-                with automatic fallback across three providers if one rate-limits
-                or times out.
-              </p>
 
-              <div className="mt-8 space-y-6">
+              <div className="mt-8 space-y-4">
                 {/* Phase A card */}
-                <div className="rounded-2xl border border-line bg-surface-muted/45 p-6 sm:p-7">
+                <div className="privacy-card-reveal rounded-2xl border border-line bg-surface-muted/45 p-6 transition-colors duration-200 hover:border-line-strong sm:p-7">
                   <div className="flex flex-wrap items-baseline justify-between gap-2">
                     <h3 className="font-display text-xl font-medium tracking-[-0.02em] text-ink">
                       Phase A — Extraction
@@ -365,69 +409,104 @@ export default function PrivacyPage() {
                     </span>
                   </div>
 
-                  <p className="mt-4 font-mono text-[11px] uppercase tracking-[0.06em] text-ink-subtle">
-                    Normal briefs (&lt; 8,000 chars)
-                  </p>
-                  <ol className="mt-3 grid gap-2.5 sm:grid-cols-2">
-                    {NORMAL_CHAIN.map((node) => (
-                      <li
-                        key={node.step}
-                        className="flex flex-col gap-1.5 rounded-xl border border-line bg-void/50 p-3.5"
-                      >
-                        <div className="flex items-center gap-2">
-                          <span className="inline-flex h-5 w-5 shrink-0 items-center justify-center rounded-full border border-line-strong font-mono text-[10px] tabular-nums text-ink">
-                            {node.step}
-                          </span>
-                          <span className="text-xs font-semibold text-ink">
-                            {node.provider}
-                          </span>
-                        </div>
-                        <div className="flex flex-wrap items-center gap-x-2 gap-y-1 pl-7">
-                          {node.models.map((model, idx) => (
-                            <span
-                              key={model}
-                              className="inline-flex items-center gap-2"
-                            >
-                              <code className="whitespace-nowrap font-mono text-[11px] text-ink-muted">
-                                {model}
-                              </code>
-                              {idx < node.models.length - 1 && (
-                                <span
-                                  aria-hidden="true"
-                                  className="text-[11px] text-ink-subtle"
-                                >
-                                  /
-                                </span>
-                              )}
-                            </span>
-                          ))}
-                        </div>
-                      </li>
-                    ))}
-                  </ol>
+                  <div className="mt-5 overflow-hidden rounded-xl border border-line bg-void/50">
+                    <div className="border-b border-line bg-surface-muted/45 px-4 py-2 font-mono text-[11px] text-ink-subtle">
+                      Normal (&lt; 8,000 chars)
+                    </div>
+                    <ol className="grid sm:grid-cols-2">
+                      {NORMAL_CHAIN.map((node, idx) => {
+                        const isPrimary = node.step === '1';
+                        const borderClasses = [
+                          idx < 3 ? 'border-b border-line' : '',
+                          idx < 2 ? 'sm:border-b' : 'sm:border-b-0',
+                          idx % 2 === 0 ? 'sm:border-r sm:border-line' : '',
+                        ]
+                          .filter(Boolean)
+                          .join(' ');
 
-                  <div className="mt-5 flex flex-wrap items-center gap-2 border-t border-line pt-4 text-xs text-ink-muted">
+                        return (
+                          <li
+                            key={node.step}
+                            className={`flex ${borderClasses}`}
+                          >
+                            <div
+                              className={`flex w-11 shrink-0 items-center justify-center border-r border-line font-display text-lg font-medium tabular-nums ${
+                                isPrimary
+                                  ? 'bg-ink text-void'
+                                  : 'text-ink-subtle'
+                              }`}
+                            >
+                              {node.step}
+                            </div>
+
+                            <div className="flex min-w-0 flex-1 flex-col justify-center gap-1.5 px-4 py-3.5">
+                              <span className="text-[13px] font-semibold text-ink">
+                                {node.provider}
+                              </span>
+
+                              <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
+                                {node.models.map((model, mIdx) => (
+                                  <span
+                                    key={model}
+                                    className="inline-flex items-center gap-2"
+                                  >
+                                    <code className="whitespace-nowrap font-mono text-[11px] text-ink-muted">
+                                      {model}
+                                    </code>
+                                    {mIdx < node.models.length - 1 && (
+                                      <span
+                                        aria-hidden="true"
+                                        className="text-[11px] text-ink-subtle"
+                                      >
+                                        /
+                                      </span>
+                                    )}
+                                  </span>
+                                ))}
+                              </div>
+                            </div>
+                          </li>
+                        );
+                      })}
+                    </ol>
+                  </div>
+
+                  <div className="mt-3 flex flex-wrap items-baseline justify-between gap-x-4 gap-y-1.5 rounded-xl border border-line bg-void/50 px-4 py-2.5 text-xs">
                     <span className="font-mono text-[11px] text-ink-subtle">
-                      Overflow (≥ 8,000 chars):
+                      Overflow (≥ 8,000 chars)
                     </span>
-                    {OVERFLOW_CHAIN.map((name, idx) => (
-                      <span
-                        key={name}
-                        className="inline-flex items-center gap-2"
-                      >
-                        <span className="font-medium text-ink">{name}</span>
-                        {idx < OVERFLOW_CHAIN.length - 1 && (
-                          <span aria-hidden="true" className="text-ink-subtle">
-                            →
-                          </span>
-                        )}
-                      </span>
-                    ))}
+                    <span className="inline-flex flex-wrap items-center gap-2">
+                      {OVERFLOW_CHAIN.map((name, idx) => (
+                        <span
+                          key={name}
+                          className="inline-flex items-center gap-2"
+                        >
+                          <span className="font-medium text-ink">{name}</span>
+                          {idx < OVERFLOW_CHAIN.length - 1 && (
+                            <span
+                              aria-hidden="true"
+                              className="text-ink-subtle"
+                            >
+                              →
+                            </span>
+                          )}
+                        </span>
+                      ))}
+                    </span>
                   </div>
                 </div>
 
+                {/* Verification handoff seam echoing the hero diagram */}
+                <div className="flex items-center gap-3 px-2">
+                  <span className="h-px flex-1 border-t border-dashed border-line-strong" />
+                  <span className="shrink-0 font-mono text-[10.5px] tracking-[0.03em] text-ink-subtle">
+                    &lt; 50ms plain-code quote check
+                  </span>
+                  <span className="h-px flex-1 border-t border-dashed border-line-strong" />
+                </div>
+
                 {/* Phase B card */}
-                <div className="rounded-2xl border border-line bg-surface-muted/45 p-6 sm:p-7">
+                <div className="privacy-card-reveal rounded-2xl border border-line bg-surface-muted/45 p-6 transition-colors duration-200 hover:border-line-strong sm:p-7">
                   <div className="flex flex-wrap items-baseline justify-between gap-2">
                     <h3 className="font-display text-xl font-medium tracking-[-0.02em] text-ink">
                       Phase B — A/B/C Questions
@@ -438,31 +517,32 @@ export default function PrivacyPage() {
                   </div>
 
                   <p className="mt-3 text-sm leading-relaxed text-ink-muted">
-                    Receives{' '}
-                    <strong className="font-medium text-ink">
-                      verified structured gaps only
-                    </strong>{' '}
-                    — never raw chat text, source spans, raw field values, or
-                    raw conflict claims.
+                    Never receives raw chat text, source spans, raw field
+                    values, or raw conflict claims.
                   </p>
 
-                  <div className="mt-4 flex flex-wrap items-center gap-2 border-t border-line pt-4 text-xs text-ink-muted">
+                  <div className="mt-4 flex flex-wrap items-baseline justify-between gap-x-4 gap-y-1.5 rounded-xl border border-line bg-void/50 px-4 py-2.5 text-xs">
                     <span className="font-mono text-[11px] text-ink-subtle">
-                      Order:
+                      Order
                     </span>
-                    {PHASE_B_CHAIN.map((name, idx) => (
-                      <span
-                        key={name}
-                        className="inline-flex items-center gap-2"
-                      >
-                        <span className="font-medium text-ink">{name}</span>
-                        {idx < PHASE_B_CHAIN.length - 1 && (
-                          <span aria-hidden="true" className="text-ink-subtle">
-                            →
-                          </span>
-                        )}
-                      </span>
-                    ))}
+                    <span className="inline-flex flex-wrap items-center gap-2">
+                      {PHASE_B_CHAIN.map((name, idx) => (
+                        <span
+                          key={name}
+                          className="inline-flex items-center gap-2"
+                        >
+                          <span className="font-medium text-ink">{name}</span>
+                          {idx < PHASE_B_CHAIN.length - 1 && (
+                            <span
+                              aria-hidden="true"
+                              className="text-ink-subtle"
+                            >
+                              →
+                            </span>
+                          )}
+                        </span>
+                      ))}
+                    </span>
                   </div>
                 </div>
               </div>
@@ -470,28 +550,33 @@ export default function PrivacyPage() {
 
             {/* 04 — Third-party provider privacy caveats */}
             <section id="providers" className="scroll-mt-24 py-14">
-              <div className="flex flex-wrap items-baseline justify-between gap-3">
-                <h2 className="font-display text-2xl font-medium tracking-[-0.025em] text-ink sm:text-3xl">
-                  Provider privacy caveats
-                </h2>
-                <span className="font-mono text-xs tabular-nums text-ink-subtle">
+              <div className="relative">
+                <span
+                  aria-hidden="true"
+                  className="step-numeral-parallax pointer-events-none select-none absolute -top-2 right-0 font-display text-[clamp(4.75rem,8vw,7.25rem)] font-medium leading-[0.82] tracking-[-0.05em] text-ink/[0.07] tabular-nums sm:-top-3"
+                >
                   04
                 </span>
+                <div className="relative z-10">
+                  <h2 className="font-display text-2xl font-medium tracking-[-0.025em] text-ink sm:text-3xl">
+                    Provider privacy caveats
+                  </h2>
+                  <p className="mt-3 max-w-2xl text-sm leading-relaxed text-ink-muted sm:text-base">
+                    BriefReady runs on free-tier providers so you can test with zero
+                    login. Here are the honest data terms for each one.
+                  </p>
+                </div>
               </div>
-              <p className="mt-3 max-w-2xl text-sm leading-relaxed text-ink-muted sm:text-base">
-                BriefReady runs on free-tier providers so you can test with zero
-                login. Here are the honest data terms for each one.
-              </p>
 
-              <div className="mt-8 grid gap-4 md:grid-cols-3">
+              <div className="privacy-card-reveal mt-8 grid gap-4 md:grid-cols-3">
                 {PROVIDERS.map((provider) => (
                   <article
                     key={provider.name}
-                    className={`flex flex-col justify-between gap-5 rounded-2xl border p-5 ${provider.cardBorder} ${provider.cardBg}`}
+                    className={`flex flex-col justify-between gap-5 rounded-2xl border p-5 transition-colors duration-200 ${provider.cardBorder} ${provider.cardBg}`}
                   >
                     <div>
                       <span
-                        className={`inline-flex items-center gap-1.5 rounded-full border px-2.5 py-0.5 text-[11px] font-medium ${provider.tone}`}
+                        className={`inline-flex h-6 items-center gap-1.5 rounded-full border pl-[5px] pr-[8px] text-[11px] font-medium ${provider.tone}`}
                       >
                         {provider.icon === 'check' ? (
                           <svg
@@ -552,29 +637,34 @@ export default function PrivacyPage() {
 
             {/* 05 — Sessions & safe sharing */}
             <section id="storage" className="scroll-mt-24 pt-14">
-              <div className="flex flex-wrap items-baseline justify-between gap-3">
-                <h2 className="font-display text-2xl font-medium tracking-[-0.025em] text-ink sm:text-3xl">
-                  Sessions &amp; safe sharing
-                </h2>
-                <span className="font-mono text-xs tabular-nums text-ink-subtle">
+              <div className="relative">
+                <span
+                  aria-hidden="true"
+                  className="step-numeral-parallax pointer-events-none select-none absolute -top-2 right-0 font-display text-[clamp(4.75rem,8vw,7.25rem)] font-medium leading-[0.82] tracking-[-0.05em] text-ink/[0.07] tabular-nums sm:-top-3"
+                >
                   05
                 </span>
+                <div className="relative z-10">
+                  <h2 className="font-display text-2xl font-medium tracking-[-0.025em] text-ink sm:text-3xl">
+                    Sessions &amp; safe sharing
+                  </h2>
+                  <p className="mt-4 max-w-2xl text-sm leading-relaxed text-ink-muted sm:text-base">
+                    All client briefs live only on{' '}
+                    <code className="rounded bg-surface px-1.5 py-0.5 font-mono text-[0.85em] text-ink">
+                      /workspace
+                    </code>{' '}
+                    inside your browser&apos;s{' '}
+                    <code className="rounded bg-surface px-1.5 py-0.5 font-mono text-[0.85em] text-ink">
+                      sessionStorage
+                    </code>
+                    . Built-in sample prompts load directly inside the workspace and
+                    never put brief text into URLs.
+                  </p>
+                </div>
               </div>
-
-              <p className="mt-4 max-w-2xl text-sm leading-relaxed text-ink-muted sm:text-base">
-                All client briefs live only on{' '}
-                <code className="rounded bg-surface px-1.5 py-0.5 font-mono text-[0.85em] text-ink">
-                  /workspace
-                </code>{' '}
-                inside your browser&apos;s{' '}
-                <code className="rounded bg-surface px-1.5 py-0.5 font-mono text-[0.85em] text-ink">
-                  sessionStorage
-                </code>
-                . Built-in sample prompts load directly inside the workspace and
-                never put brief text into URLs.
-              </p>
             </section>
           </div>
+        </div>
         </div>
       </div>
 
@@ -607,7 +697,7 @@ export default function PrivacyPage() {
           <div className="flex flex-wrap items-center gap-3">
             <Link
               href="/"
-              className="group inline-flex items-center gap-2 rounded-full border border-line-strong bg-transparent px-5 py-2.5 text-sm font-medium text-ink transition-colors hover:bg-surface focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ink"
+              className="group inline-flex h-10 items-center gap-2 rounded-full border border-line-strong bg-transparent pl-[12px] pr-[14px] text-sm font-medium text-ink transition-[background-color,scale] duration-150 ease-[var(--ease-out)] hover:bg-surface active:scale-[0.97] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ink motion-reduce:transition-none motion-reduce:active:scale-100"
             >
               <svg
                 width="14"
@@ -630,7 +720,7 @@ export default function PrivacyPage() {
 
             <Link
               href="/workspace"
-              className="inline-flex items-center justify-center rounded-full bg-accent px-5 py-2.5 text-sm font-semibold text-accent-fg transition-transform duration-150 ease-[var(--ease-out)] hover:scale-[1.02] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ink motion-reduce:transition-none motion-reduce:hover:scale-100"
+              className="inline-flex h-10 items-center justify-center rounded-full bg-accent px-5 text-sm font-semibold text-accent-fg transition-transform duration-150 ease-[var(--ease-out)] hover:scale-[1.02] active:scale-[0.97] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ink motion-reduce:transition-none motion-reduce:hover:scale-100 motion-reduce:active:scale-100"
             >
               Open workspace
             </Link>

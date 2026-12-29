@@ -1,69 +1,112 @@
 'use client';
 
-import { ArrowRight, Heart, ShieldCheck } from '@phosphor-icons/react';
+import { ArrowDown, ArrowRight, ShieldCheck, Heart } from '@phosphor-icons/react';
 import Link from 'next/link';
+import type { CSSProperties } from 'react';
 import {
   HowItWorksInfographic,
+  OutputPreviewInfographic,
   ReadinessInfographic,
 } from '@/components/landing/LandingInfographics';
 import { TracePreview } from '@/components/landing/TracePreview';
 
-export interface LandingViewProps {
-  hasActiveSession?: boolean;
-}
-
-export function LandingView({
-  hasActiveSession = false,
-}: LandingViewProps) {
+export function LandingView() {
   return (
     <main className="relative flex-1 bg-void text-ink">
       {/* Opening hero — calm 2-column composition with zero-CLS interactive walkthrough */}
       <section className="relative flex min-h-[100dvh] items-center overflow-hidden px-6 pb-16 pt-24 sm:px-10 sm:pb-20 lg:pt-28">
         <div
           aria-hidden="true"
-          className="hero-grid pointer-events-none absolute inset-0"
+          className="hero-glow pointer-events-none absolute inset-0"
+        />
+        <div
+          aria-hidden="true"
+          className="hero-grid hero-grid-parallax pointer-events-none absolute inset-0"
         />
 
-        <div className="page-enter relative z-10 mx-auto grid w-full max-w-[1440px] gap-12 lg:grid-cols-[minmax(0,0.92fr)_minmax(0,1.08fr)] lg:items-center xl:gap-14">
-          <div className="max-w-xl">
-            <h1 className="font-display text-[clamp(2.35rem,3.6vw,4.15rem)] font-medium leading-[0.98] tracking-[-0.03em] text-ink">
+        <div className="relative z-10 mx-auto grid w-full max-w-[1440px] gap-12 lg:grid-cols-[minmax(0,0.96fr)_minmax(0,1.04fr)] lg:items-center xl:gap-14">
+          <div className="max-w-2xl">
+            <h1
+              className="hero-stagger font-display text-[clamp(2.5rem,4.6vw,4.5rem)] font-medium leading-[1.02] tracking-[-0.03em] text-ink"
+              style={
+                {
+                  '--hero-delay': '0ms',
+                  '--hero-dur': '600ms',
+                  '--hero-y': '14px',
+                } as CSSProperties
+              }
+            >
               Nothing assumed.
               <br />
               Everything traced.
             </h1>
-            <p className="mt-6 max-w-md text-base font-light leading-relaxed text-ink-muted sm:text-lg">
+            <p
+              className="hero-stagger mt-6 max-w-lg text-base leading-relaxed text-ink-muted sm:text-lg"
+              style={
+                {
+                  '--hero-delay': '70ms',
+                  '--hero-dur': '520ms',
+                  '--hero-y': '10px',
+                } as CSSProperties
+              }
+            >
               Turn messy WhatsApp threads and client emails into verified specs,
               missing items, and blocker questions — ready in under 30 seconds.
             </p>
 
-            <div className="mt-9 flex flex-wrap items-center gap-6">
+            <div
+              className="hero-stagger mt-9 flex flex-wrap items-center gap-6"
+              style={
+                {
+                  '--hero-delay': '130ms',
+                  '--hero-dur': '480ms',
+                  '--hero-y': '8px',
+                } as CSSProperties
+              }
+            >
               <Link
                 href="/workspace"
-                className="group inline-flex items-center gap-3 rounded-full bg-accent px-8 py-4 text-base font-semibold text-accent-fg shadow-xl transition-transform duration-200 hover:scale-[1.02] focus-visible:outline-2 focus-visible:outline-offset-4 focus-visible:outline-ink"
+                className="group inline-flex items-center gap-3 rounded-full bg-accent px-8 py-4 text-base font-semibold text-accent-fg shadow-xl transition-[scale,box-shadow] duration-200 ease-[var(--ease-out)] hover:scale-[1.02] active:scale-[0.97] focus-visible:outline-2 focus-visible:outline-offset-4 focus-visible:outline-ink motion-reduce:transition-none motion-reduce:hover:scale-100 motion-reduce:active:scale-100"
               >
-                <span>
-                  {hasActiveSession ? 'Resume workspace' : 'Start a brief'}
-                </span>
+                <span>Open workspace</span>
                 <ArrowRight
                   size={18}
                   weight="bold"
                   aria-hidden="true"
-                  className="transition-transform duration-200 group-hover:translate-x-1"
+                  className="transition-[translate] duration-150 ease-[var(--ease-out)] group-hover:translate-x-1 motion-reduce:transition-none motion-reduce:group-hover:translate-x-0"
                 />
               </Link>
-
-              <a
-                href="#pipeline"
-                className="text-sm font-medium text-ink-muted underline decoration-line-strong underline-offset-4 transition-colors hover:text-ink hover:decoration-ink focus-visible:outline-2 focus-visible:outline-offset-4 focus-visible:outline-ink"
-              >
-                How it works
-              </a>
             </div>
           </div>
 
-          <div className="w-full min-w-0">
+          <div className="hero-preview-enter w-full min-w-0">
             <TracePreview />
           </div>
+        </div>
+
+        {/* Quiet fold cue linking hero directly into #pipeline */}
+        <div
+          className="hero-stagger pointer-events-none absolute inset-x-0 bottom-3 hidden justify-center lg:flex"
+          style={
+            {
+              '--hero-delay': '220ms',
+              '--hero-dur': '460ms',
+              '--hero-y': '8px',
+            } as CSSProperties
+          }
+        >
+          <a
+            href="#pipeline"
+            aria-label="Scroll to How it works"
+            className="group pointer-events-auto inline-flex items-center gap-2 rounded-full px-5 py-3 font-mono text-[10.5px] tracking-[0.04em] text-ink-subtle transition-colors hover:text-ink focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ink"
+          >
+            <span>See how it works</span>
+            <ArrowDown
+              size={12}
+              aria-hidden="true"
+              className="transition-[translate] duration-150 ease-[var(--ease-out)] group-hover:translate-y-0.5 motion-reduce:transition-none motion-reduce:group-hover:translate-y-0"
+            />
+          </a>
         </div>
       </section>
 
@@ -71,21 +114,32 @@ export function LandingView({
       <section
         id="pipeline"
         aria-label="How BriefReady works"
-        className="scroll-mt-20 border-t border-line px-6 py-20 sm:px-10 sm:py-24"
+        className="border-t border-line bg-surface-muted/30 px-6 py-20 sm:px-10 sm:py-24"
       >
         <div className="mx-auto max-w-[1440px]">
           <HowItWorksInfographic />
         </div>
       </section>
 
-      {/* Section 3 — Compact Readiness explainer */}
+      {/* Section 3 — All 4 real built-in samples + Readiness contrast */}
       <section
         id="samples"
-        aria-label="Readiness scoring"
-        className="scroll-mt-20 border-t border-line px-6 py-20 sm:px-10 sm:py-24"
+        aria-label="Readiness scoring and sample briefs"
+        className="scroll-mt-20 border-t border-line bg-void px-6 py-20 sm:px-10 sm:py-24"
       >
         <div className="mx-auto max-w-[1440px]">
           <ReadinessInfographic />
+        </div>
+      </section>
+
+      {/* Section 4 — Real generated WhatsApp / Email follow-up preview */}
+      <section
+        id="output"
+        aria-label="Client follow-up output preview"
+        className="scroll-mt-20 border-t border-line bg-surface-muted/30 px-6 py-20 sm:px-10 sm:py-24"
+      >
+        <div className="mx-auto max-w-[1440px]">
+          <OutputPreviewInfographic />
         </div>
       </section>
 
@@ -111,18 +165,27 @@ export function LandingView({
             </p>
           </div>
 
-          <Link
-            href="/privacy"
-            className="inline-flex h-8 shrink-0 items-center gap-1.5 whitespace-nowrap rounded-full border border-line bg-surface/85 pl-[7px] pr-[9px] text-[13px] font-medium text-ink transition-[background-color,border-color,transform] duration-150 ease-[var(--ease-out)] hover:border-line-strong hover:bg-surface active:scale-[0.97] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ink"
-          >
-            <ShieldCheck
-              size={16}
-              weight="regular"
-              aria-hidden="true"
-              className="shrink-0 text-ink-muted"
-            />
-            <span className="text-trim">Privacy &amp; AI Disclosure</span>
-          </Link>
+          <div className="flex flex-wrap items-center gap-3">
+            <Link
+              href="/privacy"
+              className="inline-flex h-10 items-center gap-1.5 whitespace-nowrap rounded-full border border-line-strong bg-transparent pl-[11px] pr-[13px] text-sm font-medium text-ink transition-[background-color,border-color,scale] duration-150 ease-[var(--ease-out)] hover:bg-surface active:scale-[0.97] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ink motion-reduce:transition-none motion-reduce:active:scale-100"
+            >
+              <ShieldCheck
+                size={16}
+                weight="regular"
+                aria-hidden="true"
+                className="shrink-0 text-ink-muted"
+              />
+              <span>Privacy &amp; AI Disclosure</span>
+            </Link>
+
+            <Link
+              href="/workspace"
+              className="inline-flex h-10 items-center justify-center rounded-full bg-accent px-5 text-sm font-semibold text-accent-fg transition-[scale] duration-150 ease-[var(--ease-out)] hover:scale-[1.02] active:scale-[0.97] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ink motion-reduce:transition-none motion-reduce:hover:scale-100 motion-reduce:active:scale-100"
+            >
+              Open workspace
+            </Link>
+          </div>
         </div>
       </footer>
     </main>

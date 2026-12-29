@@ -17,9 +17,18 @@ export function NonProjectState({ onBackToEditor }: NonProjectStateProps) {
   return (
     <main
       aria-labelledby="non-project-heading"
-      className="page-enter relative mx-auto flex w-full max-w-5xl flex-1 items-center px-6 py-14 sm:px-10"
+      className="page-enter relative flex w-full flex-1 items-center overflow-hidden px-6 py-14 sm:px-10"
     >
-      <div className="grid w-full items-center gap-12 md:grid-cols-[minmax(0,1.02fr)_minmax(0,0.98fr)] lg:gap-16">
+      <div
+        aria-hidden="true"
+        className="hero-glow pointer-events-none absolute inset-0"
+      />
+      <div
+        aria-hidden="true"
+        className="hero-grid pointer-events-none absolute inset-0"
+      />
+
+      <div className="relative z-10 mx-auto grid w-full max-w-5xl items-center gap-12 md:grid-cols-[minmax(0,1.02fr)_minmax(0,0.98fr)] lg:gap-16">
         {/* Left: clear, lightly witty copy & animated CTA */}
         <div>
           <h2

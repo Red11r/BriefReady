@@ -47,6 +47,7 @@ const TONE_STYLE: Record<
     text: string;
     bg: string;
     border: string;
+    underline: string;
     bar: string;
   }
 > = {
@@ -54,30 +55,35 @@ const TONE_STYLE: Record<
     text: 'text-badge-override-fg',
     bg: 'bg-badge-override-bg',
     border: 'border-badge-override-border',
+    underline: 'border-badge-override-fg/75',
     bar: 'bg-badge-override-fg',
   },
   verified: {
     text: 'text-badge-verified-fg',
     bg: 'bg-badge-verified-bg',
     border: 'border-badge-verified-border',
+    underline: 'border-badge-verified-fg/70',
     bar: 'bg-badge-verified-fg',
   },
   unverified: {
     text: 'text-badge-unverified-fg',
     bg: 'bg-badge-unverified-bg',
     border: 'border-badge-unverified-border',
+    underline: 'border-dashed border-badge-unverified-fg/75',
     bar: 'bg-badge-unverified-fg',
   },
   clash: {
     text: 'text-badge-clash-fg',
     bg: 'bg-badge-clash-bg',
     border: 'border-badge-clash-border',
+    underline: 'border-badge-clash-fg/85',
     bar: 'bg-badge-clash-fg',
   },
   missing: {
     text: 'text-ink-muted',
     bg: 'bg-ink/8',
     border: 'border-line-strong',
+    underline: 'border-ink-muted/65',
     bar: 'bg-ink',
   },
 };
@@ -217,10 +223,10 @@ function HighlightedSource({
     const isHit = activeStep.sourceQuote === targetQuote;
     return (
       <span
-        className={`rounded box-decoration-clone px-0.5 -mx-0.5 py-0.5 transition-[background-color,color,box-shadow] duration-300 ease-[var(--ease-out)] ${
+        className={`rounded-[2px] box-decoration-clone border-b py-[1px] transition-[background-color,color,border-color] duration-300 ease-[var(--ease-out)] ${
           isHit
-            ? `${tone.bg} ${tone.text} ring-1 ring-inset ${tone.border}`
-            : 'bg-transparent ring-1 ring-inset ring-transparent'
+            ? `${tone.bg} ${tone.text} ${tone.underline}`
+            : 'border-transparent bg-transparent'
         }`}
       >
         {text}
@@ -231,7 +237,7 @@ function HighlightedSource({
   if (mode === 'hinglish-whatsapp') {
     const showMasked = activeStep.id !== 'hw-mask';
     return (
-      <div className="space-y-2.5 text-[13.5px] leading-[1.65] text-ink-muted">
+      <div className="space-y-2.5 text-[13.5px] leading-[1.68] text-ink-muted">
         <p>
           Bhai ek mast sa site chahiye apni sneaker reselling shop ke liye.
         </p>
@@ -243,7 +249,7 @@ function HighlightedSource({
           {mark('Budget dekhte hain', 'Budget dekhte hain')} pehle design
           dikhao, deadline ka koi scene nahi abhi.
         </p>
-        <p className="space-y-1 font-mono text-[11.5px] leading-relaxed text-ink-subtle">
+        <p className="space-y-1.5 font-mono text-[11.5px] leading-relaxed text-ink-subtle">
           <span className="block">
             {mark(
               showMasked ? maskedEmail : 'rohan.demo@example.com',
@@ -262,7 +268,7 @@ function HighlightedSource({
   }
 
   return (
-    <div className="space-y-2.5 text-[13.5px] leading-[1.65] text-ink-muted">
+    <div className="space-y-2.5 text-[13.5px] leading-[1.68] text-ink-muted">
       <p>
         We need a full Swiggy-like food delivery clone with rider GPS tracking
         and live order updates.
@@ -384,7 +390,7 @@ export function TracePreview() {
 
   return (
     <div
-      className="overflow-hidden rounded-2xl border border-line bg-surface-muted/70"
+      className="overflow-hidden rounded-2xl border border-line bg-surface-muted/70 transition-colors duration-200 hover:border-line-strong"
       onMouseEnter={() => setIsPaused(true)}
       onMouseLeave={() => setIsPaused(false)}
     >
@@ -455,9 +461,9 @@ export function TracePreview() {
       </div>
 
       {/* Fixed-height split stage: exact 50/50 seam aligned with footer bar */}
-      <div className="grid grid-cols-1 md:h-[312px] md:grid-cols-2">
+      <div className="grid grid-cols-1 md:h-[260px] md:grid-cols-2 lg:h-[304px] xl:h-[280px]">
         {/* Left: Client message */}
-        <div className="flex min-h-[210px] flex-col justify-center border-b border-line p-6 md:min-h-0 md:border-b-0 md:border-r">
+        <div className="flex min-h-[196px] flex-col justify-center border-b border-line px-6 py-5 md:min-h-0 md:border-b-0 md:border-r">
           <div
             key={mode}
             className="trace-source-enter"
@@ -477,10 +483,10 @@ export function TracePreview() {
         </div>
 
         {/* Right: Single plain-English takeaway */}
-        <div className="flex min-h-[210px] flex-col justify-center bg-void/45 p-6 md:min-h-0">
+        <div className="flex min-h-[196px] flex-col justify-center bg-void/45 px-6 py-5 md:min-h-0">
           <div
             key={`${mode}-${activeStep.id}`}
-            className="trace-panel-enter flex flex-col gap-4"
+            className="trace-panel-enter flex flex-col gap-3.5"
           >
             <span
               className={`inline-flex items-center gap-1.5 text-xs font-medium ${tone.text}`}
@@ -546,15 +552,22 @@ export function TracePreview() {
               type="button"
               onClick={() => handleStepSelect(idx)}
               aria-pressed={isActive}
-              className={`group relative flex flex-col gap-0.5 border-b border-r border-line px-4 py-3 text-left transition-colors last:border-r-0 sm:border-b-0 focus-visible:outline-2 focus-visible:outline-offset-[-2px] focus-visible:outline-ink ${
+              className={`group relative flex min-h-[54px] flex-col justify-center overflow-hidden border-b border-r border-line px-4 py-3 text-left transition-[background-color,scale] duration-150 ease-[var(--ease-out)] active:scale-[0.99] last:border-r-0 sm:border-b-0 focus-visible:outline-2 focus-visible:outline-offset-[-2px] focus-visible:outline-ink motion-reduce:active:scale-100 ${
                 isActive ? 'bg-surface/75' : 'hover:bg-surface/40'
               }`}
             >
-              <span className="font-mono text-[10px] tabular-nums text-ink-subtle">
+              <span
+                aria-hidden="true"
+                className={`pointer-events-none select-none absolute right-2.5 top-1/2 -translate-y-1/2 font-display text-[2.65rem] font-medium leading-[0.82] tracking-[-0.05em] tabular-nums transition-colors ${
+                  isActive
+                    ? 'text-ink/[0.11]'
+                    : 'text-ink/[0.06] group-hover:text-ink/[0.09]'
+                }`}
+              >
                 0{idx + 1}
               </span>
               <span
-                className={`text-xs font-medium transition-colors ${
+                className={`relative z-10 text-xs font-medium transition-colors ${
                   isActive
                     ? 'text-ink'
                     : 'text-ink-muted group-hover:text-ink'

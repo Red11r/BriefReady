@@ -4,21 +4,114 @@ import {
   ArrowRight,
   ArrowUpRight,
   Check,
+  Copy,
   Prohibit,
   X,
 } from '@phosphor-icons/react';
 import Link from 'next/link';
-import { useMemo } from 'react';
+import {
+  useCallback,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+  type CSSProperties,
+} from 'react';
 import { useWorkspace } from '@/components/workspace/WorkspaceProvider';
+import {
+  formatEmailFollowUp,
+  formatWhatsAppFollowUp,
+} from '@/lib/copy-templates';
 import { computeReadiness } from '@/lib/readiness';
-import { oneLinerSample } from '@/lib/samples/one-liner';
-import { richBriefSample } from '@/lib/samples/rich-brief';
+import { SAMPLES } from '@/lib/samples';
+import { hinglishWhatsappSample } from '@/lib/samples/hinglish-whatsapp';
+
+function useRevealOnScroll<T extends HTMLElement>(threshold = 0.05) {
+  const ref = useRef<T | null>(null);
+  const [revealed, setRevealed] = useState(false);
+
+  useEffect(() => {
+    const el = ref.current;
+    if (!el) return;
+
+    if (
+      typeof IntersectionObserver === 'undefined' ||
+      window.matchMedia('(prefers-reduced-motion: reduce)').matches ||
+      el.getBoundingClientRect().top < window.innerHeight
+    ) {
+      setRevealed(true);
+      return;
+    }
+
+    const observer = new IntersectionObserver(
+      (entries) => {
+        if (
+          entries.some(
+            (entry) =>
+              entry.isIntersecting ||
+              entry.boundingClientRect.top < window.innerHeight,
+          )
+        ) {
+          setRevealed(true);
+          observer.disconnect();
+        }
+      },
+      { threshold, rootMargin: '0px 0px -24px 0px' },
+    );
+
+    observer.observe(el);
+    return () => observer.disconnect();
+  }, [threshold]);
+
+  return { ref, revealed };
+}
+
+function useCountUp(
+  target: number,
+  active: boolean,
+  durationMs: number,
+  delayMs: number,
+) {
+  const [value, setValue] = useState(0);
+
+  useEffect(() => {
+    if (!active) return;
+
+    if (window.matchMedia('(prefers-reduced-motion: reduce)').matches) {
+      setValue(target);
+      return;
+    }
+
+    let rafId = 0;
+    let startTime: number | null = null;
+
+    const tick = (now: number) => {
+      if (startTime === null) startTime = now;
+      const elapsed = now - startTime - delayMs;
+      if (elapsed <= 0) {
+        rafId = requestAnimationFrame(tick);
+        return;
+      }
+      const progress = Math.min(elapsed / durationMs, 1);
+      // Cubic ease-out paired with var(--ease-out) bar sweep
+      const eased = 1 - Math.pow(1 - progress, 3);
+      setValue(Math.round(target * eased));
+      if (progress < 1) {
+        rafId = requestAnimationFrame(tick);
+      }
+    };
+
+    rafId = requestAnimationFrame(tick);
+    return () => cancelAnimationFrame(rafId);
+  }, [active, delayMs, durationMs, target]);
+
+  return value;
+}
 
 const STEPS = [
   {
     number: '1',
     title: 'Hide private info',
-    where: 'In your browser',
     body: 'Before anything leaves your computer, client emails and phone numbers are swapped for safe placeholders.',
     example: (
       <div className="space-y-2 font-mono text-[11.5px]">
@@ -50,7 +143,6 @@ const STEPS = [
   {
     number: '2',
     title: 'Check every claim',
-    where: 'Plain code, no AI',
     body: 'AI reads the masked message and pulls out facts. Then simple code checks if each quote is really in the chat — made-up items get flagged.',
     example: (
       <div className="space-y-2 font-mono text-[11.5px]">
@@ -80,7 +172,6 @@ const STEPS = [
   {
     number: '3',
     title: 'Ask what’s missing',
-    where: 'Raw chat not sent',
     body: 'Only the list of missing or clashing points goes to write quick A/B/C questions for your client — never the full conversation.',
     example: (
       <div className="space-y-2 font-mono text-[11.5px]">
@@ -122,39 +213,41 @@ const STEPS = [
 export function HowItWorksInfographic() {
   return (
     <div>
-      <div className="max-w-2xl">
-        <h2 className="font-display text-[clamp(2.2rem,4.5vw,3.8rem)] font-medium leading-[1.03] tracking-[-0.03em] text-ink">
+      <div className="flex flex-col justify-between gap-4 lg:flex-row lg:items-end lg:gap-10">
+        <h2 className="font-display text-[clamp(2.2rem,4.5vw,3.6rem)] font-medium leading-[1.03] tracking-[-0.03em] text-ink">
           How it works in 3 steps.
         </h2>
-        <p className="mt-4 text-base leading-relaxed text-ink-muted sm:text-lg">
+        <p className="max-w-sm text-sm leading-relaxed text-ink-muted sm:text-base lg:text-right">
           AI helps read messy messages, but plain code double-checks every claim
           before you trust it.
         </p>
       </div>
 
       <div className="mt-12 grid border-y border-line md:grid-cols-3 md:divide-x md:divide-line">
-        {STEPS.map((step) => (
+        {STEPS.map((step, index) => (
           <div
             key={step.number}
-            className="flex flex-col justify-between gap-7 border-b border-line py-8 last:border-b-0 md:border-b-0 md:px-8 md:first:pl-0 md:last:pr-0"
+            className="relative flex flex-col justify-between gap-7 overflow-hidden border-b border-line py-8 last:border-b-0 md:border-b-0 md:px-8 md:first:pl-0 md:last:pr-0"
           >
-            <div className="space-y-4">
-              <div className="flex items-baseline justify-between gap-2 font-mono text-[11px]">
-                <span className="font-medium text-ink">Step {step.number}</span>
-                <span className="text-ink-subtle">{step.where}</span>
-              </div>
+            <span
+              aria-hidden="true"
+              className={`step-numeral-parallax pointer-events-none select-none absolute top-3 font-display text-[clamp(5.25rem,8vw,7.5rem)] font-medium leading-[0.82] tracking-[-0.05em] text-ink/[0.07] tabular-nums ${
+                index === STEPS.length - 1 ? 'right-0' : 'right-0 md:right-8'
+              }`}
+            >
+              0{step.number}
+            </span>
 
-              <div>
-                <h3 className="font-display text-2xl font-medium tracking-[-0.02em] text-ink">
-                  {step.title}
-                </h3>
-                <p className="mt-2.5 text-sm leading-relaxed text-ink-muted">
-                  {step.body}
-                </p>
-              </div>
+            <div className="relative z-10 pt-2">
+              <h3 className="font-display text-2xl font-medium tracking-[-0.02em] text-ink">
+                {step.title}
+              </h3>
+              <p className="mt-2.5 text-sm leading-relaxed text-ink-muted">
+                {step.body}
+              </p>
             </div>
 
-            <div className="rounded-xl border border-line bg-surface-muted/55 p-4">
+            <div className="relative z-10 rounded-xl border border-line bg-surface-muted/55 p-4 transition-colors duration-200 hover:border-line-strong">
               {step.example}
             </div>
           </div>
@@ -180,74 +273,342 @@ export function HowItWorksInfographic() {
   );
 }
 
+interface ReadinessRowProps {
+  label: string;
+  tag: string;
+  note: string;
+  score: number;
+  barColor: string;
+  revealed: boolean;
+  delayMs: number;
+  durationMs: number;
+  onSelect: () => void;
+}
+
+function ReadinessRow({
+  label,
+  tag,
+  note,
+  score,
+  barColor,
+  revealed,
+  delayMs,
+  durationMs,
+  onSelect,
+}: ReadinessRowProps) {
+  const displayScore = useCountUp(score, revealed, durationMs, delayMs);
+
+  return (
+    <button
+      type="button"
+      onClick={onSelect}
+      className="group grid w-full grid-cols-[minmax(0,1fr)_auto] items-center gap-5 px-6 py-4 text-left transition-[background-color,scale] duration-150 ease-[var(--ease-out)] hover:bg-surface/45 active:scale-[0.99] focus-visible:outline-2 focus-visible:outline-offset-[-2px] focus-visible:outline-ink motion-reduce:transition-none motion-reduce:active:scale-100"
+    >
+      <div className="min-w-0 space-y-2">
+        <div className="flex flex-wrap items-baseline justify-between gap-x-3 gap-y-0.5 text-sm">
+          <span className="inline-flex min-w-0 items-center gap-2 font-medium text-ink">
+            <span className="truncate">{label}</span>
+            <span className="hidden shrink-0 font-mono text-[10.5px] font-normal text-ink-subtle sm:inline">
+              {tag}
+            </span>
+            <ArrowUpRight
+              size={12}
+              weight="bold"
+              aria-hidden="true"
+              className="shrink-0 text-ink-subtle transition-[color,translate] duration-150 ease-[var(--ease-out)] group-hover:-translate-y-0.5 group-hover:translate-x-0.5 group-hover:text-ink group-focus-visible:text-ink motion-reduce:transition-none motion-reduce:group-hover:translate-x-0 motion-reduce:group-hover:translate-y-0"
+            />
+          </span>
+          <span className="shrink-0 text-xs text-ink-muted">{note}</span>
+        </div>
+        <div className="h-1.5 w-full overflow-hidden rounded-full bg-surface-elevated">
+          <div
+            data-revealed={revealed}
+            className={`readiness-bar h-full rounded-full ${barColor}`}
+            style={
+              {
+                width: `${score}%`,
+                '--bar-delay': `${delayMs}ms`,
+                '--bar-dur': `${durationMs}ms`,
+              } as CSSProperties
+            }
+          />
+        </div>
+      </div>
+
+      <span className="min-w-[3.2ch] text-right font-display text-2xl font-medium tabular-nums tracking-[-0.03em] text-ink">
+        {displayScore}%
+      </span>
+    </button>
+  );
+}
+
+const SAMPLE_ROW_BAR_COLORS: Record<string, string> = {
+  'one-liner': 'bg-ink-muted',
+  'contradictory-email': 'bg-badge-clash-fg',
+  'hinglish-whatsapp': 'bg-badge-unverified-fg',
+  'rich-brief': 'bg-badge-verified-fg',
+};
+
 export function ReadinessInfographic() {
   const { handleSelectSample } = useWorkspace();
-  const contrastPairs = useMemo(() => {
-    const low = computeReadiness(
-      oneLinerSample.response.analysis,
-      oneLinerSample.response.analysis.detectedProjectType,
-    );
-    const high = computeReadiness(
-      richBriefSample.response.analysis,
-      richBriefSample.response.analysis.detectedProjectType,
-    );
-    return [
-      {
-        id: oneLinerSample.id,
-        label: '1-line prompt',
-        note: `${low.openBlockers} open blockers`,
-        score: low.score,
-        barColor: 'bg-ink-muted',
-      },
-      {
-        id: richBriefSample.id,
-        label: 'Complete brief',
-        note: 'All key fields verified',
-        score: high.score,
-        barColor: 'bg-badge-verified-fg',
-      },
+  const { ref, revealed } = useRevealOnScroll<HTMLDivElement>(0.12);
+
+  const sampleRows = useMemo(() => {
+    const orderedIds = [
+      'one-liner',
+      'contradictory-email',
+      'hinglish-whatsapp',
+      'rich-brief',
     ];
+    const items = orderedIds
+      .map((id) => SAMPLES.find((s) => s.id === id))
+      .filter((s): s is (typeof SAMPLES)[number] => Boolean(s));
+
+    return items.map((sample, idx) => {
+      const readiness = computeReadiness(
+        sample.response.analysis,
+        sample.response.analysis.detectedProjectType,
+      );
+      const clashCount = sample.response.analysis.conflicts.length;
+      const unverifiedCount = sample.response.verificationMeta.unverifiedCount;
+
+      let note = 'All key fields verified';
+      if (clashCount > 0) {
+        note = `${clashCount} Scope-Clash${clashCount > 1 ? 'es' : ''}`;
+      } else if (unverifiedCount > 0) {
+        note = `${unverifiedCount} unverified claim`;
+      } else if (readiness.openBlockers > 0) {
+        note = `${readiness.openBlockers} open blockers`;
+      }
+
+      return {
+        id: sample.id,
+        label: sample.title,
+        tag: sample.tag,
+        note,
+        score: readiness.score,
+        barColor: SAMPLE_ROW_BAR_COLORS[sample.id] ?? 'bg-ink-muted',
+        delayMs: idx * 70,
+        durationMs: 560 + idx * 90,
+      };
+    });
   }, []);
 
   return (
-    <div className="grid gap-10 lg:grid-cols-[minmax(0,0.9fr)_minmax(0,1.1fr)] lg:items-center lg:gap-16">
+    <div className="grid gap-10 lg:grid-cols-[minmax(0,0.78fr)_minmax(0,1.22fr)] lg:items-center lg:gap-14">
       <div className="max-w-md">
         <h2 className="font-display text-[clamp(2rem,3.4vw,2.75rem)] font-medium leading-[1.06] tracking-[-0.025em] text-ink">
           Readiness tracks evidence, not length.
         </h2>
         <p className="mt-4 text-sm leading-relaxed text-ink-muted sm:text-base">
-          Only verified quotes and user overrides raise the score. Unverified
-          claims and Scope-Clashes hold it back until you resolve them.
+          Only verified quotes and user overrides raise the score. Click any of
+          the 4 built-in briefs to inspect it inside the workspace.
         </p>
       </div>
 
-      {/* Compact 2-bar contrast visual */}
-      <div className="divide-y divide-line rounded-2xl border border-line bg-surface-muted/55 px-6">
-        {contrastPairs.map((item) => (
-          <button
+      {/* All 4 real built-in samples — sweeps & counts up when scrolled into view */}
+      <div
+        ref={ref}
+        className="divide-y divide-line overflow-hidden rounded-2xl border border-line bg-surface-muted/55 transition-colors duration-200 hover:border-line-strong"
+      >
+        {sampleRows.map((item) => (
+          <ReadinessRow
             key={item.id}
-            type="button"
-            onClick={() => handleSelectSample(item.id, true)}
-            className="group grid w-full grid-cols-[minmax(0,1fr)_auto] items-center gap-5 py-5 text-left transition-opacity hover:opacity-90 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ink"
-          >
-            <div className="space-y-2">
-              <div className="flex items-baseline justify-between gap-2 text-sm">
-                <span className="font-medium text-ink">{item.label}</span>
-                <span className="text-xs text-ink-muted">{item.note}</span>
-              </div>
-              <div className="h-1.5 w-full overflow-hidden rounded-full bg-surface-elevated">
-                <div
-                  className={`h-full rounded-full ${item.barColor}`}
-                  style={{ width: `${item.score}%` }}
-                />
-              </div>
-            </div>
-
-            <span className="font-display text-2xl font-medium tabular-nums tracking-[-0.03em] text-ink">
-              {item.score}%
-            </span>
-          </button>
+            label={item.label}
+            tag={item.tag}
+            note={item.note}
+            score={item.score}
+            barColor={item.barColor}
+            revealed={revealed}
+            delayMs={item.delayMs}
+            durationMs={item.durationMs}
+            onSelect={() => handleSelectSample(item.id, true)}
+          />
         ))}
+      </div>
+    </div>
+  );
+}
+
+export function OutputPreviewInfographic() {
+  const { handleSelectSample } = useWorkspace();
+  const [format, setFormat] = useState<'whatsapp' | 'email'>('whatsapp');
+  const [copied, setCopied] = useState(false);
+  const [tabIndicator, setTabIndicator] = useState<{
+    left: number;
+    width: number;
+  } | null>(null);
+
+  const preRef = useRef<HTMLPreElement | null>(null);
+  const tabListRef = useRef<HTMLDivElement | null>(null);
+  const waTabRef = useRef<HTMLButtonElement | null>(null);
+  const emailTabRef = useRef<HTMLButtonElement | null>(null);
+
+  useEffect(() => {
+    if (preRef.current) {
+      preRef.current.scrollTop = 0;
+    }
+  }, [format]);
+
+  const measureTabIndicator = useCallback(() => {
+    const activeTab = format === 'whatsapp' ? waTabRef.current : emailTabRef.current;
+    if (!activeTab) return;
+    setTabIndicator({
+      left: activeTab.offsetLeft,
+      width: activeTab.offsetWidth,
+    });
+  }, [format]);
+
+  useEffect(() => {
+    measureTabIndicator();
+    const listEl = tabListRef.current;
+    if (!listEl || typeof ResizeObserver === 'undefined') return;
+    const observer = new ResizeObserver(measureTabIndicator);
+    observer.observe(listEl);
+    return () => observer.disconnect();
+  }, [measureTabIndicator]);
+
+  const previewText = useMemo(() => {
+    const topQuestions = hinglishWhatsappSample.response.analysis.questions.slice(
+      0,
+      2,
+    );
+    const options = {
+      projectTitle: 'sneaker shop site',
+      projectType: hinglishWhatsappSample.response.analysis.detectedProjectType,
+      piiEntries: [],
+    };
+    return format === 'whatsapp'
+      ? formatWhatsAppFollowUp(topQuestions, options)
+      : formatEmailFollowUp(topQuestions, options);
+  }, [format]);
+
+  const handleCopy = async () => {
+    try {
+      await navigator.clipboard.writeText(previewText);
+      setCopied(true);
+      window.setTimeout(() => setCopied(false), 1800);
+    } catch {
+      // Clipboard unavailable in restricted context
+    }
+  };
+
+  return (
+    <div className="grid gap-10 lg:grid-cols-[minmax(0,0.78fr)_minmax(0,1.22fr)] lg:items-center lg:gap-14">
+      <div className="max-w-md">
+        <h2 className="font-display text-[clamp(2rem,3.4vw,2.75rem)] font-medium leading-[1.06] tracking-[-0.025em] text-ink">
+          Copy. Paste. Lock scope.
+        </h2>
+        <p className="mt-4 text-sm leading-relaxed text-ink-muted sm:text-base">
+          Every missing item and Scope-Clash turns into blocker-ranked A/B/C
+          questions formatted straight for WhatsApp or email — plus a clean{' '}
+          <code className="rounded bg-surface px-1.5 py-0.5 font-mono text-[0.85em] text-ink">
+            brief.json
+          </code>{' '}
+          export.
+        </p>
+        <button
+          type="button"
+          onClick={() => handleSelectSample(hinglishWhatsappSample.id, true)}
+          className="group mt-6 inline-flex items-center gap-1.5 text-sm font-medium text-ink underline decoration-line-strong underline-offset-4 transition-colors hover:decoration-ink focus-visible:outline-2 focus-visible:outline-offset-4 focus-visible:outline-ink"
+        >
+          <span>Try this sample in workspace</span>
+          <ArrowUpRight
+            size={14}
+            weight="bold"
+            aria-hidden="true"
+            className="transition-[translate] duration-150 ease-[var(--ease-out)] group-hover:-translate-y-0.5 group-hover:translate-x-0.5 motion-reduce:transition-none motion-reduce:group-hover:translate-x-0 motion-reduce:group-hover:translate-y-0"
+          />
+        </button>
+      </div>
+
+      {/* Real formatted output preview from formatWhatsAppFollowUp / formatEmailFollowUp */}
+      <div className="overflow-hidden rounded-2xl border border-line bg-void/80 transition-colors duration-200 hover:border-line-strong">
+        <div className="flex items-center justify-between gap-4 border-b border-line bg-surface-muted/50 px-5">
+          <div
+            ref={tabListRef}
+            role="tablist"
+            aria-label="Follow-up message format"
+            className="relative flex items-center gap-5"
+          >
+            <button
+              ref={waTabRef}
+              type="button"
+              role="tab"
+              aria-selected={format === 'whatsapp'}
+              onClick={() => setFormat('whatsapp')}
+              className={`relative py-3 text-xs font-medium transition-colors duration-200 ease-[var(--ease-out)] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ink ${
+                format === 'whatsapp'
+                  ? 'text-ink'
+                  : 'text-ink-subtle hover:text-ink-muted'
+              }`}
+            >
+              WhatsApp
+            </button>
+            <button
+              ref={emailTabRef}
+              type="button"
+              role="tab"
+              aria-selected={format === 'email'}
+              onClick={() => setFormat('email')}
+              className={`relative py-3 text-xs font-medium transition-colors duration-200 ease-[var(--ease-out)] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ink ${
+                format === 'email'
+                  ? 'text-ink'
+                  : 'text-ink-subtle hover:text-ink-muted'
+              }`}
+            >
+              Email
+            </button>
+
+            {tabIndicator && (
+              <span
+                aria-hidden="true"
+                className="pointer-events-none absolute bottom-0 left-0 h-[1.5px] bg-ink transition-[transform,width] duration-250 ease-[var(--ease-out)]"
+                style={{
+                  width: `${tabIndicator.width}px`,
+                  transform: `translate3d(${tabIndicator.left}px, 0, 0)`,
+                }}
+              />
+            )}
+          </div>
+
+          <button
+            type="button"
+            onClick={handleCopy}
+            className="inline-flex h-7 items-center gap-1.5 rounded-full border border-line bg-surface/75 pl-[7px] pr-[9px] text-[11px] font-medium text-ink transition-[background-color,border-color,scale] duration-150 ease-[var(--ease-out)] hover:border-line-strong hover:bg-surface active:scale-[0.97] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ink"
+          >
+            {copied ? (
+              <>
+                <Check
+                  size={12}
+                  weight="bold"
+                  aria-hidden="true"
+                  className="text-badge-verified-fg"
+                />
+                <span>Copied</span>
+              </>
+            ) : (
+              <>
+                <Copy size={12} aria-hidden="true" className="text-ink-muted" />
+                <span>Copy</span>
+              </>
+            )}
+          </button>
+        </div>
+
+        <pre
+          ref={preRef}
+          className="h-[340px] overflow-auto whitespace-pre-wrap break-words px-5 py-4 font-mono text-[11.5px] leading-[1.65] text-ink/85 md:h-[388px]"
+        >
+          <span key={format} className="trace-panel-enter block">
+            {previewText}
+          </span>
+        </pre>
+
+        <div className="flex flex-wrap items-center justify-between gap-2 border-t border-line bg-surface-muted/35 px-5 py-2.5 font-mono text-[10.5px] text-ink-subtle">
+          <span>Generated from Hinglish WhatsApp sample</span>
+          <span>Exports: WhatsApp · Email · brief.json</span>
+        </div>
       </div>
     </div>
   );
