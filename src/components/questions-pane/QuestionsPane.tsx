@@ -12,6 +12,7 @@ import {
   X,
 } from '@phosphor-icons/react';
 import { useEffect, useMemo, useRef, useState } from 'react';
+import { scrollWithinPane } from '@/components/workspace/scroll-within-pane';
 import {
   formatEmailFollowUp,
   formatWhatsAppFollowUp,
@@ -150,13 +151,7 @@ export function QuestionsPane({
       `[data-question-id="${match.id}"]`,
     );
     if (!el) return;
-    const prefersReduced =
-      typeof window !== 'undefined' &&
-      window.matchMedia('(prefers-reduced-motion: reduce)').matches;
-    el.scrollIntoView({
-      behavior: prefersReduced ? 'auto' : 'smooth',
-      block: 'center',
-    });
+    scrollWithinPane(containerRef.current, el);
   }, [activeItemId, sortedQuestions, analysis]);
 
   useEffect(() => {

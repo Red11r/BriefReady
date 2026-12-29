@@ -13,6 +13,7 @@ import {
 } from '@phosphor-icons/react';
 import { useEffect, useMemo, useRef } from 'react';
 import { StatusBadge } from '@/components/ui/StatusBadge';
+import { scrollWithinPane } from '@/components/workspace/scroll-within-pane';
 import type {
   BriefAnalysis,
   Severity,
@@ -213,13 +214,7 @@ export function SourcePane({
       '[data-active-match="true"]',
     );
     if (!target) return;
-    const prefersReducedMotion =
-      typeof window !== 'undefined' &&
-      window.matchMedia('(prefers-reduced-motion: reduce)').matches;
-    target.scrollIntoView({
-      behavior: prefersReducedMotion ? 'auto' : 'smooth',
-      block: 'center',
-    });
+    scrollWithinPane(paneRef.current, target);
   }, [activeItemId]);
 
   return (

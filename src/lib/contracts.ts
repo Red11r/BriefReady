@@ -420,6 +420,22 @@ export const SampleBriefSchema = z.object({
 });
 export type SampleBrief = z.infer<typeof SampleBriefSchema>;
 
+// Real-time progress stream events emitted by POST /api/analyze (NDJSON opt-in)
+export interface AnalyzeProgressSummary {
+  verifiedQuotes: number;
+  unverifiedQuotes: number;
+  clashCount: number;
+  isProjectRequest: boolean;
+  hasGaps: boolean;
+}
+
+export type AnalyzePhaseEvent =
+  | { type: 'phase'; phase: 'extracting' }
+  | { type: 'phase'; phase: 'verifying' }
+  | { type: 'phase'; phase: 'questions'; summary: AnalyzeProgressSummary }
+  | { type: 'result'; data: AnalyzeResponse }
+  | { type: 'error'; status: number; error: ApiError };
+
 // ---------------------------------------------------------------------------
 // Strict JSON Schema Helper (native Zod v4 `z.toJSONSchema()`)
 // ---------------------------------------------------------------------------

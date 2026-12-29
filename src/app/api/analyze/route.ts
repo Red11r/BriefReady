@@ -1,5 +1,9 @@
 import { NextResponse } from 'next/server';
-import { AnalyzeRequestSchema, type ApiError } from '@/lib/contracts';
+import {
+  AnalyzeRequestSchema,
+  type AnalyzePhaseEvent,
+  type ApiError,
+} from '@/lib/contracts';
 import { PipelineError, runAnalyzePipeline } from '@/lib/server/pipeline';
 import { analyzeRateLimiter, extractClientIp } from '@/lib/server/rate-limit';
 
@@ -14,7 +18,7 @@ function errorResponse(
   return NextResponse.json(body, { status, headers });
 }
 
-export async function POST(request: Request): Promise<NextResponse> {
+export async function POST(request: Request): Promise<Response> {
   const clientIp = extractClientIp(request);
   const limit = analyzeRateLimiter.check(clientIp);
   if (!limit.allowed) {
@@ -74,20 +78,83 @@ export async function POST(request: Request): Promise<NextResponse> {
     });
   }
 
-  try {
-    const result = await runAnalyzePipeline(parsed.data, {
-      signal: request.signal,
-    });
-    return NextResponse.json(result, { status: 200 });
-  } catch (err) {
-    if (err instanceof PipelineError) {
-      return errorResponse(err.status, err.body);
+  const wantsStream =
+    request.headers.get('accept')?.includes('application/x-ndjson') ?? false;
+
+  if (!wantsStream) {
+    try {
+      const result = await runAnalyzePipeline(parsed.data, {
+        signal: request.signal,
+      });
+      return NextResponse.json(result, { status: 200 });
+    } catch (err) {
+      if (err instanceof PipelineError) {
+        return errorResponse(err.status, err.body);
+      }
+      return errorResponse(500, {
+        error: 'Unexpected error while analyzing brief. Please retry.',
+        code: 'provider_unavailable',
+        retryable: true,
+        phase: null,
+      });
     }
-    return errorResponse(500, {
-      error: 'Unexpected error while analyzing brief. Please retry.',
-      code: 'provider_unavailable',
-      retryable: true,
-      phase: null,
-    });
   }
+
+  const encoder = new TextEncoder();
+  const stream = new ReadableStream<Uint8Array>({
+    async start(controller) {
+      let closed = false;
+      const emit = (event: AnalyzePhaseEvent) => {
+        if (closed || request.signal.aborted) return;
+        try {
+          controller.enqueue(encoder.encode(`${JSON.stringify(event)}\n`));
+        } catch {
+          closed = true;
+        }
+      };
+      const finish = () => {
+        if (closed) return;
+        closed = true;
+        try {
+          controller.close();
+        } catch {
+          // Stream may already be cancelled by client abort
+        }
+      };
+
+      try {
+        const result = await runAnalyzePipeline(parsed.data, {
+          signal: request.signal,
+          onPhase: emit,
+        });
+        emit({ type: 'result', data: result });
+      } catch (err) {
+        if (err instanceof PipelineError) {
+          emit({ type: 'error', status: err.status, error: err.body });
+        } else {
+          emit({
+            type: 'error',
+            status: 500,
+            error: {
+              error: 'Unexpected error while analyzing brief. Please retry.',
+              code: 'provider_unavailable',
+              retryable: true,
+              phase: null,
+            },
+          });
+        }
+      } finally {
+        finish();
+      }
+    },
+  });
+
+  return new Response(stream, {
+    status: 200,
+    headers: {
+      'content-type': 'application/x-ndjson; charset=utf-8',
+      'cache-control': 'no-cache, no-transform',
+      'x-accel-buffering': 'no',
+    },
+  });
 }

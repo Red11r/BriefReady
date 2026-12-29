@@ -15,11 +15,19 @@ import {
 import { BriefExportDrawer } from '@/components/export/BriefExportDrawer';
 import { AppHeader } from '@/components/header/AppHeader';
 import { ErrorBanner } from '@/components/workspace/ErrorBanner';
+import {
+  INITIAL_LOADER_STATE,
+  type AnalysisStage,
+  type LoaderState,
+} from '@/components/workspace/StagedLoader';
 import { CLIENT_ABORT_MS, MAX_BRIEF_CHARS } from '@/lib/constants';
 import {
   AnalyzeResponseSchema,
   ApiErrorSchema,
   QuestionsResponseSchema,
+  type AnalyzePhaseEvent,
+  type AnalyzeResponse,
+  type ApiError,
   type BriefAnalysis,
   type ProjectType,
 } from '@/lib/contracts';
@@ -212,7 +220,7 @@ export interface WorkspaceContextValue {
   hasHydrated: boolean;
   inWorkspace: boolean;
   isAnalyzing: boolean;
-  loaderStage: 0 | 1 | 2 | 3;
+  loaderState: LoaderState;
   activeMaskedCount: number;
   analyzeError: AnalyzeErrorState | null;
   errorBannerNode: ReactNode;
@@ -281,7 +289,10 @@ export function WorkspaceProvider({ children }: { children: ReactNode }) {
   const [exportOpen, setExportOpen] = useState(false);
 
   const [isAnalyzing, setIsAnalyzing] = useState(false);
-  const [loaderStage, setLoaderStage] = useState<0 | 1 | 2 | 3>(0);
+  const [loaderState, setLoaderState] = useState<LoaderState>(
+    INITIAL_LOADER_STATE,
+  );
+  const analyzeRunIdRef = useRef(0);
   const [activeMaskedCount, setActiveMaskedCount] = useState(0);
   const [analyzeError, setAnalyzeError] = useState<AnalyzeErrorState | null>(
     null,
@@ -371,6 +382,7 @@ export function WorkspaceProvider({ children }: { children: ReactNode }) {
       clearAnalyzeTimers();
       abortRef.current?.abort();
       userCancelledRef.current = false;
+      const runId = ++analyzeRunIdRef.current;
 
       const controller = new AbortController();
       abortRef.current = controller;
@@ -378,6 +390,7 @@ export function WorkspaceProvider({ children }: { children: ReactNode }) {
       setAnalyzeError(null);
       setRetryError(null);
       setLastSubmittedText(textToAnalyze);
+      setLoaderState(INITIAL_LOADER_STATE);
       setIsAnalyzing(true);
 
       if (pathname !== '/workspace') {
@@ -392,20 +405,80 @@ export function WorkspaceProvider({ children }: { children: ReactNode }) {
         maskNames: state.piiEnabled && state.maskNames,
       });
       setActiveMaskedCount(piiResult.counts.total);
-      setLoaderStage(1);
 
-      stageTimersRef.current = [
-        setTimeout(() => setLoaderStage(2), 3_500),
-        setTimeout(() => setLoaderStage(3), 9_000),
-      ];
       abortTimerRef.current = setTimeout(() => {
         controller.abort();
       }, CLIENT_ABORT_MS);
 
+      const prefersReduced =
+        typeof window !== 'undefined' &&
+        window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+      const STAGE_MIN_DWELL_MS: Record<
+        Exclude<AnalysisStage, 'done'>,
+        number
+      > = {
+        extracting: 650,
+        verifying: 700,
+        questions: 700,
+      };
+      const DONE_HOLD_MS = 850;
+      const NON_PROJECT_HOLD_MS = 650;
+
+      const runStartedAt = Date.now();
+      const stageTracker: { current: AnalysisStage } = {
+        current: 'extracting',
+      };
+      let displayedAt = runStartedAt;
+      let extractDurationMs: number | null = null;
+      let playingCompletion = false;
+
+      const isStale = () =>
+        runId !== analyzeRunIdRef.current || userCancelledRef.current;
+
+      const sleep = (ms: number) =>
+        new Promise<void>((resolve) => {
+          if (ms <= 0) {
+            resolve();
+            return;
+          }
+          const id = setTimeout(resolve, ms);
+          stageTimersRef.current.push(id);
+        });
+
+      const advanceStage = async (
+        nextStage: AnalysisStage,
+        patch?: Partial<LoaderState>,
+      ): Promise<boolean> => {
+        if (isStale()) return false;
+        if (!prefersReduced && stageTracker.current !== 'done') {
+          const minDwell = STAGE_MIN_DWELL_MS[stageTracker.current];
+          const remaining = minDwell - (Date.now() - displayedAt);
+          if (remaining > 0) {
+            await sleep(remaining);
+            if (isStale()) return false;
+          }
+        }
+        stageTracker.current = nextStage;
+        displayedAt = Date.now();
+        setLoaderState((prev) => ({ ...prev, ...patch, stage: nextStage }));
+        return true;
+      };
+
+      // Queue streamed phase updates so the network reader never stalls behind UI dwell timers
+      let transitionChain: Promise<void> = Promise.resolve();
+      const enqueueTransition = (fn: () => Promise<void>) => {
+        transitionChain = transitionChain.then(fn).catch(() => {
+          // Errors are handled by the outer try/catch
+        });
+      };
+
       try {
         const response = await fetch('/api/analyze', {
           method: 'POST',
-          headers: { 'content-type': 'application/json' },
+          headers: {
+            'content-type': 'application/json',
+            accept: 'application/x-ndjson, application/json',
+          },
           body: JSON.stringify({
             rawText: piiResult.maskedText,
             projectType: targetProjectTypeOverride,
@@ -414,9 +487,12 @@ export function WorkspaceProvider({ children }: { children: ReactNode }) {
           signal: controller.signal,
         });
 
-        const rawJson: unknown = await response.json().catch(() => null);
+        const contentType = response.headers.get('content-type') ?? '';
+        let resultData: AnalyzeResponse | null = null;
+        let streamError: ApiError | null = null;
 
         if (!response.ok) {
+          const rawJson: unknown = await response.json().catch(() => null);
           const parsedError = ApiErrorSchema.safeParse(rawJson);
           setAnalyzeError({
             message: parsedError.success
@@ -427,7 +503,81 @@ export function WorkspaceProvider({ children }: { children: ReactNode }) {
           return;
         }
 
-        const parsed = AnalyzeResponseSchema.safeParse(rawJson);
+        if (contentType.includes('application/x-ndjson') && response.body) {
+          const reader = response.body.getReader();
+          const decoder = new TextDecoder();
+          let buffer = '';
+
+          const handleEventLine = (line: string) => {
+            const trimmedLine = line.trim();
+            if (!trimmedLine) return;
+            let event: AnalyzePhaseEvent;
+            try {
+              event = JSON.parse(trimmedLine) as AnalyzePhaseEvent;
+            } catch {
+              return;
+            }
+
+            if (event.type === 'phase') {
+              if (event.phase === 'verifying') {
+                extractDurationMs = Date.now() - runStartedAt;
+                const capturedExtract = extractDurationMs;
+                enqueueTransition(async () => {
+                  await advanceStage('verifying', {
+                    extractDurationMs: capturedExtract,
+                  });
+                });
+              } else if (event.phase === 'questions') {
+                const { verifiedQuotes, unverifiedQuotes, clashCount } =
+                  event.summary;
+                enqueueTransition(async () => {
+                  await advanceStage('questions', {
+                    verifySummary: {
+                      verifiedQuotes,
+                      unverifiedQuotes,
+                      clashCount,
+                    },
+                  });
+                });
+              }
+            } else if (event.type === 'result') {
+              resultData = event.data;
+            } else if (event.type === 'error') {
+              streamError = event.error;
+            }
+          };
+
+          while (true) {
+            const { value, done } = await reader.read();
+            if (done) break;
+            buffer += decoder.decode(value, { stream: true });
+            const lines = buffer.split('\n');
+            buffer = lines.pop() ?? '';
+            for (const line of lines) {
+              handleEventLine(line);
+            }
+          }
+          buffer += decoder.decode();
+          if (buffer.trim()) {
+            handleEventLine(buffer);
+          }
+        } else {
+          const rawJson: unknown = await response.json().catch(() => null);
+          resultData = rawJson as AnalyzeResponse | null;
+        }
+
+        if (streamError) {
+          const parsedErr = ApiErrorSchema.safeParse(streamError);
+          setAnalyzeError({
+            message: parsedErr.success
+              ? parsedErr.data.error
+              : 'Analysis failed. Please retry, try a sample, or continue with a manual brief.',
+            retryable: parsedErr.success ? parsedErr.data.retryable : true,
+          });
+          return;
+        }
+
+        const parsed = AnalyzeResponseSchema.safeParse(resultData);
         if (!parsed.success) {
           setAnalyzeError({
             message:
@@ -461,6 +611,68 @@ export function WorkspaceProvider({ children }: { children: ReactNode }) {
             },
           },
         });
+
+        // Finish all real remaining checkpoints visibly before revealing the workspace
+        const finalVerifySummary = {
+          verifiedQuotes:
+            parsed.data.verificationMeta.exactCount +
+            parsed.data.verificationMeta.normalizedCount,
+          unverifiedQuotes: parsed.data.verificationMeta.unverifiedCount,
+          clashCount: restoredAnalysis.conflicts.length,
+        };
+        const finalExtractMs =
+          extractDurationMs ?? Date.now() - runStartedAt;
+        const finalPatch: Partial<LoaderState> = {
+          extractDurationMs: finalExtractMs,
+          verifySummary: finalVerifySummary,
+          phaseBStatus: parsed.data.phaseBStatus,
+          questionCount: restoredAnalysis.questions.length,
+          isProjectRequest: restoredAnalysis.isProjectRequest,
+        };
+
+        if (!prefersReduced) {
+          playingCompletion = true;
+          // Stop the 24s abort timer now that the full result has arrived
+          if (abortTimerRef.current) {
+            clearTimeout(abortTimerRef.current);
+            abortTimerRef.current = null;
+          }
+
+          await transitionChain;
+          if (isStale()) return;
+
+          if (stageTracker.current === 'extracting') {
+            const ok = await advanceStage('verifying', {
+              extractDurationMs: finalExtractMs,
+            });
+            if (!ok) return;
+          }
+          if (
+            stageTracker.current === 'verifying' &&
+            parsed.data.phaseBStatus !== 'skipped'
+          ) {
+            const ok = await advanceStage('questions', {
+              verifySummary: finalVerifySummary,
+            });
+            if (!ok) return;
+          }
+          const ok = await advanceStage('done', finalPatch);
+          if (!ok) return;
+
+          const holdMs = parsed.data.analysis.isProjectRequest
+            ? DONE_HOLD_MS
+            : NON_PROJECT_HOLD_MS;
+          const exitFadeMs = 220;
+          await sleep(Math.max(0, holdMs - exitFadeMs));
+          if (isStale()) return;
+
+          setLoaderState((prev) => ({ ...prev, isExiting: true }));
+          await sleep(exitFadeMs);
+          if (isStale()) return;
+
+          clearAnalyzeTimers();
+          setIsAnalyzing(false);
+        }
       } catch (err) {
         if (err instanceof Error && err.name === 'AbortError') {
           if (!userCancelledRef.current) {
@@ -478,8 +690,10 @@ export function WorkspaceProvider({ children }: { children: ReactNode }) {
           retryable: true,
         });
       } finally {
-        clearAnalyzeTimers();
-        setIsAnalyzing(false);
+        if (!playingCompletion) {
+          clearAnalyzeTimers();
+          setIsAnalyzing(false);
+        }
       }
     },
     [
@@ -796,7 +1010,7 @@ export function WorkspaceProvider({ children }: { children: ReactNode }) {
       hasHydrated,
       inWorkspace,
       isAnalyzing,
-      loaderStage,
+      loaderState,
       activeMaskedCount,
       analyzeError,
       errorBannerNode,
@@ -827,7 +1041,7 @@ export function WorkspaceProvider({ children }: { children: ReactNode }) {
       hasHydrated,
       inWorkspace,
       isAnalyzing,
-      loaderStage,
+      loaderState,
       activeMaskedCount,
       analyzeError,
       errorBannerNode,
@@ -849,7 +1063,7 @@ export function WorkspaceProvider({ children }: { children: ReactNode }) {
           pathname !== '/' && !isWorkspaceRoute ? 'pt-16' : ''
         } ${
           isWorkspaceScrollLocked
-            ? 'lg:h-dvh lg:min-h-0 lg:overflow-hidden'
+            ? 'lg:h-dvh lg:min-h-0 lg:overflow-clip'
             : ''
         }`.trim()}
       >

@@ -10,6 +10,10 @@ Open Round 2 items only. Completed Phase 0–4 build tasks are pruned; canonical
 - [x] **Visual & a11y pass**
   - [x] Verify contrast, keyboard navigation, focus rings, and zero layout shift across 1280px desktop and mobile viewports.
   - [x] Resolved deferred minor items (desktop independent pane scroll with `html`/`body` lock and no 4th outer scrollbar, `role="tabpanel"` scoped to mobile `< lg`, single sticky `Demo fallback` badge).
+- [ ] **UI / Workspace polish**
+  - [ ] Review and refine sidebar project **rename**, **deletion**, and **add project** flows.
+  - [ ] Work on the **workspace top bar** layout, states, and polish.
+  - [ ] Work on the **result page** layout, hierarchy, and polish.
 - [ ] **Manual browser & edge-case QA**
   - [x] Walk through P0 scenarios #1–#6 and #8–#10 locally in headless Chromium (including Network PII check on both `/api/analyze` and `/api/questions`) and pass `npm run check`.
   - [ ] Incognito cold-start smoke test on the live Vercel deployment, then re-run `npm run check`.

@@ -14,6 +14,7 @@ import {
 } from '@phosphor-icons/react';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { StatusBadge } from '@/components/ui/StatusBadge';
+import { scrollWithinPane } from '@/components/workspace/scroll-within-pane';
 import type { BriefAnalysis, ChecklistStatus, ProjectType } from '@/lib/contracts';
 import { computeReadiness } from '@/lib/readiness';
 
@@ -90,13 +91,7 @@ export function BriefPane({
       '[data-active-match="true"]',
     );
     if (!target) return;
-    const prefersReducedMotion =
-      typeof window !== 'undefined' &&
-      window.matchMedia('(prefers-reduced-motion: reduce)').matches;
-    target.scrollIntoView({
-      behavior: prefersReducedMotion ? 'auto' : 'smooth',
-      block: 'center',
-    });
+    scrollWithinPane(paneRef.current, target);
   }, [activeItemId]);
 
   useEffect(() => {

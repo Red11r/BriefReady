@@ -45,7 +45,7 @@ export function WorkspaceRouteView() {
     hasHydrated,
     inWorkspace,
     isAnalyzing,
-    loaderStage,
+    loaderState,
     activeMaskedCount,
     analyzeError,
     errorBannerNode,
@@ -179,7 +179,7 @@ export function WorkspaceRouteView() {
       <main className="page-enter flex min-h-0 min-w-0 flex-1 items-center justify-center px-6 py-12 sm:px-10">
         <div className="w-full max-w-xl">
           <StagedLoader
-            stage={loaderStage}
+            loaderState={loaderState}
             onCancel={handleCancelAnalyze}
             maskedCount={activeMaskedCount}
           />
@@ -364,7 +364,7 @@ export function WorkspaceRouteView() {
   }
 
   return (
-    <div className="flex min-h-dvh w-full flex-1 lg:h-dvh lg:min-h-0 lg:overflow-hidden">
+    <div className="flex min-h-dvh w-full flex-1 lg:h-dvh lg:min-h-0 lg:overflow-clip">
       {sidebarElement}
 
       <div className="flex min-h-0 min-w-0 flex-1 flex-col bg-void">

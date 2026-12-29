@@ -2,7 +2,6 @@
 
 import {
   ArrowUpRight,
-  CaretDown,
   Moon,
   Sun,
 } from '@phosphor-icons/react';
@@ -11,8 +10,6 @@ import { useCallback, useEffect, useState, type RefObject } from 'react';
 import { HoldClearButton } from '@/components/header/HoldClearButton';
 import { InfoTip } from '@/components/header/InfoTip';
 import { ToggleSwitch } from '@/components/header/ToggleSwitch';
-import { StatusBadge } from '@/components/ui/StatusBadge';
-import { BADGE_META, BADGE_VARIANTS } from '@/lib/constants';
 
 export type StoredScheme = 'light' | 'dark' | null;
 
@@ -234,31 +231,6 @@ export function SettingsPopover({
 
         {/* Reference */}
         <section aria-label="Transparency" className="px-2 py-2">
-          <details className="group rounded-xl">
-            <summary className="flex cursor-pointer list-none items-center justify-between gap-2 rounded-xl px-2.5 py-2 text-sm font-medium text-ink transition-colors hover:bg-surface-muted focus-visible:outline-2 focus-visible:outline-offset-[-2px] focus-visible:outline-ink [&::-webkit-details-marker]:hidden">
-              <span className="text-trim">Badge legend</span>
-              <CaretDown
-                size={13}
-                weight="bold"
-                aria-hidden="true"
-                className="text-ink-subtle transition-transform duration-200 ease-[var(--ease-out)] group-open:rotate-180"
-              />
-            </summary>
-            <ul className="space-y-1.5 px-2.5 pb-2 pt-1.5">
-              {BADGE_VARIANTS.map((variant) => (
-                <li
-                  key={variant}
-                  className="flex flex-col items-start gap-1 border-b border-line pb-1.5 last:border-b-0 last:pb-0"
-                >
-                  <StatusBadge variant={variant} size="sm" />
-                  <p className="text-xs leading-snug text-ink-muted">
-                    {BADGE_META[variant].description}
-                  </p>
-                </li>
-              ))}
-            </ul>
-          </details>
-
           <Link
             href="/privacy"
             onClick={hidePopover}

@@ -14,6 +14,7 @@ import {
 import {
   AnalyzeResponseSchema,
   QuestionsResponseSchema,
+  type AnalyzePhaseEvent,
   type AnalyzeRequest,
   type AnalyzeResponse,
   type ApiError,
@@ -56,6 +57,7 @@ export interface PipelineDeps {
   env?: ServerEnv;
   now?: () => number;
   signal?: AbortSignal;
+  onPhase?: (event: AnalyzePhaseEvent) => void;
   callGroqPhaseA?: typeof callGroqPhaseA;
   callGroqPhaseB?: typeof callGroqPhaseB;
   callAdaptionPhaseA?: typeof callAdaptionPhaseA;
@@ -731,6 +733,7 @@ export async function runAnalyzePipeline(
   const phaseADeadline = Math.min(totalDeadline, startMs + PHASE_A_BUDGET_MS);
 
   // Phase A: structured fact & verbatim-quote extraction
+  deps?.onPhase?.({ type: 'phase', phase: 'extracting' });
   const extraction = await runPhaseACandidates({
     request,
     env,
@@ -743,6 +746,7 @@ export async function runAnalyzePipeline(
   });
 
   // Deterministic quote verification & Scope-Clash rules (<50ms, zero tokens)
+  deps?.onPhase?.({ type: 'phase', phase: 'verifying' });
   const verified = verifyExtraction(extraction, request.rawText);
   const clashResult = detectScopeClashes({
     analyzedText: request.rawText,
@@ -788,6 +792,19 @@ export async function runAnalyzePipeline(
     }
     return skippedParsed.data;
   }
+
+  deps?.onPhase?.({
+    type: 'phase',
+    phase: 'questions',
+    summary: {
+      verifiedQuotes:
+        verificationMeta.exactCount + verificationMeta.normalizedCount,
+      unverifiedQuotes: verificationMeta.unverifiedCount,
+      clashCount: mergedAnalysis.conflicts.length,
+      isProjectRequest: mergedAnalysis.isProjectRequest,
+      hasGaps: hasAnyGaps(mergedAnalysis),
+    },
+  });
 
   const phaseBDeadline = Math.min(totalDeadline, now() + PHASE_B_BUDGET_MS);
   const phaseBResult = await runPhaseBCandidates({

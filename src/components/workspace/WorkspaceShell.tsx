@@ -192,7 +192,7 @@ export function WorkspaceShell({
 
       {/* Full-width unboxed 3-pane atmospheric canvas divided by fine hairlines */}
       <main
-        className="grid min-h-0 w-full flex-1 overflow-x-clip lg:grid-cols-3 lg:grid-rows-[minmax(0,1fr)] lg:divide-x lg:divide-line lg:overflow-hidden"
+        className="grid min-h-0 w-full flex-1 overflow-x-clip lg:grid-cols-3 lg:grid-rows-[minmax(0,1fr)] lg:divide-x lg:divide-line lg:overflow-clip"
         style={
           {
             '--pane-slide-x': `${slideDir * 14}px`,

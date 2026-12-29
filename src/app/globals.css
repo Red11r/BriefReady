@@ -932,6 +932,7 @@
     height: 100dvh;
     min-height: 0;
     overflow: hidden;
+    overflow: clip;
   }
 }
 
@@ -1070,6 +1071,123 @@
   .rail-expand-btn .rail-sidebar-icon {
     transition: opacity 150ms ease;
     filter: none;
+    transform: none;
+  }
+}
+
+/* StagedLoader calm compositor-only motion (progress shimmer, ring, transitions) */
+@keyframes loaderShimmer {
+  0% {
+    transform: translateX(-120%);
+  }
+  100% {
+    transform: translateX(320%);
+  }
+}
+
+@keyframes loaderSpin {
+  to {
+    transform: rotate(360deg);
+  }
+}
+
+@keyframes loaderStageEnter {
+  from {
+    opacity: 0;
+    transform: translateY(4px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+@keyframes loaderCheckPop {
+  from {
+    opacity: 0;
+    transform: scale(0.88);
+  }
+  to {
+    opacity: 1;
+    transform: scale(1);
+  }
+}
+
+@keyframes loaderCopyEnter {
+  from {
+    opacity: 0;
+    transform: translateY(2px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+.loader-shimmer {
+  position: relative;
+  overflow: hidden;
+}
+
+.loader-shimmer::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  width: 45%;
+  background: linear-gradient(
+    90deg,
+    transparent 0%,
+    color-mix(in oklab, var(--color-void) 42%, transparent) 50%,
+    transparent 100%
+  );
+  animation: loaderShimmer 1.75s var(--ease-in-out) infinite;
+  pointer-events: none;
+}
+
+.loader-ring {
+  animation: loaderSpin 950ms linear infinite;
+}
+
+.loader-stage-enter {
+  animation: loaderStageEnter 240ms var(--ease-out) both;
+}
+
+.loader-check-pop {
+  animation: loaderCheckPop 260ms var(--ease-out) both;
+}
+
+.loader-copy-enter {
+  animation: loaderCopyEnter 200ms var(--ease-out) both;
+}
+
+.loader-container {
+  transition:
+    opacity 220ms var(--ease-out),
+    transform 220ms var(--ease-out);
+}
+
+.loader-container[data-exiting="true"] {
+  opacity: 0;
+  transform: translateY(-6px) scale(0.985);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .loader-shimmer::after {
+    display: none;
+    animation: none;
+  }
+  .loader-ring {
+    animation: none;
+  }
+  .loader-stage-enter,
+  .loader-check-pop,
+  .loader-copy-enter {
+    animation: none;
+  }
+  .loader-container {
+    transition: opacity 120ms ease;
+  }
+  .loader-container[data-exiting="true"] {
     transform: none;
   }
 }
