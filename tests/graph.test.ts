@@ -1,0 +1,238 @@
+import { describe, expect, it } from 'vitest';
+import { BriefExportSchema, type BriefAnalysis } from '@/lib/contracts';
+import { serializeBriefExport } from '@/lib/graph';
+import { computeReadiness } from '@/lib/readiness';
+import { SAMPLES, getSampleById } from '@/lib/samples';
+
+function assertNoDanglingIds(exported: ReturnType<typeof serializeBriefExport>) {
+  const spanIds = new Set(exported.spans.map((s) => s.id));
+  const itemIds = new Set<string>([
+    ...exported.fields.map((f) => f.id),
+    ...exported.checklist.map((c) => c.id),
+    ...exported.ambiguousItems.map((a) => a.id),
+    ...exported.missingItems.map((m) => m.id),
+    ...exported.conflicts.map((cf) => cf.id),
+    ...exported.questions.map((q) => q.id),
+  ]);
+  const gapIds = new Set<string>([
+    ...exported.missingItems.map((m) => m.id),
+    ...exported.ambiguousItems.map((a) => a.id),
+    ...exported.conflicts.map((cf) => cf.id),
+    ...exported.checklist.map((c) => c.id),
+    ...exported.fields.map((f) => f.id),
+  ]);
+
+  for (const span of exported.spans) {
+    for (const id of span.linkedItemIds) {
+      expect(itemIds.has(id)).toBe(true);
+    }
+  }
+  for (const field of exported.fields) {
+    for (const id of field.spanIds) {
+      expect(spanIds.has(id)).toBe(true);
+    }
+  }
+  for (const item of exported.checklist) {
+    for (const id of item.spanIds) {
+      expect(spanIds.has(id)).toBe(true);
+    }
+  }
+  for (const amb of exported.ambiguousItems) {
+    if (amb.spanId !== null) {
+      expect(spanIds.has(amb.spanId)).toBe(true);
+    }
+  }
+  for (const conflict of exported.conflicts) {
+    for (const claim of conflict.rawClaims) {
+      if (claim.spanId !== null) {
+        expect(spanIds.has(claim.spanId)).toBe(true);
+      }
+    }
+  }
+  for (const q of exported.questions) {
+    for (const id of q.linkedGapIds) {
+      expect(gapIds.has(id)).toBe(true);
+    }
+  }
+}
+
+describe('serializeBriefExport', () => {
+  it('serializes all 4 frozen samples validly with zero dangling IDs', () => {
+    for (const sample of SAMPLES) {
+      const readiness = computeReadiness(sample.response.analysis);
+      const exported = serializeBriefExport({
+        analysis: sample.response.analysis,
+        verificationMeta: sample.response.verificationMeta,
+        source: sample.response.source,
+        projectType: sample.response.analysis.detectedProjectType,
+        readinessScore: readiness.score,
+        exportedAt: '2026-12-29T12:00:00.000Z',
+      });
+
+      expect(() => BriefExportSchema.parse(exported)).not.toThrow();
+      assertNoDanglingIds(exported);
+    }
+  });
+
+  it('prunes intentionally injected dangling IDs across all entity collections', () => {
+    const dirtyAnalysis: BriefAnalysis = {
+      isProjectRequest: true,
+      detectedProjectType: 'website',
+      spans: [
+        {
+          id: 'sp-1',
+          quote: 'clinic website',
+          start: 0,
+          end: 14,
+          offsetHint: 0,
+          kind: 'fact',
+          linkedItemIds: ['fld-1', 'ghost-item'],
+          verificationStatus: 'exact',
+        },
+      ],
+      ambiguousItems: [
+        {
+          id: 'amb-1',
+          term: 'modern',
+          reason: 'Subjective',
+          spanId: 'ghost-span',
+          origin: 'quote',
+        },
+      ],
+      missingItems: [
+        {
+          id: 'miss-1',
+          field: 'budget',
+          label: 'Budget',
+          reason: 'Not specified',
+          severity: 'blocker',
+        },
+      ],
+      fields: [
+        {
+          id: 'fld-1',
+          key: 'goal',
+          label: 'Goal',
+          value: 'Clinic website',
+          origin: 'quote',
+          spanIds: ['sp-1', 'ghost-span'],
+        },
+      ],
+      checklist: [
+        {
+          id: 'chk-1',
+          label: 'Booking flow',
+          category: 'Core',
+          origin: 'needs_review',
+          spanIds: ['ghost-span'],
+          status: 'needs_review',
+        },
+      ],
+      questions: [
+        {
+          id: 'q-1',
+          rank: 1,
+          prompt: 'What budget?',
+          whyItMatters: 'Scoping',
+          linkedGapIds: ['miss-1', 'ghost-gap'],
+          options: [
+            { id: 'opt-a', label: 'A', text: 'Under ₹50k', impact: 'MVP' },
+          ],
+          selectedOptionId: 'ghost-option',
+          resolvedValue: null,
+        },
+      ],
+      conflicts: [
+        {
+          id: 'cf-1',
+          type: 'budget_vs_scope',
+          title: 'Clash',
+          summary: 'Conflict',
+          rawClaims: [{ claim: 'cheap clone', spanId: 'ghost-span' }],
+          severity: 'blocker',
+        },
+      ],
+    };
+
+    const exported = serializeBriefExport({
+      analysis: dirtyAnalysis,
+      verificationMeta: {
+        totalSpans: 1,
+        exactCount: 1,
+        normalizedCount: 0,
+        unverifiedCount: 0,
+        downgradedItemIds: ['chk-1', 'ghost-downgraded'],
+        durationMs: 2,
+        clashRuleCount: 4,
+      },
+      source: 'live',
+      projectType: 'website',
+      readinessScore: 25,
+      exportedAt: '2026-12-29T12:00:00.000Z',
+    });
+
+    assertNoDanglingIds(exported);
+    expect(exported.spans[0].linkedItemIds).toEqual(['fld-1']);
+    expect(exported.fields[0].spanIds).toEqual(['sp-1']);
+    expect(exported.checklist[0].spanIds).toEqual([]);
+    expect(exported.ambiguousItems[0].spanId).toBeNull();
+    expect(exported.conflicts[0].rawClaims[0].spanId).toBeNull();
+    expect(exported.questions[0].linkedGapIds).toEqual(['miss-1']);
+    expect(exported.questions[0].selectedOptionId).toBeNull();
+    expect(exported.verificationMeta.downgradedItemIds).toEqual(['chk-1']);
+    expect(exported.openQuestionIds).toEqual(['q-1']);
+  });
+
+  it('excludes needs_review, ai_suggestion, and tbc items from confirmedFieldIds', () => {
+    const hw = getSampleById('hinglish-whatsapp')!;
+    const exported = serializeBriefExport({
+      analysis: hw.response.analysis,
+      verificationMeta: hw.response.verificationMeta,
+      source: hw.response.source,
+      projectType: hw.response.analysis.detectedProjectType,
+      readinessScore: computeReadiness(hw.response.analysis).score,
+    });
+
+    // hw-chk-stock (ai_suggestion / tbc) and hw-chk-ig (needs_review) are unresolved
+    expect(exported.unresolvedItemIds).toContain('hw-chk-stock');
+    expect(exported.unresolvedItemIds).toContain('hw-chk-ig');
+    expect(exported.unresolvedItemIds).toContain('hw-miss-budget');
+    expect(exported.confirmedFieldIds).not.toContain('hw-chk-stock');
+    expect(exported.confirmedFieldIds).not.toContain('hw-chk-ig');
+    expect(exported.confirmedFieldIds).toContain('hw-fld-goal');
+  });
+
+  it('handles empty / non-project briefs validly', () => {
+    const exported = serializeBriefExport({
+      analysis: {
+        isProjectRequest: false,
+        detectedProjectType: null,
+        spans: [],
+        ambiguousItems: [],
+        missingItems: [],
+        fields: [],
+        checklist: [],
+        questions: [],
+        conflicts: [],
+      },
+      verificationMeta: {
+        totalSpans: 0,
+        exactCount: 0,
+        normalizedCount: 0,
+        unverifiedCount: 0,
+        downgradedItemIds: [],
+        durationMs: 0,
+        clashRuleCount: 4,
+      },
+      source: 'live',
+      projectType: null,
+      readinessScore: 0,
+    });
+
+    expect(exported.isProjectRequest).toBe(false);
+    expect(exported.readinessScore).toBe(0);
+    expect(exported.confirmedFieldIds).toEqual([]);
+    expect(exported.unresolvedItemIds).toEqual([]);
+    expect(exported.openQuestionIds).toEqual([]);
+  });
+});

@@ -300,6 +300,42 @@ export const AnalyzeResponseSchema = z.object({
 });
 export type AnalyzeResponse = z.infer<typeof AnalyzeResponseSchema>;
 
+export const ApiErrorCodeSchema = z.enum([
+  'invalid_request',
+  'rate_limited',
+  'provider_unavailable',
+  'timeout',
+  'bad_output',
+]);
+export type ApiErrorCode = z.infer<typeof ApiErrorCodeSchema>;
+
+export const ApiErrorSchema = z.object({
+  error: z.string().min(1),
+  code: ApiErrorCodeSchema,
+  retryable: z.boolean(),
+  phase: z.enum(['phase_a', 'phase_b']).nullable(),
+});
+export type ApiError = z.infer<typeof ApiErrorSchema>;
+
+// Strictly forbids `rawText` and `spans` so Phase B retry enforces zero raw chat exposure.
+export const QuestionsRequestSchema = z
+  .object({
+    projectType: ProjectTypeSchema.nullable(),
+    fields: z.array(BriefFieldSchema),
+    checklist: z.array(ChecklistItemSchema),
+    missingItems: z.array(MissingItemSchema),
+    ambiguousItems: z.array(AmbiguousItemSchema),
+    conflicts: z.array(ConflictItemSchema),
+  })
+  .strict();
+export type QuestionsRequest = z.infer<typeof QuestionsRequestSchema>;
+
+export const QuestionsResponseSchema = z.object({
+  questions: z.array(ClarifyingQuestionSchema),
+  phaseBStatus: PhaseBStatusSchema,
+});
+export type QuestionsResponse = z.infer<typeof QuestionsResponseSchema>;
+
 export const BriefExportSchema = z.object({
   schemaVersion: z.literal('1.0'),
   exportedAt: z.string().min(1),
