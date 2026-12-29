@@ -14,9 +14,9 @@ export function NonProjectState({
   onSelectSample,
 }: NonProjectStateProps) {
   return (
-    <section
+    <main
       aria-labelledby="non-project-heading"
-      className="mx-auto max-w-4xl px-4 py-10 sm:px-6"
+      className="mx-auto w-full max-w-4xl flex-1 px-4 py-10 sm:px-6"
     >
       <div className="rounded-xl border border-line bg-surface p-6 text-center">
         <div className="mx-auto flex h-11 w-11 items-center justify-center rounded-full border border-line bg-surface-muted text-ink-muted">
@@ -75,14 +75,17 @@ export function NonProjectState({
                   {sample.description}
                 </p>
               </div>
-              <span className="mt-3 inline-flex items-center gap-1 text-xs font-medium text-ink group-hover:underline">
-                <span>Open sample</span>
-                <ArrowRight size={13} weight="bold" aria-hidden="true" />
-              </span>
+              <div className="mt-3 flex flex-wrap items-center justify-between gap-2 border-t border-line pt-3">
+                <StatusBadge variant="demo_fallback" size="sm" />
+                <span className="inline-flex items-center gap-1 text-xs font-medium text-ink group-hover:underline">
+                  <span>Open sample</span>
+                  <ArrowRight size={13} weight="bold" aria-hidden="true" />
+                </span>
+              </div>
             </button>
           ))}
         </div>
       </div>
-    </section>
+    </main>
   );
 }

@@ -8,7 +8,7 @@ import {
   ShieldCheck,
   WarningCircle,
 } from '@phosphor-icons/react';
-import { useMemo, type ReactNode } from 'react';
+import { useMemo, useRef, type KeyboardEvent, type ReactNode } from 'react';
 import { StatusBadge } from '@/components/ui/StatusBadge';
 import {
   BADGE_VARIANTS,
@@ -74,6 +74,31 @@ export function LandingView({
   const isNearCap = !isOverCap && charCount >= Math.floor(MAX_BRIEF_CHARS * 0.85);
   const canSubmit = trimmedLen > 0 && !isOverCap;
   const maxCharsLabel = MAX_BRIEF_CHARS.toLocaleString('en-US');
+  const radioOptions: ReadonlyArray<ProjectType | null> = [
+    null,
+    ...PROJECT_TYPES,
+  ];
+  const radioRefs = useRef<Array<HTMLButtonElement | null>>([]);
+
+  function handleRadioKeyDown(
+    event: KeyboardEvent<HTMLButtonElement>,
+    index: number,
+  ) {
+    let nextIndex: number | null = null;
+    if (event.key === 'ArrowRight' || event.key === 'ArrowDown') {
+      nextIndex = (index + 1) % radioOptions.length;
+    } else if (event.key === 'ArrowLeft' || event.key === 'ArrowUp') {
+      nextIndex = (index - 1 + radioOptions.length) % radioOptions.length;
+    } else if (event.key === 'Home') {
+      nextIndex = 0;
+    } else if (event.key === 'End') {
+      nextIndex = radioOptions.length - 1;
+    }
+    if (nextIndex === null) return;
+    event.preventDefault();
+    onProjectTypeChange(radioOptions[nextIndex]);
+    radioRefs.current[nextIndex]?.focus();
+  }
 
   const piiPreviewCount = useMemo(() => {
     if (!piiEnabled || charCount === 0) return 0;
@@ -147,7 +172,7 @@ export function LandingView({
             </p>
           </div>
 
-          <div className="flex flex-wrap items-center gap-2">
+          <div className="flex min-h-6 flex-wrap items-center gap-2">
             {piiEnabled && piiPreviewCount > 0 ? (
               <span
                 role="status"
@@ -167,7 +192,7 @@ export function LandingView({
             ) : null}
 
             <span
-              className={`tabular-nums text-xs ${counterColorClass}`}
+              className={`min-w-[5.75rem] text-right tabular-nums text-xs ${counterColorClass}`}
               aria-live="polite"
             >
               {charCount.toLocaleString('en-US')} / {maxCharsLabel}
@@ -184,10 +209,10 @@ export function LandingView({
           aria-invalid={isOverCap}
           aria-describedby={isOverCap ? 'brief-cap-warning' : undefined}
           placeholder="Paste a WhatsApp thread, Hinglish voice-note transcript, email chain, or one-line project request…"
-          className={`mt-3 w-full resize-y rounded-lg border bg-surface-muted px-3 py-2.5 text-sm text-ink placeholder:text-ink-muted/80 focus:bg-surface focus:outline-none focus:ring-2 disabled:cursor-not-allowed disabled:opacity-60 ${
+          className={`mt-3 w-full resize-y rounded-lg border bg-surface-muted px-3 py-2.5 text-sm text-ink placeholder:text-ink-muted focus:bg-surface focus:outline-none focus:ring-2 disabled:cursor-not-allowed disabled:opacity-60 ${
             isOverCap
-              ? 'border-badge-clash-border focus:ring-badge-clash-border'
-              : 'border-line focus:border-accent focus:ring-accent/20'
+              ? 'border-badge-clash-border focus:ring-badge-clash-fg'
+              : 'border-line focus:border-accent focus:ring-accent'
           }`}
         />
 
@@ -226,35 +251,29 @@ export function LandingView({
               aria-labelledby="project-type-label"
               className="flex flex-wrap items-center gap-1.5"
             >
-              <button
-                type="button"
-                role="radio"
-                aria-checked={projectType === null}
-                onClick={() => onProjectTypeChange(null)}
-                className={`rounded-full border px-2.5 py-1 text-xs font-medium transition-colors focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent ${
-                  projectType === null
-                    ? 'border-accent bg-accent text-accent-fg'
-                    : 'border-line bg-surface-muted text-ink-muted hover:border-ink-muted hover:text-ink'
-                }`}
-              >
-                Auto-detect
-              </button>
-              {PROJECT_TYPES.map((type) => {
+              {radioOptions.map((type, idx) => {
                 const selected = projectType === type;
+                const label =
+                  type === null ? 'Auto-detect' : PROJECT_TYPE_LABELS[type];
                 return (
                   <button
-                    key={type}
+                    key={type ?? 'auto'}
+                    ref={(el) => {
+                      radioRefs.current[idx] = el;
+                    }}
                     type="button"
                     role="radio"
                     aria-checked={selected}
+                    tabIndex={selected ? 0 : -1}
                     onClick={() => onProjectTypeChange(type)}
+                    onKeyDown={(event) => handleRadioKeyDown(event, idx)}
                     className={`rounded-full border px-2.5 py-1 text-xs font-medium transition-colors focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent ${
                       selected
                         ? 'border-accent bg-accent text-accent-fg'
                         : 'border-line bg-surface-muted text-ink-muted hover:border-ink-muted hover:text-ink'
                     }`}
                   >
-                    {PROJECT_TYPE_LABELS[type]}
+                    {label}
                   </button>
                 );
               })}
@@ -324,13 +343,16 @@ export function LandingView({
               </div>
 
               <div className="mt-4 flex flex-wrap items-center justify-between gap-2 border-t border-line pt-3">
-                <span className="tabular-nums text-[11px] text-ink-muted">
-                  {sample.response.analysis.spans.length} spans ·{' '}
-                  {sample.response.analysis.missingItems.length} missing ·{' '}
-                  {sample.response.analysis.questions.length} questions
-                </span>
+                <div className="flex flex-wrap items-center gap-2">
+                  <StatusBadge variant="demo_fallback" size="sm" />
+                  <span className="tabular-nums text-[11px] text-ink-muted">
+                    {sample.response.analysis.spans.length} spans ·{' '}
+                    {sample.response.analysis.missingItems.length} missing ·{' '}
+                    {sample.response.analysis.questions.length} questions
+                  </span>
+                </div>
                 <span className="inline-flex items-center gap-1 text-xs font-medium text-ink group-hover:underline">
-                  <span>Open (Demo fallback)</span>
+                  <span>Open sample</span>
                   <ArrowRight size={13} weight="bold" aria-hidden="true" />
                 </span>
               </div>

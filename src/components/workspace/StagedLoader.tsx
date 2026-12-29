@@ -98,7 +98,7 @@ export function StagedLoader({
             <li
               key={id}
               aria-current={isActive ? 'step' : undefined}
-              className={`flex items-start gap-3 rounded-lg border px-3 py-2.5 transition-colors ${rowClasses}`}
+              className={`flex min-h-[3.75rem] items-start gap-3 rounded-lg border px-3 py-2.5 transition-colors ${rowClasses}`}
             >
               <span className="mt-0.5 shrink-0">
                 {isComplete ? (
@@ -113,7 +113,7 @@ export function StagedLoader({
                     size={18}
                     weight="duotone"
                     aria-hidden="true"
-                    className="animate-pulse text-ink"
+                    className="animate-pulse text-ink motion-reduce:animate-none"
                   />
                 ) : (
                   <CircleDashed
@@ -128,7 +128,7 @@ export function StagedLoader({
               <div className="min-w-0 flex-1">
                 <div className="flex items-center justify-between gap-2">
                   <span className="text-xs font-semibold">{label}</span>
-                  <span className="text-[11px] font-medium text-ink-muted">
+                  <span className="min-w-[4.5rem] shrink-0 text-right text-[11px] font-medium text-ink-muted">
                     {isComplete ? 'Done' : isActive ? 'In progress' : 'Pending'}
                   </span>
                 </div>

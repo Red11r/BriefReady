@@ -8,7 +8,7 @@ import {
   ListChecks,
   NotePencil,
 } from '@phosphor-icons/react';
-import { useRef, type KeyboardEvent } from 'react';
+import { useEffect, useRef, useState, type KeyboardEvent } from 'react';
 import { BriefPane } from '@/components/brief-pane/BriefPane';
 import { QuestionsPane } from '@/components/questions-pane/QuestionsPane';
 import { SourcePane } from '@/components/source-pane/SourcePane';
@@ -79,6 +79,15 @@ export function WorkspaceShell({
   const isSampleFallback = source === 'sample-cache';
   const isManualFallback = source === 'fallback';
   const tabRefs = useRef<Partial<Record<WorkspacePaneId, HTMLButtonElement | null>>>({});
+  const [isDesktop, setIsDesktop] = useState(false);
+
+  useEffect(() => {
+    const mq = window.matchMedia('(min-width: 1024px)');
+    const sync = () => setIsDesktop(mq.matches);
+    sync();
+    mq.addEventListener('change', sync);
+    return () => mq.removeEventListener('change', sync);
+  }, []);
 
   const tabs: ReadonlyArray<{
     id: WorkspacePaneId;
@@ -128,9 +137,9 @@ export function WorkspaceShell({
   }
 
   return (
-    <div className="flex flex-1 flex-col">
+    <div className="flex min-h-0 flex-1 flex-col">
       {/* Compact workspace sub-bar */}
-      <div className="border-b border-line bg-surface">
+      <div className="shrink-0 border-b border-line bg-surface">
         <div className="mx-auto flex max-w-[1440px] flex-wrap items-center justify-between gap-2.5 px-4 py-2 sm:px-6">
           <div className="flex flex-wrap items-center gap-2">
             <label
@@ -164,17 +173,15 @@ export function WorkspaceShell({
             </select>
 
             {isSampleFallback && (
-              <>
-                <StatusBadge variant="demo_fallback" size="sm" />
-                <button
-                  type="button"
-                  onClick={onRerunLive}
-                  className="inline-flex items-center gap-1 rounded-md border border-line bg-surface px-2 py-1 text-[11px] font-medium text-ink transition-colors hover:bg-surface-muted focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent"
-                >
-                  <ArrowClockwise size={12} weight="bold" aria-hidden="true" />
-                  <span>Re-run live</span>
-                </button>
-              </>
+              <button
+                type="button"
+                onClick={onRerunLive}
+                title="Re-run this cached Demo fallback sample live through the API"
+                className="inline-flex items-center gap-1 rounded-md border border-line bg-surface px-2 py-1 text-[11px] font-medium text-ink transition-colors hover:bg-surface-muted focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent"
+              >
+                <ArrowClockwise size={12} weight="bold" aria-hidden="true" />
+                <span>Re-run live</span>
+              </button>
             )}
 
             {isManualFallback && (
@@ -222,7 +229,7 @@ export function WorkspaceShell({
                 tabIndex={isSelected ? 0 : -1}
                 onClick={() => onChangePane(id)}
                 onKeyDown={(event) => handleTabKeyDown(event, idx)}
-                className={`inline-flex items-center justify-center gap-1.5 border-b-2 px-2 py-2.5 text-xs font-medium transition-colors focus-visible:outline-2 focus-visible:outline-offset-[-2px] focus-visible:outline-accent ${
+                className={`inline-flex min-w-0 items-center justify-center gap-1.5 whitespace-nowrap border-b-2 px-1.5 py-2.5 text-xs font-medium transition-colors focus-visible:outline-2 focus-visible:outline-offset-[-2px] focus-visible:outline-accent sm:px-2 ${
                   isSelected
                     ? 'border-accent text-ink'
                     : 'border-transparent text-ink-muted hover:text-ink'
@@ -243,13 +250,13 @@ export function WorkspaceShell({
         </div>
       </div>
 
-      {/* 3-pane desktop workspace */}
-      <main className="mx-auto grid w-full max-w-[1440px] flex-1 gap-4 p-4 sm:p-6 lg:grid-cols-3">
+      {/* 3-pane desktop workspace (independent pane scroll on lg+) */}
+      <main className="mx-auto grid min-h-0 w-full max-w-[1440px] flex-1 gap-4 p-4 sm:p-6 lg:grid-cols-3 lg:grid-rows-[minmax(0,1fr)] lg:overflow-hidden lg:py-4">
         <section
           id="pane-source"
-          role="tabpanel"
-          aria-labelledby="heading-source"
-          className={`min-w-0 ${
+          role={isDesktop ? undefined : 'tabpanel'}
+          aria-labelledby={isDesktop ? 'heading-source' : 'tab-source'}
+          className={`min-w-0 lg:min-h-0 lg:overflow-y-auto lg:overscroll-contain lg:p-1 ${
             activePane === 'source' ? 'block' : 'hidden lg:block'
           }`}
         >
@@ -267,9 +274,9 @@ export function WorkspaceShell({
 
         <section
           id="pane-brief"
-          role="tabpanel"
-          aria-labelledby="heading-brief"
-          className={`min-w-0 ${
+          role={isDesktop ? undefined : 'tabpanel'}
+          aria-labelledby={isDesktop ? 'heading-brief' : 'tab-brief'}
+          className={`min-w-0 lg:min-h-0 lg:overflow-y-auto lg:overscroll-contain lg:p-1 ${
             activePane === 'brief' ? 'block' : 'hidden lg:block'
           }`}
         >
@@ -285,9 +292,9 @@ export function WorkspaceShell({
 
         <section
           id="pane-questions"
-          role="tabpanel"
-          aria-labelledby="heading-questions"
-          className={`min-w-0 ${
+          role={isDesktop ? undefined : 'tabpanel'}
+          aria-labelledby={isDesktop ? 'heading-questions' : 'tab-questions'}
+          className={`min-w-0 lg:min-h-0 lg:overflow-y-auto lg:overscroll-contain lg:p-1 ${
             activePane === 'questions' ? 'block' : 'hidden lg:block'
           }`}
         >

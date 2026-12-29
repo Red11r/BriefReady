@@ -43,14 +43,28 @@ export function AppHeader({
   demoFallback = false,
 }: AppHeaderProps) {
   const [legendOpen, setLegendOpen] = useState(false);
+  const [mobilePopoverTop, setMobilePopoverTop] = useState<number | null>(null);
   const legendRef = useRef<HTMLDivElement | null>(null);
+  const legendTriggerRef = useRef<HTMLButtonElement | null>(null);
 
   useEffect(() => {
     if (!legendOpen) return;
 
+    function updatePopoverTop() {
+      if (window.innerWidth >= 640) {
+        setMobilePopoverTop(null);
+        return;
+      }
+      const rect = legendTriggerRef.current?.getBoundingClientRect();
+      if (rect) {
+        setMobilePopoverTop(Math.round(rect.bottom + 8));
+      }
+    }
+
     function handleKeyDown(event: KeyboardEvent) {
       if (event.key === 'Escape') {
         setLegendOpen(false);
+        legendTriggerRef.current?.focus();
       }
     }
 
@@ -63,9 +77,14 @@ export function AppHeader({
       }
     }
 
+    updatePopoverTop();
+    window.addEventListener('resize', updatePopoverTop);
+    window.addEventListener('scroll', updatePopoverTop, { passive: true });
     document.addEventListener('keydown', handleKeyDown);
     document.addEventListener('mousedown', handlePointerDown);
     return () => {
+      window.removeEventListener('resize', updatePopoverTop);
+      window.removeEventListener('scroll', updatePopoverTop);
       document.removeEventListener('keydown', handleKeyDown);
       document.removeEventListener('mousedown', handlePointerDown);
     };
@@ -75,10 +94,10 @@ export function AppHeader({
     maskedCount === 1 ? '1 item masked' : `${maskedCount} items masked`;
 
   return (
-    <header className="sticky top-0 z-30 border-b border-line bg-surface/95 backdrop-blur-sm">
-      <div className="mx-auto flex w-full max-w-[1440px] flex-wrap items-center justify-between gap-2 px-4 py-2.5 sm:px-6">
-        {/* Left: Back, Brand, optional subtitle / fallback badge */}
-        <div className="flex min-w-0 items-center gap-2.5">
+    <header className="sticky top-0 z-30 shrink-0 border-b border-line bg-surface/95 backdrop-blur-sm">
+      <div className="mx-auto flex min-h-[3.25rem] w-full max-w-[1440px] flex-wrap items-center justify-between gap-2 px-4 py-2.5 sm:px-6">
+        {/* Left: Back, Brand, optional subtitle / fallback badge / live masked count */}
+        <div className="flex min-w-0 flex-wrap items-center gap-2.5">
           {showBack && onBack && (
             <button
               type="button"
@@ -110,6 +129,18 @@ export function AppHeader({
           </div>
 
           {demoFallback && <StatusBadge variant="demo_fallback" size="sm" />}
+
+          {/* Live masked count pill sits at the end of the left cluster so right-side controls never shift */}
+          {maskedCount > 0 && (
+            <span
+              className="inline-flex shrink-0 items-center gap-1 whitespace-nowrap rounded-full border border-badge-override-border bg-badge-override-bg px-2.5 py-0.5 text-[11px] font-medium tabular-nums text-badge-override-fg"
+              role="status"
+              aria-live="polite"
+            >
+              <EyeSlash size={12} weight="bold" aria-hidden="true" />
+              <span>{maskedLabel}</span>
+            </span>
+          )}
         </div>
 
         {/* Right: Privacy controls, legend, disclosure, clear session */}
@@ -161,25 +192,13 @@ export function AppHeader({
             <span>Mask URLs</span>
           </button>
 
-          {/* Live masked count pill */}
-          {maskedCount > 0 && (
-            <span
-              className="inline-flex items-center gap-1 rounded-full border border-badge-override-border bg-badge-override-bg px-2.5 py-1 text-[11px] font-medium tabular-nums text-badge-override-fg"
-              role="status"
-              aria-live="polite"
-            >
-              <EyeSlash size={12} weight="bold" aria-hidden="true" />
-              <span>{maskedLabel}</span>
-            </span>
-          )}
-
           {/* Badge Legend popover */}
           <div ref={legendRef} className="relative">
             <button
+              ref={legendTriggerRef}
               type="button"
               aria-expanded={legendOpen}
               aria-controls={legendOpen ? 'badge-legend-popover' : undefined}
-              aria-haspopup="true"
               onClick={() => setLegendOpen((prev) => !prev)}
               className="inline-flex items-center gap-1 rounded-lg border border-line bg-surface px-2.5 py-1.5 text-xs font-medium text-ink transition-colors hover:bg-surface-muted focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent"
             >
@@ -197,7 +216,12 @@ export function AppHeader({
                 id="badge-legend-popover"
                 role="region"
                 aria-label="Status badge legend"
-                className="fixed inset-x-3 top-14 z-40 rounded-xl border border-line bg-surface-elevated p-3.5 shadow-lg sm:absolute sm:inset-x-auto sm:right-0 sm:top-full sm:mt-2 sm:w-80"
+                style={
+                  mobilePopoverTop !== null
+                    ? { top: `${mobilePopoverTop}px` }
+                    : undefined
+                }
+                className="fixed inset-x-3 top-14 z-40 max-h-[calc(100dvh-6rem)] overflow-y-auto overscroll-contain rounded-xl border border-line bg-surface-elevated p-3.5 shadow-lg sm:absolute sm:inset-x-auto sm:right-0 sm:top-full sm:mt-2 sm:w-80 sm:max-h-[calc(100dvh-5rem)]"
               >
                 <p className="mb-2.5 text-[11px] font-semibold uppercase tracking-wide text-ink-muted">
                   Status &amp; Provenance Badges

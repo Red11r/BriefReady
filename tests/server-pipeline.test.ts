@@ -26,7 +26,7 @@ function makeTestEnv(overrides: Partial<ServerEnv> = {}): ServerEnv {
     geminiApiKey: 'test-gemini-secret-key',
     overflowChars: OVERFLOW_CHARS_DEFAULT,
     groqPrimaryModel: 'openai/gpt-oss-120b',
-    groqFallbackModel: 'qwen/qwen3.8-27b',
+    groqFallbackModel: 'openai/gpt-oss-20b',
     adaptionPhaseAModel: 'qwen4-35b-a3b',
     adaptionPhaseAFallbackModel: 'deepseek-v4.1-flash-1017',
     adaptionPhaseBModel: 'qwen4-35b-a3b',
@@ -327,7 +327,7 @@ describe('runAnalyzePipeline', () => {
     expect(response.verificationMeta.clashRuleCount).toBe(4);
   });
 
-  it('fast rotates to Groq fallback (qwen/qwen3.8-27b) on primary 429', async () => {
+  it('fast rotates to Groq fallback (openai/gpt-oss-20b) on primary 429', async () => {
     const callGroqPhaseA = vi
       .fn()
       .mockRejectedValueOnce(
@@ -354,8 +354,8 @@ describe('runAnalyzePipeline', () => {
     expect(response.source).toBe('live');
     expect(callGroqPhaseA).toHaveBeenCalledTimes(2);
     expect(callGroqPhaseA.mock.calls[0][0].model).toBe('openai/gpt-oss-120b');
-    expect(callGroqPhaseA.mock.calls[1][0].model).toBe('qwen/qwen3.8-27b');
-    expect(callGroqPhaseA.mock.calls[1][0].reasoningEffort).toBe('none');
+    expect(callGroqPhaseA.mock.calls[1][0].model).toBe('openai/gpt-oss-20b');
+    expect(callGroqPhaseA.mock.calls[1][0].reasoningEffort).toBe('low');
   });
 
   it('does NOT retry Groq primary on timeout; rotates directly to fallback', async () => {
@@ -386,7 +386,7 @@ describe('runAnalyzePipeline', () => {
       (c) => c[0].model === 'openai/gpt-oss-120b',
     );
     const fallbackCalls = callGroqPhaseA.mock.calls.filter(
-      (c) => c[0].model === 'qwen/qwen3.8-27b',
+      (c) => c[0].model === 'openai/gpt-oss-20b',
     );
     expect(primaryCalls).toHaveLength(1);
     expect(fallbackCalls).toHaveLength(1);
@@ -657,7 +657,7 @@ describe('runAnalyzePipeline', () => {
 
     expect(callGroqPhaseA).toHaveBeenCalledTimes(2);
     expect(callGroqPhaseA.mock.calls[0]?.[0].model).toBe('openai/gpt-oss-120b');
-    expect(callGroqPhaseA.mock.calls[1]?.[0].model).toBe('qwen/qwen3.8-27b');
+    expect(callGroqPhaseA.mock.calls[1]?.[0].model).toBe('openai/gpt-oss-20b');
     expect(response.analysis.fields).toHaveLength(1);
     expect(response.phaseBStatus).toBe('ok');
   });
@@ -862,7 +862,7 @@ describe('runAnalyzePipeline', () => {
       'groq:openai/gpt-oss-120b',
       'adaption:qwen4-35b-a3b',
       'adaption:deepseek-v4.1-flash-1017',
-      'groq:qwen/qwen3.8-27b',
+      'groq:openai/gpt-oss-20b',
       'gemini',
     ]);
     // Primary capped at 9s, intermediates capped at remaining/2 (6.5s), final gets full 13s

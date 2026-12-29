@@ -22,8 +22,9 @@ import {
 } from './llm-shared';
 
 const GROQ_BASE_URL = 'https://api.groq.com/openai/v1';
-// Stay under Groq's 1,000 OTPM cap on `qwen/qwen3.8-27b` fallback requests.
-const GROQ_QWEN_MAX_COMPLETION_TOKENS = 950;
+// `qwen/qwen3.8-27b` on Groq free tier enforces 1,000 OTPM, yet Phase A on short
+// Hinglish briefs needs ~960–1,180 tokens; 1,200 avoids guaranteed truncation / HTTP 400.
+const GROQ_QWEN_MAX_COMPLETION_TOKENS = 1200;
 const GROQ_PHASE_B_MAX_COMPLETION_TOKENS = 900;
 
 export type GroqReasoningEffort = 'low' | 'none';

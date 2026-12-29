@@ -69,7 +69,7 @@ export function AiDisclosureModal({ open, onClose }: AiDisclosureModalProps) {
         </div>
 
         {/* Scrollable content */}
-        <div className="space-y-4 overflow-y-auto px-5 py-4 text-sm leading-relaxed text-ink">
+        <div className="space-y-4 overflow-y-auto overscroll-contain break-words px-5 py-4 text-sm leading-relaxed text-ink">
           {/* Section 1: Deterministic code */}
           <section className="rounded-xl border border-line bg-surface-muted/60 p-4">
             <div className="mb-2 flex items-center gap-2">
@@ -138,7 +138,7 @@ export function AiDisclosureModal({ open, onClose }: AiDisclosureModalProps) {
                   </code>{' '}
                   &rarr; Groq fallback{' '}
                   <code className="rounded bg-surface px-1 py-0.5 font-mono text-[11px] text-ink">
-                    qwen/qwen3.8-27b
+                    openai/gpt-oss-20b
                   </code>{' '}
                   &rarr; Gemini{' '}
                   <code className="rounded bg-surface px-1 py-0.5 font-mono text-[11px] text-ink">
@@ -177,7 +177,7 @@ export function AiDisclosureModal({ open, onClose }: AiDisclosureModalProps) {
                   </code>{' '}
                   or Groq{' '}
                   <code className="rounded bg-surface px-1 py-0.5 font-mono text-[11px] text-ink">
-                    qwen/qwen3.8-27b
+                    openai/gpt-oss-20b
                   </code>
                   ). Receives{' '}
                   <strong className="font-medium text-ink">

@@ -243,7 +243,11 @@ export function QuestionsPane({
                     size={13}
                     weight="bold"
                     aria-hidden="true"
-                    className={isRetryingQuestions ? 'animate-spin' : ''}
+                    className={
+                      isRetryingQuestions
+                        ? 'animate-spin motion-reduce:animate-none'
+                        : ''
+                    }
                   />
                   <span>
                     {isRetryingQuestions ? 'Retrying…' : 'Retry questions'}
@@ -272,7 +276,7 @@ export function QuestionsPane({
                   data-question-id={question.id}
                   className={`rounded-lg border p-3 transition-colors ${
                     isActive
-                      ? 'border-accent bg-surface-elevated ring-2 ring-accent/20'
+                      ? 'border-accent bg-surface-elevated ring-2 ring-accent'
                       : 'border-line bg-surface-muted'
                   }`}
                 >
@@ -284,6 +288,7 @@ export function QuestionsPane({
                     <div className="min-w-0 flex-1">
                       <button
                         type="button"
+                        aria-pressed={isActive}
                         onClick={() =>
                           onSelectItem(
                             isActive
@@ -366,10 +371,10 @@ export function QuestionsPane({
                               )}
                             </span>
                             <div className="min-w-0 flex-1">
-                              <span className="block text-xs font-medium text-ink">
+                              <span className="block break-words text-xs font-medium text-ink">
                                 {option.text}
                               </span>
-                              <span className="mt-0.5 block text-[11px] text-ink-muted">
+                              <span className="mt-0.5 block break-words text-[11px] text-ink-muted">
                                 Impact: {option.impact}
                               </span>
                             </div>
@@ -445,10 +450,18 @@ export function QuestionsPane({
               : 'Open questions only — resolved choices omitted'}
           </span>
 
+          <span className="sr-only" aria-live="polite">
+            {copyFeedback === 'copied'
+              ? 'Follow-up message copied to clipboard'
+              : copyFeedback === 'error'
+                ? 'Could not copy follow-up message to clipboard'
+                : ''}
+          </span>
+
           <button
             type="button"
             onClick={handleCopyMessage}
-            className="inline-flex items-center gap-1.5 rounded-lg bg-accent px-3 py-1.5 text-xs font-medium text-accent-fg transition-opacity hover:opacity-90 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent"
+            className="inline-flex min-w-[7.5rem] items-center justify-center gap-1.5 rounded-lg bg-accent px-3 py-1.5 text-xs font-medium text-accent-fg transition-opacity hover:opacity-90 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent"
           >
             {copyFeedback === 'copied' ? (
               <>

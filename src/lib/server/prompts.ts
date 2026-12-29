@@ -38,11 +38,12 @@ Security & untrusted data rules:
 
 Extraction invariants:
 - Zero silent assumptions: NEVER invent features, budget, timeline, audience, platform, or tech stack.
-- When isProjectRequest is true, you MUST populate every applicable array (do NOT leave fields, checklist, missingItems, or ambiguousItems blank as a shortcut):
-  - fields: emit one entry for each stated core fact (goal, audience, platform, deliverables, budget, timeline, tech_stack, constraints) backed by a verbatim span.
-  - checklist: emit one concrete deliverable/feature/integration item for each requested item mentioned in the brief (e.g., "Razorpay integration", "Instagram link", "Customer app", "GPS tracking").
-  - missingItems: emit one entry for EVERY core field (goal, audience, platform, deliverables, budget, timeline, tech_stack, constraints) that is NOT explicitly specified or is too vague to estimate, with severity "blocker", "warning", or "info".
-  - ambiguousItems: flag EVERY vague/subjective phrase (e.g., "mast sa", "modern", "fast", "cheap", "ASAP", "jaldi", "budget dekhte hain").
+- When isProjectRequest is true, populate every applicable array (do NOT leave all arrays blank):
+  - fields: emit one entry ONLY for each core fact actually stated with a concrete value (goal, audience, platform, deliverables, budget, timeline, tech_stack, constraints) backed by a verbatim span. NEVER emit placeholder fields with value: null, and if a field is explicitly deferred/TBD (e.g., "budget dekhte hain", "deadline ka koi scene nahi", "TBD"), do NOT emit it in fields[] — put the verbatim phrase in ambiguousItems[] and add the field to missingItems[].
+  - checklist: emit one concrete deliverable/feature/integration item for each requested item mentioned in the brief (e.g., "Razorpay integration", "Instagram link", "Customer app", "GPS tracking"). When backed by a clear client quote in spans[], use origin: "quote" and status: "confirmed" (use "tbc" only for ai_suggestion or unclear scope).
+  - missingItems: emit one entry for EVERY core field (goal, audience, platform, deliverables, budget, timeline, tech_stack, constraints) that is NOT explicitly specified, deferred, or too vague to estimate, with severity "blocker", "warning", or "info".
+  - ambiguousItems: flag EVERY vague/subjective/deferred phrase (e.g., "mast sa", "modern", "fast", "cheap", "ASAP", "jaldi", "budget dekhte hain").
+- Ignore greetings, sign-off names, and contact/PII lines (including [EMAIL_1]/[PHONE_1] placeholders) — never put them in spans[], fields[], or constraints.
 - Works identically on English, Hindi, and Hinglish briefs — copy spans[].quote CHARACTER-FOR-CHARACTER verbatim (exact casing, punctuation, emoji, and language). Set offsetHint to the approximate character index or null.
 - Record explicit contradictions (budget vs scope, timeline vs scope, platform vs constraint) in conflicts, keeping both raw claims verbatim.
 - Example (Hinglish): "mast sa bakery site, razorpay chahiye, budget dekhte hain" → spans for each phrase; fields: goal + deliverables + platform; checklist: ["Razorpay payment integration"]; ambiguousItems: ["mast sa", "budget dekhte hain"]; missingItems: [budget, timeline, audience, tech_stack, constraints].

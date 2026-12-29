@@ -707,6 +707,17 @@ export default function HomePage() {
     ? getSampleById(state.activeSampleId)
     : undefined;
   const inWorkspace = state.analysis !== null && state.verificationMeta !== null;
+  const isWorkspaceScrollLocked =
+    inWorkspace && state.analysis!.isProjectRequest && !isAnalyzing;
+
+  // Lock document scroll at lg+ during active 3-pane workspace so only panes scroll
+  useEffect(() => {
+    const html = document.documentElement;
+    html.classList.toggle('workspace-scroll-lock', isWorkspaceScrollLocked);
+    return () => {
+      html.classList.remove('workspace-scroll-lock');
+    };
+  }, [isWorkspaceScrollLocked]);
   const headerMaskedCount = inWorkspace
     ? state.piiEntries.length
     : draftMaskCount;
@@ -737,7 +748,11 @@ export default function HomePage() {
   ) : null;
 
   return (
-    <div className="flex min-h-screen flex-col bg-surface-muted text-ink">
+    <div
+      className={`flex min-h-screen flex-col bg-surface-muted text-ink ${
+        isWorkspaceScrollLocked ? 'lg:h-dvh lg:min-h-0 lg:overflow-hidden' : ''
+      }`.trim()}
+    >
       <AppHeader
         subtitle={headerSubtitle}
         showBack={inWorkspace}

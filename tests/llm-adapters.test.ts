@@ -448,7 +448,7 @@ describe('llm-groq', () => {
       apiKey: 'test-key',
     });
     expect(openAiCreateMock.mock.calls[1]?.[0].reasoning_effort).toBe('none');
-    expect(openAiCreateMock.mock.calls[1]?.[0].max_completion_tokens).toBe(950);
+    expect(openAiCreateMock.mock.calls[1]?.[0].max_completion_tokens).toBe(1200);
   });
 
   it('configures Phase B token caps for qwen vs gpt-oss and maps missing key & truncation', async () => {
@@ -522,7 +522,7 @@ describe('llm-gemini', () => {
     });
     expect(res).toEqual(SAMPLE_PHASE_B);
     expect(geminiCtorCalls[0]).toMatchObject({
-      httpOptions: { timeout: 5_000, retryOptions: { attempts: 1 } },
+      httpOptions: { timeout: 10_000, retryOptions: { attempts: 1 } },
     });
     expect(geminiGenerateMock.mock.calls[0]?.[0].config.thinkingConfig).toEqual({
       thinkingLevel: ThinkingLevel.MINIMAL,
@@ -619,7 +619,7 @@ describe('getServerEnv', () => {
     expect(env.geminiApiKey).toBeNull();
     expect(env.overflowChars).toBe(OVERFLOW_CHARS_DEFAULT);
     expect(env.groqPrimaryModel).toBe('openai/gpt-oss-120b');
-    expect(env.groqFallbackModel).toBe('qwen/qwen3.8-27b');
+    expect(env.groqFallbackModel).toBe('openai/gpt-oss-20b');
     expect(env.adaptionPhaseAModel).toBe('qwen4-35b-a3b');
     expect(env.adaptionPhaseAFallbackModel).toBe('deepseek-v4.1-flash-1017');
     expect(env.adaptionPhaseBModel).toBe('qwen4-35b-a3b');

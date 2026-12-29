@@ -56,3 +56,12 @@
     -moz-osx-font-smoothing: grayscale;
   }
 }
+
+@media (min-width: 1024px) {
+  html.workspace-scroll-lock,
+  html.workspace-scroll-lock body {
+    height: 100dvh;
+    min-height: 0;
+    overflow: hidden;
+  }
+}

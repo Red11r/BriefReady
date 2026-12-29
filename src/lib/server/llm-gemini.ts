@@ -22,6 +22,9 @@ import {
 } from './llm-shared';
 
 const GEMINI_MAX_OUTPUT_TOKENS = 4096;
+// Gemini API rejects `X-Server-Timeout` deadlines below 10s with HTTP 400;
+// client-side `abortSignal` below still enforces the caller's exact `timeoutMs`.
+const GEMINI_MIN_SERVER_DEADLINE_MS = 10_000;
 
 export interface GeminiPhaseInput {
   systemPrompt: string;
@@ -96,10 +99,11 @@ async function runGeminiStructured<T>(options: {
   }
 
   const safeTimeoutMs = Math.max(1, Math.floor(options.timeoutMs));
+  const serverDeadlineMs = Math.max(GEMINI_MIN_SERVER_DEADLINE_MS, safeTimeoutMs);
   const ai = new GoogleGenAI({
     apiKey,
     httpOptions: {
-      timeout: safeTimeoutMs,
+      timeout: serverDeadlineMs,
       retryOptions: { attempts: 1 },
     },
   });

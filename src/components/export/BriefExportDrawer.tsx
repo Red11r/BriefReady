@@ -44,6 +44,8 @@ export function BriefExportDrawer({
       dialog.showModal();
     } else if (!open && dialog.open) {
       dialog.close();
+      setCopied(false);
+      setCopyError(false);
     }
   }, [open]);
 
@@ -204,7 +206,7 @@ export function BriefExportDrawer({
               <button
                 type="button"
                 onClick={handleCopy}
-                className="inline-flex items-center gap-1.5 rounded-lg border border-line bg-surface px-3 py-1.5 text-xs font-medium text-ink transition-colors hover:bg-surface-muted focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent"
+                className="inline-flex min-w-[6.75rem] items-center justify-center gap-1.5 rounded-lg border border-line bg-surface px-3 py-1.5 text-xs font-medium text-ink transition-colors hover:bg-surface-muted focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent"
               >
                 {copied ? (
                   <>
@@ -233,6 +235,10 @@ export function BriefExportDrawer({
                 <span>Download brief.json</span>
               </button>
 
+              <span className="sr-only" aria-live="polite">
+                {copied ? 'JSON export copied to clipboard' : ''}
+              </span>
+
               {copyError && (
                 <span className="text-xs text-badge-clash-fg" role="alert">
                   Clipboard blocked — use Download instead.
@@ -243,7 +249,7 @@ export function BriefExportDrawer({
         )}
 
         {/* JSON Preview */}
-        <div className="min-h-0 flex-1 overflow-auto bg-surface-muted/30 p-4 sm:p-5">
+        <div className="min-h-0 flex-1 overflow-auto overscroll-contain bg-surface-muted/30 p-4 sm:p-5">
           {exportData ? (
             <pre
               tabIndex={0}

@@ -26,7 +26,7 @@
 | `GEMINI_API_KEY` | *(blank)* | Optional Phase A overflow/outage + Phase B backup |
 | `OVERFLOW_CHARS` | `8000` | Routes briefs `≥8,000` chars to overflow order |
 | `GROQ_PRIMARY_MODEL` | `openai/gpt-oss-120b` | `reasoning_effort: 'low'` |
-| `GROQ_FALLBACK_MODEL` | `qwen/qwen3.8-27b` | `reasoning_effort: 'none'` (`openai/gpt-oss-20b` env-swappable; auto `'low'` for `gpt-oss`) |
+| `GROQ_FALLBACK_MODEL` | `openai/gpt-oss-20b` | Auto `'low'` for `gpt-oss` (`qwen/qwen3.8-27b` env-swappable, `'none'`; note Groq 1,000 OTPM cap) |
 | `ADAPTION_PHASE_A_MODEL` | `qwen4-35b-a3b` | `reasoning_effort: 'none'`, `max_tokens: 4000` |
 | `ADAPTION_PHASE_A_FALLBACK_MODEL` | `deepseek-v4.1-flash-1017` | `reasoning_effort: 'none'`, `max_tokens: 4000` |
 | `ADAPTION_PHASE_B_MODEL` | `qwen4-35b-a3b` | `reasoning_effort: 'none'`, `max_tokens: 1800` |
@@ -88,5 +88,5 @@
 
 ## Decisions Status
 
-- **Resolved:** `8,000`-char overflow threshold & 3-provider routing; `GROQ_FALLBACK_MODEL=qwen/qwen3.8-27b` default (`gpt-oss-20b` env-swappable); 4 frozen sample fixtures in `src/lib/samples/`.
+- **Resolved:** `8,000`-char overflow threshold & 3-provider routing; `GROQ_FALLBACK_MODEL=openai/gpt-oss-20b` default (avoids Groq's 1,000 OTPM cap on `qwen/qwen3.8-27b`; env-swappable); 4 frozen sample fixtures in `src/lib/samples/`.
 - **Open:** Final visual contrast/layout polish across desktop and mobile before Round 2 PDF screenshots.

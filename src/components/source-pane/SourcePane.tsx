@@ -124,11 +124,11 @@ function buildMaskedDisplay(
 
 const HIGHLIGHT_CLASSES: Record<Exclude<RenderHighlight, 'none'>, string> = {
   verified:
-    'bg-badge-verified-bg text-badge-verified-fg border-b-2 border-badge-verified-border hover:brightness-95',
+    'bg-badge-verified-bg text-badge-verified-fg border-b-2 border-badge-verified-fg/65 hover:brightness-95',
   ambiguous:
-    'bg-badge-unverified-bg text-badge-unverified-fg border-b-2 border-badge-unverified-border hover:brightness-95',
+    'bg-badge-unverified-bg text-badge-unverified-fg border-b-2 border-dashed border-badge-unverified-fg/75 hover:brightness-95',
   clash:
-    'bg-badge-clash-bg text-badge-clash-fg border-b-2 border-badge-clash-border hover:brightness-95',
+    'bg-badge-clash-bg text-badge-clash-fg border-b-2 border-badge-clash-fg/85 hover:brightness-95',
 };
 
 const SEVERITY_CONFIG: Record<
@@ -248,7 +248,7 @@ export function SourcePane({
             type="button"
             aria-pressed={showMasked}
             onClick={() => onToggleShowMasked(!showMasked)}
-            className="inline-flex shrink-0 items-center gap-1.5 rounded-lg border border-line bg-surface-muted px-2.5 py-1.5 text-xs font-medium text-ink transition hover:bg-badge-fallback-bg focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent"
+            className="inline-flex min-w-[9.5rem] shrink-0 items-center justify-center gap-1.5 rounded-lg border border-line bg-surface-muted px-2.5 py-1.5 text-xs font-medium text-ink transition hover:bg-badge-fallback-bg focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent"
           >
             {showMasked ? (
               <EyeSlash size={14} weight="bold" aria-hidden="true" />
@@ -348,14 +348,15 @@ export function SourcePane({
                     data-item-id={span.id}
                     data-active-match={isActive ? 'true' : undefined}
                     onClick={() => onSelectItem(isActive ? null : targetId)}
+                    aria-pressed={isActive}
                     className={`w-full rounded-lg border border-badge-unverified-border bg-badge-unverified-bg p-2.5 text-left transition hover:brightness-95 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent ${
                       isActive ? 'ring-2 ring-accent' : ''
                     }`.trim()}
                   >
-                    <p className="text-xs font-medium text-badge-unverified-fg">
+                    <p className="break-words text-xs font-medium text-badge-unverified-fg">
                       &ldquo;{span.quote}&rdquo;
                     </p>
-                    <p className="mt-1 text-[11px] text-badge-unverified-fg/90">
+                    <p className="mt-1 text-[11px] text-badge-unverified-fg">
                       Could not be matched to the source text — excluded from
                       Readiness until confirmed.
                     </p>
@@ -392,6 +393,7 @@ export function SourcePane({
                     data-item-id={item.id}
                     data-active-match={isActive ? 'true' : undefined}
                     onClick={() => onSelectItem(isActive ? null : item.id)}
+                    aria-pressed={isActive}
                     className={`w-full rounded-lg border border-line bg-surface-muted p-2.5 text-left transition hover:bg-badge-unverified-bg/60 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent ${
                       isActive ? 'ring-2 ring-accent' : ''
                     }`.trim()}
@@ -443,6 +445,7 @@ export function SourcePane({
                     data-item-id={item.id}
                     data-active-match={isActive ? 'true' : undefined}
                     onClick={() => onSelectItem(isActive ? null : item.id)}
+                    aria-pressed={isActive}
                     className={`w-full rounded-lg border border-line bg-surface-muted p-2.5 text-left transition hover:border-ink-muted/40 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent ${
                       isActive ? 'ring-2 ring-accent' : ''
                     }`.trim()}

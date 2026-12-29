@@ -62,6 +62,8 @@ export function BriefPane({
   onConfirmItem,
 }: BriefPaneProps) {
   const paneRef = useRef<HTMLDivElement>(null);
+  const editButtonRefs = useRef<Record<string, HTMLButtonElement | null>>({});
+  const editTextareaRef = useRef<HTMLTextAreaElement | null>(null);
   const [editingFieldId, setEditingFieldId] = useState<string | null>(null);
   const [draftValue, setDraftValue] = useState('');
 
@@ -92,14 +94,24 @@ export function BriefPane({
     });
   }, [activeItemId]);
 
+  useEffect(() => {
+    if (editingFieldId) {
+      editTextareaRef.current?.focus();
+    }
+  }, [editingFieldId]);
+
   function startEditing(fieldId: string, currentValue: string | null) {
     setEditingFieldId(fieldId);
     setDraftValue(currentValue ?? '');
   }
 
   function cancelEditing() {
+    const prevId = editingFieldId;
     setEditingFieldId(null);
     setDraftValue('');
+    if (prevId) {
+      requestAnimationFrame(() => editButtonRefs.current[prevId]?.focus());
+    }
   }
 
   function saveEditing(fieldId: string) {
@@ -107,6 +119,7 @@ export function BriefPane({
     onEditField(fieldId, trimmed.length > 0 ? trimmed : null);
     setEditingFieldId(null);
     setDraftValue('');
+    requestAnimationFrame(() => editButtonRefs.current[fieldId]?.focus());
   }
 
   return (
@@ -130,7 +143,7 @@ export function BriefPane({
           </div>
           <div className="flex items-center gap-1.5 text-ink">
             <Gauge size={16} weight="bold" aria-hidden="true" className="text-ink-muted" />
-            <span className="text-lg font-bold leading-none tabular-nums">
+            <span className="min-w-[4ch] text-right text-lg font-bold leading-none tabular-nums">
               {readiness.score}%
             </span>
           </div>
@@ -140,12 +153,13 @@ export function BriefPane({
           role="progressbar"
           aria-label="Brief readiness score"
           aria-valuenow={readiness.score}
+          aria-valuetext={`${readiness.score}% ready`}
           aria-valuemin={0}
           aria-valuemax={100}
           className="h-2 w-full overflow-hidden rounded-full bg-surface-muted ring-1 ring-line"
         >
           <div
-            className={`h-full rounded-full transition-[width] duration-300 ${meterColorClass}`}
+            className={`h-full rounded-full transition-[width] duration-300 motion-reduce:transition-none ${meterColorClass}`}
             style={{ width: `${readiness.score}%` }}
           />
         </div>
@@ -205,6 +219,7 @@ export function BriefPane({
                 >
                   <button
                     type="button"
+                    aria-pressed={isActive}
                     onClick={() =>
                       onSelectItem(isActive ? null : conflict.id)
                     }
@@ -213,7 +228,7 @@ export function BriefPane({
                     <p className="text-xs font-semibold text-badge-clash-fg">
                       {conflict.title}
                     </p>
-                    <p className="mt-1 text-xs leading-snug text-ink">
+                    <p className="mt-1 break-words text-xs leading-snug text-ink">
                       {conflict.summary}
                     </p>
                   </button>
@@ -227,7 +242,7 @@ export function BriefPane({
                           onClick={() =>
                             onSelectItem(rc.spanId ?? conflict.id)
                           }
-                          className="rounded-md border border-badge-clash-border bg-surface px-2 py-1 text-left text-[11px] font-medium text-badge-clash-fg transition hover:bg-badge-clash-bg focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent"
+                          className="max-w-full break-words rounded-md border border-badge-clash-border bg-surface px-2 py-1 text-left text-[11px] font-medium text-badge-clash-fg transition hover:bg-badge-clash-bg focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent"
                         >
                           &ldquo;{rc.claim}&rdquo;
                         </button>
@@ -277,6 +292,7 @@ export function BriefPane({
                   <div className="flex flex-wrap items-center justify-between gap-2">
                     <button
                       type="button"
+                      aria-pressed={isActive}
                       onClick={() =>
                         onSelectItem(
                           isActive ? null : (field.spanIds[0] ?? field.id),
@@ -292,6 +308,7 @@ export function BriefPane({
                   {isEditing ? (
                     <div className="mt-2 space-y-2">
                       <textarea
+                        ref={editTextareaRef}
                         rows={3}
                         value={draftValue}
                         onChange={(e) => setDraftValue(e.target.value)}
@@ -326,7 +343,7 @@ export function BriefPane({
                   ) : (
                     <>
                       <p
-                        className={`mt-1.5 text-xs leading-relaxed ${
+                        className={`mt-1.5 break-words text-xs leading-relaxed ${
                           field.value
                             ? 'text-ink'
                             : 'italic text-ink-muted'
@@ -337,6 +354,9 @@ export function BriefPane({
 
                       <div className="mt-2 flex flex-wrap items-center gap-1.5">
                         <button
+                          ref={(el) => {
+                            editButtonRefs.current[field.id] = el;
+                          }}
                           type="button"
                           onClick={() => startEditing(field.id, field.value)}
                           className="inline-flex items-center gap-1 rounded-md border border-line bg-surface px-2 py-1 text-[11px] font-medium text-ink transition hover:bg-badge-fallback-bg focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent"
@@ -404,6 +424,7 @@ export function BriefPane({
                   <div className="flex flex-wrap items-start justify-between gap-2">
                     <button
                       type="button"
+                      aria-pressed={isActive}
                       onClick={() =>
                         onSelectItem(
                           isActive ? null : (item.spanIds[0] ?? item.id),

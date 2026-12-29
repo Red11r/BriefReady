@@ -92,7 +92,7 @@ export function getServerEnv(): ServerEnv {
     groqPrimaryModel:
       readOptionalEnv('GROQ_PRIMARY_MODEL') ?? 'openai/gpt-oss-120b',
     groqFallbackModel:
-      readOptionalEnv('GROQ_FALLBACK_MODEL') ?? 'qwen/qwen3.8-27b',
+      readOptionalEnv('GROQ_FALLBACK_MODEL') ?? 'openai/gpt-oss-20b',
     adaptionPhaseAModel:
       readOptionalEnv('ADAPTION_PHASE_A_MODEL') ?? 'qwen4-35b-a3b',
     adaptionPhaseAFallbackModel:
