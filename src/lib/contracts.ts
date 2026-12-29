@@ -1,0 +1,414 @@
+/**
+ * BriefReady frozen contracts (Zod v4) — pure TypeScript, zero React imports.
+ *
+ * Uses native `z.toJSONSchema()` (no `zod-to-json-schema`).
+ * Cross-provider strict schemas (`PhaseAExtractionSchema`, `PhaseBQuestionsSchema`)
+ * keep every field required (`.nullable()`, never `.optional()`), avoid
+ * `z.date()` / `z.map()` / `z.set()`, and set `additionalProperties: false`
+ * on every object node via `toStrictJsonSchema()`.
+ */
+import { z } from 'zod';
+import { MAX_BRIEF_CHARS, ORIGINS, PROJECT_TYPES } from './constants';
+
+// ---------------------------------------------------------------------------
+// Core Enums
+// ---------------------------------------------------------------------------
+
+export const OriginSchema = z.enum(ORIGINS);
+export type Origin = z.infer<typeof OriginSchema>;
+
+export const LlmOriginSchema = z.enum(['quote', 'ai_suggestion', 'needs_review']);
+export type LlmOrigin = z.infer<typeof LlmOriginSchema>;
+
+export const ProjectTypeSchema = z.enum(PROJECT_TYPES);
+export type ProjectType = z.infer<typeof ProjectTypeSchema>;
+
+export const ResponseSourceSchema = z.enum(['live', 'sample-cache', 'fallback']);
+export type ResponseSource = z.infer<typeof ResponseSourceSchema>;
+
+export const PhaseBStatusSchema = z.enum(['ok', 'skipped', 'failed']);
+export type PhaseBStatus = z.infer<typeof PhaseBStatusSchema>;
+
+export const SeveritySchema = z.enum(['info', 'warning', 'blocker']);
+export type Severity = z.infer<typeof SeveritySchema>;
+
+export const SpanKindSchema = z.enum(['fact', 'ambiguous', 'clash']);
+export type SpanKind = z.infer<typeof SpanKindSchema>;
+
+export const VerificationStatusSchema = z.enum(['exact', 'normalized', 'unverified']);
+export type VerificationStatus = z.infer<typeof VerificationStatusSchema>;
+
+export const FieldKeySchema = z.enum([
+  'goal',
+  'audience',
+  'platform',
+  'deliverables',
+  'budget',
+  'timeline',
+  'tech_stack',
+  'constraints',
+]);
+export type FieldKey = z.infer<typeof FieldKeySchema>;
+
+export const ChecklistStatusSchema = z.enum(['confirmed', 'tbc', 'needs_review']);
+export type ChecklistStatus = z.infer<typeof ChecklistStatusSchema>;
+
+export const QuestionOptionLabelSchema = z.enum(['A', 'B', 'C']);
+export type QuestionOptionLabel = z.infer<typeof QuestionOptionLabelSchema>;
+
+export const ConflictTypeSchema = z.enum([
+  'budget_vs_scope',
+  'timeline_vs_scope',
+  'platform_vs_constraint',
+  'other',
+]);
+export type ConflictType = z.infer<typeof ConflictTypeSchema>;
+
+// ---------------------------------------------------------------------------
+// Brief Analysis Domain Schemas
+// ---------------------------------------------------------------------------
+
+export const SpanSchema = z.object({
+  id: z.string().min(1),
+  quote: z.string().min(1),
+  start: z.number().int().nonnegative().nullable(),
+  end: z.number().int().nonnegative().nullable(),
+  offsetHint: z.number().int().nonnegative().nullable(),
+  kind: SpanKindSchema,
+  linkedItemIds: z.array(z.string().min(1)),
+  verificationStatus: VerificationStatusSchema,
+});
+export type Span = z.infer<typeof SpanSchema>;
+
+export const AmbiguousItemSchema = z.object({
+  id: z.string().min(1),
+  term: z.string().min(1),
+  reason: z.string().min(1),
+  spanId: z.string().min(1).nullable(),
+  origin: OriginSchema,
+});
+export type AmbiguousItem = z.infer<typeof AmbiguousItemSchema>;
+
+export const MissingItemSchema = z.object({
+  id: z.string().min(1),
+  field: z.string().min(1),
+  label: z.string().min(1),
+  reason: z.string().min(1),
+  severity: SeveritySchema,
+});
+export type MissingItem = z.infer<typeof MissingItemSchema>;
+
+export const BriefFieldSchema = z.object({
+  id: z.string().min(1),
+  key: FieldKeySchema,
+  label: z.string().min(1),
+  value: z.string().nullable(),
+  origin: OriginSchema,
+  spanIds: z.array(z.string().min(1)),
+});
+export type BriefField = z.infer<typeof BriefFieldSchema>;
+
+export const ChecklistItemSchema = z.object({
+  id: z.string().min(1),
+  label: z.string().min(1),
+  category: z.string().min(1),
+  origin: OriginSchema,
+  spanIds: z.array(z.string().min(1)),
+  status: ChecklistStatusSchema,
+});
+export type ChecklistItem = z.infer<typeof ChecklistItemSchema>;
+
+export const QuestionOptionSchema = z.object({
+  id: z.string().min(1),
+  label: QuestionOptionLabelSchema,
+  text: z.string().min(1),
+  impact: z.string().min(1),
+});
+export type QuestionOption = z.infer<typeof QuestionOptionSchema>;
+
+export const ClarifyingQuestionSchema = z.object({
+  id: z.string().min(1),
+  rank: z.number().int().positive(),
+  prompt: z.string().min(1),
+  whyItMatters: z.string().min(1),
+  linkedGapIds: z.array(z.string().min(1)),
+  options: z.array(QuestionOptionSchema),
+  selectedOptionId: z.string().min(1).nullable(),
+  resolvedValue: z.string().nullable(),
+});
+export type ClarifyingQuestion = z.infer<typeof ClarifyingQuestionSchema>;
+
+export const ConflictClaimSchema = z.object({
+  claim: z.string().min(1),
+  spanId: z.string().min(1).nullable(),
+});
+export type ConflictClaim = z.infer<typeof ConflictClaimSchema>;
+
+export const ConflictItemSchema = z.object({
+  id: z.string().min(1),
+  type: ConflictTypeSchema,
+  title: z.string().min(1),
+  summary: z.string().min(1),
+  rawClaims: z.array(ConflictClaimSchema),
+  severity: SeveritySchema,
+});
+export type ConflictItem = z.infer<typeof ConflictItemSchema>;
+
+export const BriefAnalysisSchema = z.object({
+  isProjectRequest: z.boolean(),
+  detectedProjectType: ProjectTypeSchema.nullable(),
+  spans: z.array(SpanSchema),
+  ambiguousItems: z.array(AmbiguousItemSchema),
+  missingItems: z.array(MissingItemSchema),
+  fields: z.array(BriefFieldSchema),
+  checklist: z.array(ChecklistItemSchema),
+  questions: z.array(ClarifyingQuestionSchema),
+  conflicts: z.array(ConflictItemSchema),
+});
+export type BriefAnalysis = z.infer<typeof BriefAnalysisSchema>;
+
+// ---------------------------------------------------------------------------
+// Strict LLM Output Schemas (OpenAI / Groq `strict: true` & Gemini compatible)
+// Every field MUST be required (use `.nullable()`, never `.optional()`).
+// LLM may never emit `user_override`.
+// ---------------------------------------------------------------------------
+
+export const PhaseASpanSchema = z.object({
+  id: z.string(),
+  quote: z.string(),
+  offsetHint: z.number().int().nullable(),
+  kind: SpanKindSchema,
+  linkedItemIds: z.array(z.string()),
+});
+export type PhaseASpan = z.infer<typeof PhaseASpanSchema>;
+
+export const PhaseAAmbiguousItemSchema = z.object({
+  id: z.string(),
+  term: z.string(),
+  reason: z.string(),
+  spanId: z.string().nullable(),
+});
+export type PhaseAAmbiguousItem = z.infer<typeof PhaseAAmbiguousItemSchema>;
+
+export const PhaseAMissingItemSchema = z.object({
+  id: z.string(),
+  field: z.string(),
+  label: z.string(),
+  reason: z.string(),
+  severity: SeveritySchema,
+});
+export type PhaseAMissingItem = z.infer<typeof PhaseAMissingItemSchema>;
+
+export const PhaseAFieldSchema = z.object({
+  id: z.string(),
+  key: FieldKeySchema,
+  label: z.string(),
+  value: z.string().nullable(),
+  origin: LlmOriginSchema,
+  spanIds: z.array(z.string()),
+});
+export type PhaseAField = z.infer<typeof PhaseAFieldSchema>;
+
+export const PhaseAChecklistItemSchema = z.object({
+  id: z.string(),
+  label: z.string(),
+  category: z.string(),
+  origin: LlmOriginSchema,
+  spanIds: z.array(z.string()),
+  status: ChecklistStatusSchema,
+});
+export type PhaseAChecklistItem = z.infer<typeof PhaseAChecklistItemSchema>;
+
+export const PhaseAConflictClaimSchema = z.object({
+  claim: z.string(),
+  spanId: z.string().nullable(),
+});
+export type PhaseAConflictClaim = z.infer<typeof PhaseAConflictClaimSchema>;
+
+export const PhaseAConflictItemSchema = z.object({
+  id: z.string(),
+  type: ConflictTypeSchema,
+  title: z.string(),
+  summary: z.string(),
+  rawClaims: z.array(PhaseAConflictClaimSchema),
+  severity: SeveritySchema,
+});
+export type PhaseAConflictItem = z.infer<typeof PhaseAConflictItemSchema>;
+
+export const PhaseAExtractionSchema = z.object({
+  isProjectRequest: z.boolean(),
+  detectedProjectType: ProjectTypeSchema.nullable(),
+  spans: z.array(PhaseASpanSchema),
+  ambiguousItems: z.array(PhaseAAmbiguousItemSchema),
+  missingItems: z.array(PhaseAMissingItemSchema),
+  fields: z.array(PhaseAFieldSchema),
+  checklist: z.array(PhaseAChecklistItemSchema),
+  conflicts: z.array(PhaseAConflictItemSchema),
+});
+export type PhaseAExtraction = z.infer<typeof PhaseAExtractionSchema>;
+
+export const PhaseBQuestionOptionSchema = z.object({
+  id: z.string(),
+  label: QuestionOptionLabelSchema,
+  text: z.string(),
+  impact: z.string(),
+});
+export type PhaseBQuestionOption = z.infer<typeof PhaseBQuestionOptionSchema>;
+
+export const PhaseBQuestionSchema = z.object({
+  id: z.string(),
+  rank: z.number().int(),
+  prompt: z.string(),
+  whyItMatters: z.string(),
+  linkedGapIds: z.array(z.string()),
+  options: z.array(PhaseBQuestionOptionSchema),
+});
+export type PhaseBQuestion = z.infer<typeof PhaseBQuestionSchema>;
+
+export const PhaseBQuestionsSchema = z.object({
+  questions: z.array(PhaseBQuestionSchema),
+});
+export type PhaseBQuestions = z.infer<typeof PhaseBQuestionsSchema>;
+
+// ---------------------------------------------------------------------------
+// API Request / Response / Export / Sample Fixture Schemas
+// ---------------------------------------------------------------------------
+
+export const AnalyzeRequestSchema = z.object({
+  rawText: z.string().trim().min(1).max(MAX_BRIEF_CHARS),
+  projectType: ProjectTypeSchema.nullable(),
+  piiCount: z.number().int().nonnegative(),
+});
+export type AnalyzeRequest = z.infer<typeof AnalyzeRequestSchema>;
+
+export const VerificationMetaSchema = z.object({
+  totalSpans: z.number().int().nonnegative(),
+  exactCount: z.number().int().nonnegative(),
+  normalizedCount: z.number().int().nonnegative(),
+  unverifiedCount: z.number().int().nonnegative(),
+  downgradedItemIds: z.array(z.string().min(1)),
+  durationMs: z.number().nonnegative(),
+  clashRuleCount: z.number().int().nonnegative(),
+});
+export type VerificationMeta = z.infer<typeof VerificationMetaSchema>;
+
+export const AnalyzeResponseSchema = z.object({
+  analysis: BriefAnalysisSchema,
+  verificationMeta: VerificationMetaSchema,
+  source: ResponseSourceSchema,
+  phaseBStatus: PhaseBStatusSchema,
+});
+export type AnalyzeResponse = z.infer<typeof AnalyzeResponseSchema>;
+
+export const BriefExportSchema = z.object({
+  schemaVersion: z.literal('1.0'),
+  exportedAt: z.string().min(1),
+  source: ResponseSourceSchema,
+  projectType: ProjectTypeSchema.nullable(),
+  readinessScore: z.number().min(0).max(100),
+  isProjectRequest: z.boolean(),
+  spans: z.array(SpanSchema),
+  fields: z.array(BriefFieldSchema),
+  checklist: z.array(ChecklistItemSchema),
+  missingItems: z.array(MissingItemSchema),
+  ambiguousItems: z.array(AmbiguousItemSchema),
+  questions: z.array(ClarifyingQuestionSchema),
+  conflicts: z.array(ConflictItemSchema),
+  confirmedFieldIds: z.array(z.string().min(1)),
+  unresolvedItemIds: z.array(z.string().min(1)),
+  openQuestionIds: z.array(z.string().min(1)),
+  verificationMeta: VerificationMetaSchema,
+});
+export type BriefExport = z.infer<typeof BriefExportSchema>;
+
+export const SampleBriefSchema = z.object({
+  id: z.string().min(1),
+  title: z.string().min(1),
+  tag: z.string().min(1),
+  description: z.string().min(1),
+  rawText: z.string().min(1),
+  response: AnalyzeResponseSchema,
+});
+export type SampleBrief = z.infer<typeof SampleBriefSchema>;
+
+// ---------------------------------------------------------------------------
+// Strict JSON Schema Helper (native Zod v4 `z.toJSONSchema()`)
+// ---------------------------------------------------------------------------
+
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === 'object' && value !== null && !Array.isArray(value);
+}
+
+function enforceStrictObjectNodes(node: unknown): unknown {
+  if (Array.isArray(node)) {
+    return node.map(enforceStrictObjectNodes);
+  }
+  if (!isRecord(node)) {
+    return node;
+  }
+
+  const out: Record<string, unknown> = {};
+  for (const [key, value] of Object.entries(node)) {
+    if (key === 'properties' && isRecord(value)) {
+      const nextProps: Record<string, unknown> = {};
+      for (const [propKey, propSchema] of Object.entries(value)) {
+        nextProps[propKey] = enforceStrictObjectNodes(propSchema);
+      }
+      out[key] = nextProps;
+    } else if (
+      (key === '$defs' || key === 'definitions') &&
+      isRecord(value)
+    ) {
+      const nextDefs: Record<string, unknown> = {};
+      for (const [defKey, defSchema] of Object.entries(value)) {
+        nextDefs[defKey] = enforceStrictObjectNodes(defSchema);
+      }
+      out[key] = nextDefs;
+    } else if (
+      key === 'items' ||
+      key === 'prefixItems' ||
+      key === 'anyOf' ||
+      key === 'oneOf' ||
+      key === 'allOf' ||
+      key === 'not' ||
+      key === 'additionalProperties'
+    ) {
+      out[key] = enforceStrictObjectNodes(value);
+    } else {
+      out[key] = value;
+    }
+  }
+
+  const isObjectNode = out.type === 'object' || isRecord(out.properties);
+  if (isObjectNode) {
+    out.additionalProperties = false;
+    if (isRecord(out.properties)) {
+      const propKeys = Object.keys(out.properties);
+      const existingRequired = Array.isArray(out.required)
+        ? out.required.filter((k): k is string => typeof k === 'string')
+        : [];
+      const merged = new Set<string>([...existingRequired, ...propKeys]);
+      out.required = Array.from(merged);
+    } else if (!Array.isArray(out.required)) {
+      out.required = [];
+    }
+  }
+
+  return out;
+}
+
+/**
+ * Convert a Zod v4 schema into a cross-provider strict JSON Schema compatible
+ * with OpenAI / Groq (`strict: true`) and Gemini structured outputs.
+ *
+ * Recursively enforces `additionalProperties: false` on every object node and
+ * ensures every key in `properties` appears in `required`.
+ */
+export function toStrictJsonSchema(schema: z.ZodType): Record<string, unknown> {
+  const raw = z.toJSONSchema(schema);
+  const strict = enforceStrictObjectNodes(raw);
+  if (!isRecord(strict)) {
+    throw new Error('toStrictJsonSchema expected an object JSON Schema root');
+  }
+  return strict;
+}

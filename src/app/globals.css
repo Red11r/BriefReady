@@ -1,0 +1,58 @@
+@import "tailwindcss";
+
+@theme {
+  /* Surfaces, text, borders, and accent */
+  --color-surface: #ffffff;
+  --color-surface-muted: #f8fafc;
+  --color-surface-elevated: #ffffff;
+  --color-ink: #0f172a;
+  --color-ink-muted: #475569;
+  --color-line: #e2e8f0;
+  --color-accent: #1e293b;
+  --color-accent-fg: #f8fafc;
+
+  /* Status badges */
+  --color-badge-verified-bg: #ecfdf5;
+  --color-badge-verified-fg: #065f46;
+  --color-badge-verified-border: #a7f3d0;
+
+  --color-badge-override-bg: #eef2ff;
+  --color-badge-override-fg: #3730a3;
+  --color-badge-override-border: #c7d2fe;
+
+  --color-badge-ai-bg: #f5f3ff;
+  --color-badge-ai-fg: #5b21b6;
+  --color-badge-ai-border: #ddd6fe;
+
+  --color-badge-unverified-bg: #fffbeb;
+  --color-badge-unverified-fg: #92400e;
+  --color-badge-unverified-border: #fde68a;
+
+  --color-badge-fallback-bg: #f1f5f9;
+  --color-badge-fallback-fg: #334155;
+  --color-badge-fallback-border: #cbd5e1;
+
+  --color-badge-clash-bg: #fff1f2;
+  --color-badge-clash-fg: #9f1239;
+  --color-badge-clash-border: #fecdd3;
+}
+
+@layer base {
+  *,
+  *::before,
+  *::after {
+    box-sizing: border-box;
+  }
+
+  html,
+  body {
+    margin: 0;
+    padding: 0;
+    background-color: var(--color-surface-muted);
+    color: var(--color-ink);
+    font-family: ui-sans-serif, system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI",
+      Roboto, "Helvetica Neue", Arial, sans-serif;
+    -webkit-font-smoothing: antialiased;
+    -moz-osx-font-smoothing: grayscale;
+  }
+}
