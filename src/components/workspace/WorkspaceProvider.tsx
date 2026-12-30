@@ -219,6 +219,9 @@ export interface WorkspaceContextValue {
   createNewProject: () => void;
   selectProject: (projectId: string) => void;
   renameProject: (projectId: string, title: string) => void;
+  togglePinProject: (projectId: string) => void;
+  archiveProject: (projectId: string) => void;
+  unarchiveProject: (projectId: string, select?: boolean) => void;
   deleteProject: (projectId: string) => void;
   hasAnySavedContent: boolean;
   draftText: string;
@@ -809,6 +812,50 @@ export function WorkspaceProvider({ children }: { children: ReactNode }) {
     });
   }, []);
 
+  const togglePinProject = useCallback((projectId: string) => {
+    dispatchProjects({
+      type: 'TOGGLE_PIN_PROJECT',
+      payload: { projectId },
+    });
+  }, []);
+
+  const archiveProject = useCallback(
+    (projectId: string) => {
+      if (projectId === activeProject.id) {
+        handleCancelAnalyze();
+        cancelRetryQuestions();
+        setAnalyzeError(null);
+        setRetryError(null);
+        setLastSubmittedText('');
+      }
+      dispatchProjects({
+        type: 'ARCHIVE_PROJECT',
+        payload: { projectId },
+      });
+    },
+    [activeProject.id, cancelRetryQuestions, handleCancelAnalyze],
+  );
+
+  const unarchiveProject = useCallback(
+    (projectId: string, select = false) => {
+      if (select) {
+        handleCancelAnalyze();
+        cancelRetryQuestions();
+        setAnalyzeError(null);
+        setRetryError(null);
+        setLastSubmittedText('');
+      }
+      dispatchProjects({
+        type: 'UNARCHIVE_PROJECT',
+        payload: { projectId, select },
+      });
+      if (select && pathname !== '/workspace') {
+        router.push('/workspace');
+      }
+    },
+    [cancelRetryQuestions, handleCancelAnalyze, pathname, router],
+  );
+
   const deleteProject = useCallback(
     (projectId: string) => {
       if (projectId === activeProject.id) {
@@ -1066,6 +1113,9 @@ export function WorkspaceProvider({ children }: { children: ReactNode }) {
       createNewProject,
       selectProject,
       renameProject,
+      togglePinProject,
+      archiveProject,
+      unarchiveProject,
       deleteProject,
       hasAnySavedContent,
       draftText,
@@ -1097,6 +1147,9 @@ export function WorkspaceProvider({ children }: { children: ReactNode }) {
       createNewProject,
       selectProject,
       renameProject,
+      togglePinProject,
+      archiveProject,
+      unarchiveProject,
       deleteProject,
       hasAnySavedContent,
       draftText,

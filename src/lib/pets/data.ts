@@ -197,7 +197,7 @@ export const PET_STATE_INFO: Readonly<Record<string, PetStateInfo>> = {
     shortDesc: 'Pet-specific airborne descent pose for medium and high drops.',
     triggers: [
       'Drop height 90–220px: brief tumble -> glide',
-      'Drop height > 220px: apex blink (!) -> full glide',
+      'Drop height > 220px: full glide',
     ],
     notes:
       'Paper Parasol (Mochi), Ear-Copter (Miso), Silent Glide (Pip), Zero-G Drift (Kuro), Lotus Leaf (Pebble). Short drops (< 90px) use normal fall + landing squash.',

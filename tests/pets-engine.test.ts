@@ -30,13 +30,11 @@ function stepUntilLanded(
   maxSteps = 400
 ) {
   let glideSec = 0;
-  let apexSeen = false;
   for (let i = 0; i < maxSteps && !body.grounded; i++) {
     stepPetBody(body, 0.016, BOUNDS, perches);
     if (body.isGliding) glideSec += 0.016;
-    if (body.showApexAlert) apexSeen = true;
   }
-  return { glideSec, apexSeen };
+  return { glideSec };
 }
 
 describe('resolveMood', () => {
@@ -224,7 +222,6 @@ describe('physics & peakY glide promotion', () => {
     releasePetBody(highB, 260);
     const rHigh = stepUntilLanded(highB, []);
     expect(highB.tier).toBe('high');
-    expect(rHigh.apexSeen).toBe(true);
     expect(rHigh.glideSec).toBeGreaterThanOrEqual(1.8);
   });
 
@@ -247,7 +244,6 @@ describe('physics & peakY glide promotion', () => {
     expect(walkOff.grounded).toBe(false);
     const rWalk = stepUntilLanded(walkOff, [highPerch]);
     expect(walkOff.tier).toBe('high');
-    expect(rWalk.apexSeen).toBe(true);
     expect(rWalk.glideSec).toBeGreaterThanOrEqual(2.0);
 
     const narrow: PetPerch = { id: 'pill', x1: 200, y1: 260, x2: 260, y2: 260 };

@@ -137,10 +137,10 @@ function computePreferredSeat(
     const s = samplePerchForPet(bar, x, PET_HALF_FOOT);
     return {
       x,
-      y: s.supported ? s.y : bar.y1,
+      y: s.supported ? s.y : vh,
       perchId: s.supported ? bar.id : null,
       tiltDeg: 0,
-      matchedLandmark: true,
+      matchedLandmark: s.supported,
     };
   }
 
@@ -196,15 +196,27 @@ function computePreferredSeat(
     }
   }
 
-  // 5) Fallback open edge — never flash here mid-route-transition!
+  // 5) Fallback open edge — bind the matched perch ID so stepPetBody never
+  //    teleports the pet to the viewport bottom (vh) leaving dust behind!
   const fallbackX = clamp(vw * 0.72, 48, Math.max(48, vw - 120));
-  const fallbackY = findSurfaceYBelow(fallbackX, 0, perches, vh);
+  let bestY = vh;
+  let bestPerchId: string | null = null;
+  let bestTilt = 0;
+  for (let i = 0; i < perches.length; i++) {
+    const p = perches[i]!;
+    const s = samplePerchForPet(p, fallbackX, PET_HALF_FOOT);
+    if (s.supported && s.y >= 24 && s.y < bestY) {
+      bestY = s.y;
+      bestPerchId = p.id;
+      bestTilt = p.tiltDeg ?? 0;
+    }
+  }
   return {
     x: fallbackX,
-    y: fallbackY,
-    perchId: null,
-    tiltDeg: 0,
-    matchedLandmark: false,
+    y: bestY,
+    perchId: bestPerchId,
+    tiltDeg: bestTilt,
+    matchedLandmark: bestPerchId !== null,
   };
 }
 
@@ -432,9 +444,7 @@ export function PetOverlay() {
     const isAltTrick = altTimerRef.current > 0;
     const hopProgress = isHopping ? 1 - hopTimerRef.current / HOP_DURATION_SEC : 0;
     const hopApex = isHopping && hopProgress > 0.18 && hopProgress < 0.8;
-    const effectiveMood = isAirborne && body.showApexAlert ? 'alert' : moodRes.mood;
-
-    const resolved = resolvePoseAndOverlay(petId, effectiveMood, {
+    const resolved = resolvePoseAndOverlay(petId, moodRes.mood, {
       isAirborne,
       isGliding,
       isHopping: hopApex,
@@ -628,8 +638,6 @@ export function PetOverlay() {
           body.perchId = null;
           body.tiltDeg = 0;
           body.isGliding = false;
-          body.showApexAlert = false;
-          body.apexTimer = 0;
           body.tier = 'short';
           body.fallTime = 0;
           body.peakY = body.y;
@@ -1066,8 +1074,6 @@ export function PetOverlay() {
     inst.body.vx = 0;
     inst.body.vy = 0;
     inst.body.isGliding = false;
-    inst.body.showApexAlert = false;
-    inst.body.apexTimer = 0;
     inst.body.peakY = inst.body.y;
     startLoop.current();
   };

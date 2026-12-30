@@ -156,8 +156,6 @@ export interface PetBody {
   peakY: number;
   dropHeightPx: number;
   isGliding: boolean;
-  showApexAlert: boolean;
-  apexTimer: number;
   squashX: number;
   squashY: number;
   tiltDeg: number;

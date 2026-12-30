@@ -45,8 +45,6 @@ export function createPetBody(init: Partial<PetBody> = {}): PetBody {
     peakY: init.peakY ?? y,
     dropHeightPx: init.dropHeightPx ?? 0,
     isGliding: init.isGliding ?? false,
-    showApexAlert: init.showApexAlert ?? false,
-    apexTimer: init.apexTimer ?? 0,
     squashX: init.squashX ?? 1,
     squashY: init.squashY ?? 1,
     tiltDeg: init.tiltDeg ?? 0,
@@ -71,7 +69,7 @@ export function createPetInstance(
  * Classifies a drop release by height:
  * - `'short'` (< 90px): normal fast drop
  * - `'medium'` (90..220px): brief tumble -> glide
- * - `'high'` (> 220px): apex `!` -> full glide
+ * - `'high'` (> 220px): full glide
  * Upward tosses and perch walk-offs also auto-promote in `stepPetBody` via `peakY`.
  */
 export function releasePetBody(body: PetBody, dropHeightPx: number): PetBody {
@@ -89,8 +87,6 @@ export function releasePetBody(body: PetBody, dropHeightPx: number): PetBody {
   body.grounded = false;
   body.perchId = null;
   body.isGliding = false;
-  body.showApexAlert = tier === 'high';
-  body.apexTimer = tier === 'high' ? 0.22 : 0;
   body.fallTime = 0;
 
   return body;
@@ -217,8 +213,6 @@ export function stepPetBody(
       body.grounded = false;
       body.perchId = null;
       body.isGliding = false;
-      body.showApexAlert = false;
-      body.apexTimer = 0;
       body.tier = 'short';
       body.fallTime = 0;
       body.peakY = body.y;
@@ -245,8 +239,6 @@ export function stepPetBody(
     if (dropFromPeak > 220 && body.tier !== 'high') {
       body.tier = 'high';
       if (!body.isGliding) {
-        body.showApexAlert = true;
-        body.apexTimer = 0.22;
         body.fallTime = Math.min(body.fallTime, 0.04);
       }
     } else if (dropFromPeak >= 90 && body.tier === 'short') {
@@ -257,30 +249,17 @@ export function stepPetBody(
   } else {
     body.fallTime = 0;
     body.isGliding = false;
-    body.showApexAlert = false;
-    body.apexTimer = 0;
   }
 
   if (body.tier === 'high') {
-    if (body.vy >= 0 && body.fallTime < 0.22) {
-      body.showApexAlert = true;
-      body.apexTimer = Math.max(0, 0.22 - body.fallTime);
-    } else {
-      body.showApexAlert = false;
-      body.apexTimer = 0;
-    }
     if (body.vy > 20 && body.fallTime >= 0.1) {
       body.isGliding = true;
     }
   } else if (body.tier === 'medium') {
-    body.showApexAlert = false;
-    body.apexTimer = 0;
     if (body.vy > 20 && body.fallTime >= 0.06) {
       body.isGliding = true;
     }
   } else {
-    body.showApexAlert = false;
-    body.apexTimer = 0;
     body.isGliding = false;
   }
 
@@ -331,8 +310,6 @@ export function stepPetBody(
         body.vy = 0;
         body.grounded = true;
         body.isGliding = false;
-        body.showApexAlert = false;
-        body.apexTimer = 0;
         body.perchId = perch!.id;
         body.tiltDeg = Number(perch!.tiltDeg) || 0;
         body.squashX = 1 + 0.16 * impactP;
@@ -349,8 +326,6 @@ export function stepPetBody(
     body.vy = 0;
     body.grounded = true;
     body.isGliding = false;
-    body.showApexAlert = false;
-    body.apexTimer = 0;
     body.perchId = null;
     body.tiltDeg = 0;
     body.squashX = 1 + 0.18 * impactF;

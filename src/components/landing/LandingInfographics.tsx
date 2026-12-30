@@ -409,6 +409,7 @@ export function ReadinessInfographic() {
       {/* All 4 real built-in samples — sweeps & counts up when scrolled into view */}
       <div
         ref={ref}
+        data-pet-perch="card"
         className="divide-y divide-line overflow-hidden rounded-2xl border border-line bg-surface-muted/55 transition-colors duration-200 hover:border-line-strong"
       >
         {sampleRows.map((item) => (
@@ -598,9 +599,15 @@ export function OutputPreviewInfographic() {
 
         <pre
           ref={preRef}
-          className="h-[340px] overflow-auto whitespace-pre-wrap break-words px-5 py-4 font-mono text-[11.5px] leading-[1.65] text-ink/85 md:h-[388px]"
+          tabIndex={0}
+          aria-label={
+            format === 'whatsapp'
+              ? 'WhatsApp follow-up message preview'
+              : 'Email follow-up message preview'
+          }
+          className="output-preview-scroller h-[260px] overflow-y-auto overflow-x-hidden whitespace-pre-wrap break-words font-mono text-[11.5px] leading-[1.65] text-ink/85 focus-visible:outline-2 focus-visible:outline-offset-[-2px] focus-visible:outline-ink md:h-[280px]"
         >
-          <span key={format} className="trace-panel-enter block">
+          <span key={format} className="trace-panel-enter block px-5 py-4">
             {previewText}
           </span>
         </pre>

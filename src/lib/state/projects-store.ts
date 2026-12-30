@@ -26,6 +26,8 @@ export interface ClientProject {
   id: string;
   title: string;
   titleCustomized: boolean;
+  pinned: boolean;
+  archived: boolean;
   draftText: string;
   createdAt: number;
   updatedAt: number;
@@ -57,6 +59,18 @@ export type ProjectsAction =
   | {
       type: 'RENAME_PROJECT';
       payload: { projectId: string; title: string; now?: number };
+    }
+  | {
+      type: 'TOGGLE_PIN_PROJECT';
+      payload: { projectId: string };
+    }
+  | {
+      type: 'ARCHIVE_PROJECT';
+      payload: { projectId: string; fallbackId?: string; now?: number };
+    }
+  | {
+      type: 'UNARCHIVE_PROJECT';
+      payload: { projectId: string; select?: boolean; now?: number };
     }
   | {
       type: 'DELETE_PROJECT';
@@ -147,6 +161,8 @@ export function createClientProject(options?: {
   id?: string;
   title?: string;
   titleCustomized?: boolean;
+  pinned?: boolean;
+  archived?: boolean;
   draftText?: string;
   now?: number;
   workspace?: WorkspaceState;
@@ -164,6 +180,8 @@ export function createClientProject(options?: {
     id: options?.id ?? generateProjectId(),
     title,
     titleCustomized,
+    pinned: options?.pinned ?? false,
+    archived: options?.archived ?? false,
     draftText,
     createdAt: now,
     updatedAt: now,
@@ -235,11 +253,20 @@ export function projectsReducer(
         reuseIfBlank &&
         incomingDraft.length === 0 &&
         !payload.titleCustomized &&
-        !payload.title &&
-        active &&
-        isProjectBlank(active)
+        !payload.title
       ) {
-        return state;
+        if (active && !active.archived && isProjectBlank(active)) {
+          return state;
+        }
+        const existingBlank = state.projects.find(
+          (p) => !p.archived && isProjectBlank(p),
+        );
+        if (existingBlank) {
+          return {
+            ...state,
+            activeProjectId: existingBlank.id,
+          };
+        }
       }
 
       const nextProject = createClientProject({
@@ -290,12 +317,34 @@ export function projectsReducer(
       return changed ? { ...state, projects } : state;
     }
 
-    case 'DELETE_PROJECT': {
-      const { projectId, fallbackId, now = Date.now() } = action.payload;
-      const remaining = state.projects.filter((p) => p.id !== projectId);
-      if (remaining.length === state.projects.length) return state;
+    case 'TOGGLE_PIN_PROJECT': {
+      const { projectId } = action.payload;
+      let changed = false;
+      const projects = state.projects.map((project) => {
+        if (project.id !== projectId || project.archived) return project;
+        changed = true;
+        return { ...project, pinned: !project.pinned };
+      });
+      return changed ? { ...state, projects } : state;
+    }
 
-      if (remaining.length === 0) {
+    case 'ARCHIVE_PROJECT': {
+      const { projectId, fallbackId, now = Date.now() } = action.payload;
+      const target = state.projects.find((p) => p.id === projectId);
+      if (!target || target.archived) return state;
+
+      const updatedProjects = state.projects.map((project) =>
+        project.id === projectId
+          ? { ...project, archived: true, pinned: false, updatedAt: now }
+          : project,
+      );
+
+      if (state.activeProjectId !== projectId) {
+        return { ...state, projects: updatedProjects };
+      }
+
+      const activeRemaining = updatedProjects.filter((p) => !p.archived);
+      if (activeRemaining.length === 0) {
         const privacy = getPrivacyTemplate(state);
         const fresh = createClientProject({
           id: fallbackId ?? generateProjectId(),
@@ -307,20 +356,76 @@ export function projectsReducer(
         });
         return {
           ...state,
-          projects: [fresh],
+          projects: [fresh, ...updatedProjects],
           activeProjectId: fresh.id,
         };
       }
 
-      const nextActiveId =
-        state.activeProjectId === projectId
-          ? [...remaining].sort((a, b) => b.updatedAt - a.updatedAt)[0].id
-          : state.activeProjectId;
-
+      const nextActive = [...activeRemaining].sort(
+        (a, b) => Number(b.pinned) - Number(a.pinned) || b.updatedAt - a.updatedAt,
+      )[0];
       return {
         ...state,
-        projects: remaining,
-        activeProjectId: nextActiveId,
+        projects: updatedProjects,
+        activeProjectId: nextActive.id,
+      };
+    }
+
+    case 'UNARCHIVE_PROJECT': {
+      const { projectId, select = false, now = Date.now() } = action.payload;
+      const target = state.projects.find((p) => p.id === projectId);
+      if (!target || !target.archived) return state;
+
+      const projects = state.projects.map((project) =>
+        project.id === projectId
+          ? { ...project, archived: false, updatedAt: now }
+          : project,
+      );
+      return {
+        ...state,
+        projects,
+        activeProjectId: select ? projectId : state.activeProjectId,
+      };
+    }
+
+    case 'DELETE_PROJECT': {
+      const { projectId, fallbackId, now = Date.now() } = action.payload;
+      const remaining = state.projects.filter((p) => p.id !== projectId);
+      if (remaining.length === state.projects.length) return state;
+
+      // Deleting an inactive project leaves the user on whatever they're currently viewing
+      if (state.activeProjectId !== projectId) {
+        return {
+          ...state,
+          projects: remaining,
+        };
+      }
+
+      // Deleting the active project opens a fresh blank project instead of jumping to another brief
+      const existingBlank = remaining.find(
+        (p) => !p.archived && isProjectBlank(p),
+      );
+      if (existingBlank) {
+        return {
+          ...state,
+          projects: remaining,
+          activeProjectId: existingBlank.id,
+        };
+      }
+
+      const privacy = getPrivacyTemplate(state);
+      const fresh = createClientProject({
+        id: fallbackId ?? generateProjectId(),
+        now,
+        workspace: {
+          ...createInitialWorkspaceState(),
+          ...privacy,
+        },
+      });
+      return {
+        ...state,
+        projects: [fresh, ...remaining],
+        activeProjectId: fresh.id,
       };
     }
 
@@ -495,6 +600,8 @@ function parseClientProject(raw: unknown): ClientProject | null {
     id: raw.id,
     title: raw.title.trim().slice(0, MAX_TITLE_LENGTH) || DEFAULT_PROJECT_TITLE,
     titleCustomized: raw.titleCustomized,
+    pinned: raw.pinned === true,
+    archived: raw.archived === true,
     draftText: raw.draftText,
     createdAt: raw.createdAt,
     updatedAt: raw.updatedAt,

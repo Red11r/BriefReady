@@ -103,7 +103,33 @@ describe('projects-store & multi-project persistence', () => {
     expect(getActiveProject(state).workspace.piiEnabled).toBe(false);
   });
 
-  it('handles deleting active and last remaining project cleanly', () => {
+  it('reuses an existing blank project from anywhere instead of accumulating empties', () => {
+    let state = createInitialProjectsState({ id: 'p1', now: 1 });
+    state = projectsReducer(state, {
+      type: 'SET_DRAFT_TEXT',
+      payload: { draftText: 'Client A brief', now: 2 },
+    });
+    state = projectsReducer(state, {
+      type: 'CREATE_PROJECT',
+      payload: { id: 'blank-1', now: 3 },
+    });
+    expect(state.projects).toHaveLength(2);
+    expect(state.activeProjectId).toBe('blank-1');
+
+    // Switch back to p1 and click New project again → reuses blank-1
+    state = projectsReducer(state, {
+      type: 'SELECT_PROJECT',
+      payload: { projectId: 'p1' },
+    });
+    state = projectsReducer(state, {
+      type: 'CREATE_PROJECT',
+      payload: { id: 'blank-2', now: 4 },
+    });
+    expect(state.projects).toHaveLength(2);
+    expect(state.activeProjectId).toBe('blank-1');
+  });
+
+  it('opens a fresh blank project on active delete and preserves active on inactive delete', () => {
     let state = createInitialProjectsState({ id: 'p1', now: 1 });
     state = projectsReducer(state, {
       type: 'SET_DRAFT_TEXT',
@@ -113,21 +139,143 @@ describe('projects-store & multi-project persistence', () => {
       type: 'CREATE_PROJECT',
       payload: { id: 'p2', draftText: 'Delete me', now: 20 },
     });
+
+    // Deleting active project p2 opens a fresh blank project rather than jumping to p1
     state = projectsReducer(state, {
       type: 'DELETE_PROJECT',
-      payload: { projectId: 'p2', now: 30 },
+      payload: { projectId: 'p2', fallbackId: 'after-delete', now: 30 },
+    });
+    expect(state.projects).toHaveLength(2);
+    expect(state.activeProjectId).toBe('after-delete');
+    expect(getActiveProject(state).draftText).toBe('');
+    expect(state.projects.some((p) => p.id === 'p1')).toBe(true);
+
+    // Deleting inactive project p1 leaves the user on the active blank project
+    state = projectsReducer(state, {
+      type: 'DELETE_PROJECT',
+      payload: { projectId: 'p1', now: 35 },
     });
     expect(state.projects).toHaveLength(1);
-    expect(state.activeProjectId).toBe('p1');
+    expect(state.activeProjectId).toBe('after-delete');
 
     // Deleting last project creates a fresh blank project instead of empty array
     state = projectsReducer(state, {
       type: 'DELETE_PROJECT',
-      payload: { projectId: 'p1', fallbackId: 'fresh', now: 40 },
+      payload: { projectId: 'after-delete', fallbackId: 'fresh', now: 40 },
     });
     expect(state.projects).toHaveLength(1);
     expect(state.activeProjectId).toBe('fresh');
     expect(getActiveProject(state).draftText).toBe('');
+  });
+
+  it('pins, unpins, archives, restores, and handles archiving last active project', () => {
+    let state = createInitialProjectsState({ id: 'p1', now: 1 });
+    state = projectsReducer(state, {
+      type: 'SET_DRAFT_TEXT',
+      payload: { draftText: 'Alpha brief', now: 2 },
+    });
+    state = projectsReducer(state, {
+      type: 'CREATE_PROJECT',
+      payload: { id: 'p2', draftText: 'Beta brief', now: 3 },
+    });
+
+    // Pin p2
+    state = projectsReducer(state, {
+      type: 'TOGGLE_PIN_PROJECT',
+      payload: { projectId: 'p2' },
+    });
+    expect(state.projects.find((p) => p.id === 'p2')?.pinned).toBe(true);
+
+    // Archive active pinned project p2 → unpins p2 and switches active to p1
+    state = projectsReducer(state, {
+      type: 'ARCHIVE_PROJECT',
+      payload: { projectId: 'p2', now: 10 },
+    });
+    const archivedP2 = state.projects.find((p) => p.id === 'p2');
+    expect(archivedP2?.archived).toBe(true);
+    expect(archivedP2?.pinned).toBe(false);
+    expect(state.activeProjectId).toBe('p1');
+
+    // Pinning an archived project is a no-op
+    const unchanged = projectsReducer(state, {
+      type: 'TOGGLE_PIN_PROJECT',
+      payload: { projectId: 'p2' },
+    });
+    expect(unchanged).toBe(state);
+
+    // Archive last remaining active project p1 → spawns fresh blank active project
+    state = projectsReducer(state, {
+      type: 'ARCHIVE_PROJECT',
+      payload: { projectId: 'p1', fallbackId: 'fresh-active', now: 20 },
+    });
+    expect(state.activeProjectId).toBe('fresh-active');
+    expect(getActiveProject(state).archived).toBe(false);
+    expect(getActiveProject(state).draftText).toBe('');
+
+    // Unarchive p2 with select=true
+    state = projectsReducer(state, {
+      type: 'UNARCHIVE_PROJECT',
+      payload: { projectId: 'p2', select: true, now: 30 },
+    });
+    expect(state.projects.find((p) => p.id === 'p2')?.archived).toBe(false);
+    expect(state.activeProjectId).toBe('p2');
+
+    // Deleting active when only archived projects remain creates a fresh active project
+    state = projectsReducer(state, {
+      type: 'DELETE_PROJECT',
+      payload: { projectId: 'fresh-active', now: 35 },
+    });
+    state = projectsReducer(state, {
+      type: 'DELETE_PROJECT',
+      payload: { projectId: 'p2', fallbackId: 'replacement', now: 40 },
+    });
+    expect(state.activeProjectId).toBe('replacement');
+    expect(getActiveProject(state).archived).toBe(false);
+    expect(state.projects.find((p) => p.id === 'p1')?.archived).toBe(true);
+  });
+
+  it('defaults missing pinned/archived flags when loading older stored projects', () => {
+    const store = new Map<string, string>();
+    const fakeStorage = {
+      getItem: (k: string) => store.get(k) ?? null,
+      setItem: (k: string, v: string) => {
+        store.set(k, v);
+      },
+      removeItem: (k: string) => {
+        store.delete(k);
+      },
+    };
+    const originalWindow = (globalThis as { window?: unknown }).window;
+    (globalThis as { window?: unknown }).window = { sessionStorage: fakeStorage };
+
+    try {
+      const legacyProject = {
+        id: 'legacy-1',
+        title: 'Old Brief',
+        titleCustomized: false,
+        draftText: 'Saved before pin/archive',
+        createdAt: 100,
+        updatedAt: 200,
+        workspace: createInitialWorkspaceState(),
+      };
+      fakeStorage.setItem(
+        PROJECTS_STORAGE_KEY,
+        JSON.stringify({
+          projects: [legacyProject],
+          activeProjectId: 'legacy-1',
+          sidebarOpen: true,
+        }),
+      );
+      const loaded = loadProjectsState();
+      expect(loaded?.projects[0].pinned).toBe(false);
+      expect(loaded?.projects[0].archived).toBe(false);
+    } finally {
+      if (originalWindow === undefined) {
+        delete (globalThis as { window?: unknown }).window;
+      } else {
+        (globalThis as { window?: unknown }).window = originalWindow;
+      }
+    }
   });
 
   it('persists projects, migrates legacy session v1, and rejects corrupt data', () => {

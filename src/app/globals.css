@@ -1024,10 +1024,189 @@
   transition: opacity 200ms var(--ease-out);
 }
 
+/* Hide sidebar scrollbar and disable elastic overscroll so rows stay fixed on exact 10px edges */
+.projects-nav {
+  scrollbar-width: none;
+  -ms-overflow-style: none;
+  overscroll-behavior: none;
+}
+
+.projects-nav::-webkit-scrollbar {
+  display: none;
+}
+
+/* In-sidebar horizontal swipe panels (Projects <-> Archived) */
+.sidebar-swipe-track {
+  display: flex;
+  width: 200%;
+  height: 100%;
+  transform: translateX(0%);
+  transition: transform 260ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+.sidebar-swipe-track[data-view="archived"] {
+  transform: translateX(-50%);
+}
+
+.sidebar-swipe-panel {
+  width: 50%;
+  height: 100%;
+  min-width: 0;
+  min-height: 0;
+  flex-shrink: 0;
+  transition: opacity 200ms var(--ease-out);
+}
+
+/* Circular readiness ring arc stroke animation */
+.readiness-ring-arc {
+  transition: stroke-dashoffset 280ms var(--ease-out);
+}
+
+/* Per-project three-dot action menu popover (native Popover API + Anchor Positioning) */
+.project-menu-popover {
+  position: fixed;
+  margin: 0;
+  opacity: 0;
+  transition-property: opacity, translate, display, overlay;
+  transition-duration: 150ms;
+  transition-timing-function: var(--ease-out);
+  transition-behavior: allow-discrete;
+}
+
+@supports selector(:popover-open) {
+  @media (prefers-reduced-motion: no-preference) {
+    .project-menu-popover {
+      translate: 0 -0.25rem;
+    }
+  }
+}
+
+.project-menu-popover:is(:popover-open, .\:popover-open) {
+  opacity: 1;
+  transition-duration: 100ms;
+
+  @starting-style {
+    opacity: 0;
+  }
+
+  @supports selector(:popover-open) {
+    @media (prefers-reduced-motion: no-preference) {
+      translate: 0 0;
+
+      @starting-style {
+        translate: 0 -0.25rem;
+      }
+    }
+  }
+}
+
+@supports (position-area: block-end) {
+  .project-menu-popover {
+    inset: auto;
+    margin: 0.25rem 0 0 0;
+    position-area: block-end span-inline-start;
+    position-try-fallbacks: flip-block, flip-inline, flip-block flip-inline;
+  }
+}
+
+@supports not (position-area: block-end) {
+  .project-menu-popover {
+    position: fixed;
+    inset: auto;
+    margin: 0;
+  }
+}
+
+/* Native modal dialogs for Rename, Delete, and Archived projects */
+.project-modal:modal {
+  overscroll-behavior: contain;
+}
+
+.project-modal::backdrop {
+  overflow: hidden;
+  overscroll-behavior: contain;
+  background-color: transparent;
+  -webkit-backdrop-filter: blur(0px);
+  backdrop-filter: blur(0px);
+}
+
+.project-modal[open]::backdrop {
+  background-color: color-mix(in oklab, var(--color-void) 62%, transparent);
+  -webkit-backdrop-filter: blur(4px);
+  backdrop-filter: blur(4px);
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .project-modal {
+    opacity: 0;
+    transform: translateY(6px) scale(0.97);
+    transition-property: opacity, transform, display, overlay;
+    transition-duration: 180ms;
+    transition-timing-function: var(--ease-out);
+    transition-behavior: allow-discrete;
+  }
+
+  .project-modal[open] {
+    opacity: 1;
+    transform: translateY(0) scale(1);
+
+    @starting-style {
+      opacity: 0;
+      transform: translateY(6px) scale(0.97);
+    }
+  }
+
+  .project-modal::backdrop {
+    transition-property:
+      background-color, backdrop-filter, -webkit-backdrop-filter, display,
+      overlay;
+    transition-duration: 180ms;
+    transition-timing-function: var(--ease-out);
+    transition-behavior: allow-discrete;
+  }
+
+  .project-modal[open]::backdrop {
+    @starting-style {
+      background-color: transparent;
+      -webkit-backdrop-filter: blur(0px);
+      backdrop-filter: blur(0px);
+    }
+  }
+}
+
+@keyframes sidebarToastIn {
+  from {
+    opacity: 0;
+    transform: translateY(8px) scale(0.97);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0) scale(1);
+  }
+}
+
+.sidebar-toast {
+  animation: sidebarToastIn 200ms var(--ease-out) both;
+}
+
 @media (prefers-reduced-motion: reduce) {
   .desktop-sidebar,
-  .desktop-sidebar-layer {
+  .desktop-sidebar-layer,
+  .sidebar-swipe-track,
+  .sidebar-swipe-panel,
+  .readiness-ring-arc {
     transition: none;
+  }
+  .project-menu-popover {
+    transition-duration: 100ms;
+  }
+  .project-modal::backdrop {
+    transition-property: background-color, display, overlay;
+    transition-duration: 120ms;
+    transition-behavior: allow-discrete;
+  }
+  .sidebar-toast {
+    animation: none;
   }
 }
 
@@ -1225,6 +1404,78 @@
   .pet-accordion-inner {
     transform: none;
     transition: none;
+  }
+}
+
+/* Subtle scrollability edge shadows for the compact landing follow-up preview */
+.output-preview-scroller {
+  container-type: scroll-state;
+  --scroll-shadow: rgb(0 0 0 / 0.055);
+}
+
+@supports (color: light-dark(white, black)) {
+  .output-preview-scroller {
+    --scroll-shadow: light-dark(rgb(0 0 0 / 0.05), rgb(0 0 0 / 0.18));
+  }
+}
+
+.output-preview-scroller::before,
+.output-preview-scroller::after {
+  content: "";
+  display: block;
+  position: sticky;
+  inline-size: 100%;
+  block-size: 0.5rem;
+  z-index: 1;
+  pointer-events: none;
+  opacity: 0;
+  transition: opacity 200ms var(--ease-out);
+}
+
+.output-preview-scroller::before {
+  inset-block-start: 0;
+  margin-block-end: -0.5rem;
+  background: linear-gradient(to bottom, var(--scroll-shadow), transparent);
+}
+
+.output-preview-scroller::after {
+  inset-block-end: 0;
+  margin-block-start: -0.5rem;
+  background: linear-gradient(to top, var(--scroll-shadow), transparent);
+}
+
+@container scroll-state(scrollable: block-start) {
+  .output-preview-scroller::before {
+    opacity: 1;
+  }
+}
+
+@container scroll-state(scrollable: block-end) {
+  .output-preview-scroller::after {
+    opacity: 1;
+  }
+}
+
+@keyframes outputPreviewShadow {
+  to {
+    opacity: 1;
+  }
+}
+
+@supports not (container-type: scroll-state) {
+  .output-preview-scroller::before,
+  .output-preview-scroller::after {
+    animation: outputPreviewShadow linear both;
+    animation-timeline: scroll();
+  }
+
+  .output-preview-scroller::before {
+    animation-range: 0 2rem;
+  }
+
+  .output-preview-scroller::after {
+    animation-direction: reverse;
+    animation-range: calc(100% - 2rem) 100%;
   }
 }
 

@@ -38,6 +38,9 @@ export function WorkspaceRouteView() {
     createNewProject,
     selectProject,
     renameProject,
+    togglePinProject,
+    archiveProject,
+    unarchiveProject,
     deleteProject,
     hasAnySavedContent,
     draftText,
@@ -160,6 +163,9 @@ export function WorkspaceRouteView() {
       onCreateProject={createNewProject}
       onSelectProject={selectProject}
       onRenameProject={renameProject}
+      onTogglePinProject={togglePinProject}
+      onArchiveProject={archiveProject}
+      onUnarchiveProject={unarchiveProject}
       onDeleteProject={deleteProject}
     />
   );
