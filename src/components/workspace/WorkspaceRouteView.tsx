@@ -49,6 +49,7 @@ export function WorkspaceRouteView() {
     hasHydrated,
     inWorkspace,
     isAnalyzing,
+    analyzingStageById,
     loaderState,
     activeMaskedCount,
     analyzeError,
@@ -154,6 +155,7 @@ export function WorkspaceRouteView() {
     <ProjectsSidebar
       projects={projects}
       activeProjectId={activeProjectId}
+      analyzingStageById={analyzingStageById}
       desktopOpen={sidebarOpen}
       mobileOpen={mobileSidebarOpen}
       piiEnabled={state.piiEnabled}
@@ -194,7 +196,7 @@ export function WorkspaceRouteView() {
         <div className="w-full max-w-xl">
           <StagedLoader
             loaderState={loaderState}
-            onCancel={handleCancelAnalyze}
+            onCancel={() => handleCancelAnalyze(activeProjectId)}
             maskedCount={activeMaskedCount}
           />
         </div>
@@ -370,6 +372,33 @@ export function WorkspaceRouteView() {
               type: 'RESOLVE_QUESTION',
               payload: { questionId, optionId },
             })
+          }
+          onEditQuestion={(payload) =>
+            dispatch({ type: 'EDIT_QUESTION', payload })
+          }
+          onAddQuestion={(payload) =>
+            dispatch({ type: 'ADD_QUESTION', payload })
+          }
+          onToggleDismissQuestion={(questionId, dismissed) =>
+            dispatch({
+              type: 'TOGGLE_DISMISS_QUESTION',
+              payload: { questionId, dismissed },
+            })
+          }
+          onSetClientResponse={(questionId, response) =>
+            dispatch({
+              type: 'SET_CLIENT_RESPONSE',
+              payload: { questionId, response },
+            })
+          }
+          onConfirmClientResponse={(questionId) =>
+            dispatch({
+              type: 'CONFIRM_CLIENT_RESPONSE',
+              payload: { questionId },
+            })
+          }
+          onApplyResponseToField={(payload) =>
+            dispatch({ type: 'APPLY_RESPONSE_TO_FIELD', payload })
           }
           onRetryQuestions={() => {
             void handleRetryQuestions();

@@ -22,7 +22,7 @@ export function countPiiPlaceholders(text: string): number {
 // Timeout & latency budget (ms) — server worst case <= 21s inside 24s client abort
 export const SERVER_BUDGET_MS = 21_000;
 export const PHASE_A_BUDGET_MS = 13_000;
-export const PHASE_A_PRIMARY_MS = 9_000;
+export const PHASE_A_PRIMARY_MS = 7_500;
 export const PHASE_B_BUDGET_MS = 7_000;
 export const PHASE_B_MIN_REMAINING_MS = 3_000;
 export const CLIENT_ABORT_MS = 24_000;

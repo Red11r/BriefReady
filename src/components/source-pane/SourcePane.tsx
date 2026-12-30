@@ -43,15 +43,23 @@ function maskWithEntries(
 ): string {
   if (piiEntries.length === 0 || !text) return text;
   const lookup = new Map<string, string>();
+  const nameEntries = new Set<string>();
   for (const entry of piiEntries) {
     if (entry.original.length > 0 && !lookup.has(entry.original)) {
       lookup.set(entry.original, entry.placeholder);
+      if (entry.kind === 'name') {
+        nameEntries.add(entry.original);
+      }
     }
   }
   if (lookup.size === 0) return text;
   const alternation = [...lookup.keys()]
     .sort((a, b) => b.length - a.length)
-    .map(escapeRegExp)
+    .map((key) => {
+      const escaped = escapeRegExp(key);
+      // Guard salutation-derived names so short names like "Raj" never corrupt "Rajan".
+      return nameEntries.has(key) ? `(?<![A-Za-z0-9])${escaped}(?![A-Za-z0-9])` : escaped;
+    })
     .join('|');
   const pattern = new RegExp(alternation, 'g');
   return text.replace(pattern, (match) => lookup.get(match) ?? match);

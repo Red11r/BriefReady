@@ -9,7 +9,12 @@
  * - `needs_review` ("Unverified") and `ai_suggestion` are strictly excluded
  *   from confirmed counts and score uplift until confirmed by the user.
  */
-import type { BriefAnalysis, FieldKey, ProjectType } from './contracts';
+import type {
+  BriefAnalysis,
+  ClarifyingQuestion,
+  FieldKey,
+  ProjectType,
+} from './contracts';
 
 export type ReadinessTone = 'verified' | 'unverified' | 'clash';
 
@@ -62,25 +67,64 @@ export function isConfirmedOrigin(origin: string): boolean {
   return origin === 'quote' || origin === 'user_override';
 }
 
-export function hasNonEmptyValue(value: string | null): value is string {
-  return value !== null && value.trim().length > 0;
+export function hasNonEmptyValue(value: string | null | undefined): value is string {
+  return typeof value === 'string' && value.trim().length > 0;
+}
+
+/**
+ * Pure single-source-of-truth resolver check shared by Readiness, export graph,
+ * and WhatsApp/Email copy templates.
+ *
+ * Unconfirmed free-text replies (`needs_confirmation`) and dismissed questions
+ * NEVER count as resolved.
+ */
+export function isQuestionResolved(question: ClarifyingQuestion): boolean {
+  if (question.dismissed) return false;
+
+  const status = question.responseStatus;
+  if (status === 'needs_confirmation') return false;
+
+  if (status === 'answered_option') {
+    return (
+      question.selectedOptionId !== null &&
+      question.options.some((opt) => opt.id === question.selectedOptionId)
+    );
+  }
+
+  if (status === 'answered_custom') {
+    return (
+      hasNonEmptyValue(question.clientResponse) ||
+      hasNonEmptyValue(question.resolvedValue)
+    );
+  }
+
+  // Legacy shape (no explicit responseStatus): resolved only via a selected option.
+  return question.selectedOptionId !== null;
 }
 
 export function hasUnresolvedGaps(analysis: {
-  readonly fields: readonly BriefAnalysis['fields'][number][];
-  readonly checklist: readonly BriefAnalysis['checklist'][number][];
-  readonly missingItems: readonly BriefAnalysis['missingItems'][number][];
-  readonly ambiguousItems: readonly BriefAnalysis['ambiguousItems'][number][];
-  readonly conflicts: readonly BriefAnalysis['conflicts'][number][];
+  readonly fields: ReadonlyArray<
+    Pick<BriefAnalysis['fields'][number], 'origin'> & {
+      value?: string | null;
+      hasValue?: boolean;
+    }
+  >;
+  readonly checklist: ReadonlyArray<
+    Pick<BriefAnalysis['checklist'][number], 'origin' | 'status'>
+  >;
+  readonly missingItems: ReadonlyArray<unknown>;
+  readonly ambiguousItems: ReadonlyArray<unknown>;
+  readonly conflicts: ReadonlyArray<unknown>;
 }): boolean {
   return (
     analysis.missingItems.length > 0 ||
     analysis.ambiguousItems.length > 0 ||
     analysis.conflicts.length > 0 ||
-    analysis.fields.some(
-      (field) =>
-        !isConfirmedOrigin(field.origin) || !hasNonEmptyValue(field.value),
-    ) ||
+    analysis.fields.some((field) => {
+      if (!isConfirmedOrigin(field.origin)) return true;
+      if (typeof field.hasValue === 'boolean') return !field.hasValue;
+      return !hasNonEmptyValue(field.value);
+    }) ||
     analysis.checklist.some(
       (item) =>
         !isConfirmedOrigin(item.origin) || item.status !== 'confirmed',
@@ -136,10 +180,10 @@ export function computeReadiness(
   ).length;
   const unverifiedCount = downgradedItemIds.size + orphanUnverifiedSpanCount;
 
-  // Gap IDs resolved by a user-selected clarifying question answer
+  // Gap IDs resolved by a confirmed clarifying question answer (option or confirmed custom reply)
   const resolvedGapIds = new Set<string>();
   for (const question of analysis.questions) {
-    if (question.selectedOptionId !== null) {
+    if (isQuestionResolved(question)) {
       for (const gapId of question.linkedGapIds) {
         resolvedGapIds.add(gapId);
       }

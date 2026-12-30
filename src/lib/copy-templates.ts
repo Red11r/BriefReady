@@ -8,6 +8,7 @@
 import { PROJECT_TYPE_LABELS } from './constants';
 import type { ClarifyingQuestion, ProjectType } from './contracts';
 import { restorePlaceholders, type PiiEntry } from './pii';
+import { isQuestionResolved } from './readiness';
 
 export interface FollowUpCopyOptions {
   projectTitle?: string;
@@ -34,7 +35,7 @@ function getOpenQuestionsSorted(
   questions: readonly ClarifyingQuestion[],
 ): ClarifyingQuestion[] {
   return [...questions]
-    .filter((q) => q.selectedOptionId === null)
+    .filter((q) => !q.dismissed && !isQuestionResolved(q))
     .sort((a, b) => a.rank - b.rank);
 }
 

@@ -279,4 +279,28 @@ describe('detectScopeClashes', () => {
     });
     expect(scope.conflicts).toHaveLength(0);
   });
+
+  it('detects Hinglish tight timelines/hazaar amounts and multiple distinct Rule 4 budget contradictions', () => {
+    const hinglish = detectScopeClashes({
+      analyzedText:
+        'Swiggy clone chahiye agle friday tak, budget ₹15 hazaar max.',
+      spans: [],
+      fields: [],
+      checklist: [],
+    });
+    expect(hinglish.conflicts.some((c) => c.type === 'budget_vs_scope')).toBe(true);
+    expect(hinglish.conflicts.some((c) => c.type === 'timeline_vs_scope')).toBe(true);
+
+    const multiBudget = detectScopeClashes({
+      analyzedText:
+        'First mail said ₹15,000. Next mail said ₹60,000. Final call mentioned ₹2,00,000.',
+      spans: [],
+      fields: [],
+      checklist: [],
+    });
+    const internal = multiBudget.conflicts.filter((c) =>
+      c.id.startsWith('rule-cf-budget-internal'),
+    );
+    expect(internal.length).toBeGreaterThanOrEqual(2);
+  });
 });

@@ -16,7 +16,11 @@ import {
   type ResponseSource,
   type VerificationMeta,
 } from './contracts';
-import { hasNonEmptyValue, isConfirmedOrigin } from './readiness';
+import {
+  hasNonEmptyValue,
+  isConfirmedOrigin,
+  isQuestionResolved,
+} from './readiness';
 
 export interface SerializeBriefInput {
   analysis: BriefAnalysis;
@@ -157,13 +161,33 @@ export function serializeBriefExport(input: SerializeBriefInput): BriefExport {
     const hasValidSelection =
       question.selectedOptionId !== null &&
       validOptionIds.has(question.selectedOptionId);
+    const hasCustomText =
+      hasNonEmptyValue(question.clientResponse) ||
+      (question.responseStatus === 'answered_custom' ||
+        question.responseStatus === 'needs_confirmation');
+    const keepResolvedValue = hasValidSelection || hasCustomText;
+
+    const nextStatus: BriefAnalysis['questions'][number]['responseStatus'] =
+      question.responseStatus === 'answered_custom' ||
+      question.responseStatus === 'needs_confirmation'
+        ? question.responseStatus
+        : hasValidSelection
+          ? 'answered_option'
+          : 'open';
+
     return {
       ...question,
       linkedGapIds: uniqueIds(
         question.linkedGapIds.filter((id) => validGapIds.has(id)),
       ),
       selectedOptionId: hasValidSelection ? question.selectedOptionId : null,
-      resolvedValue: hasValidSelection ? question.resolvedValue : null,
+      resolvedValue: keepResolvedValue ? question.resolvedValue : null,
+      origin: question.origin ?? 'ai_suggestion',
+      isCustom: question.isCustom ?? false,
+      clientResponse: question.clientResponse ?? null,
+      responseStatus: nextStatus,
+      respondedAt: question.respondedAt ?? null,
+      dismissed: question.dismissed ?? false,
     };
   });
 
@@ -204,7 +228,7 @@ export function serializeBriefExport(input: SerializeBriefInput): BriefExport {
 
   const openQuestionIds = uniqueIds(
     questions
-      .filter((question) => question.selectedOptionId === null)
+      .filter((question) => !question.dismissed && !isQuestionResolved(question))
       .map((question) => question.id),
   );
 
@@ -236,4 +260,87 @@ export function serializeBriefExport(input: SerializeBriefInput): BriefExport {
   };
 
   return BriefExportSchema.parse(exportPayload);
+}
+
+export interface KnowledgeGraphSummary {
+  totalNodes: number;
+  totalEdges: number;
+  spans: number;
+  verifiedSpans: number;
+  unverifiedSpans: number;
+  fields: number;
+  checklist: number;
+  missing: number;
+  ambiguous: number;
+  conflicts: number;
+  questions: number;
+  answeredQuestions: number;
+}
+
+/**
+ * Compute deterministic node & edge counts for the Round 3 Knowledge Graph
+ * preview graphic using the exact same ID graph serialized in `brief.json`.
+ */
+export function computeKnowledgeGraphSummary(
+  analysis: BriefAnalysis,
+): KnowledgeGraphSummary {
+  const verifiedSpans = analysis.spans.filter(
+    (s) => s.verificationStatus !== 'unverified',
+  ).length;
+  const unverifiedSpans = analysis.spans.length - verifiedSpans;
+  const activeQuestions = analysis.questions.filter((q) => !q.dismissed);
+  const answeredQuestions = activeQuestions.filter(isQuestionResolved).length;
+
+  const validSpanIds = new Set(analysis.spans.map((s) => s.id));
+  const validGapIds = new Set<string>([
+    ...analysis.missingItems.map((m) => m.id),
+    ...analysis.ambiguousItems.map((a) => a.id),
+    ...analysis.conflicts.map((c) => c.id),
+    ...analysis.checklist.map((c) => c.id),
+    ...analysis.fields.map((f) => f.id),
+  ]);
+
+  let edges = 0;
+  for (const field of analysis.fields) {
+    edges += new Set(field.spanIds.filter((id) => validSpanIds.has(id))).size;
+  }
+  for (const item of analysis.checklist) {
+    edges += new Set(item.spanIds.filter((id) => validSpanIds.has(id))).size;
+  }
+  for (const amb of analysis.ambiguousItems) {
+    if (amb.spanId && validSpanIds.has(amb.spanId)) edges += 1;
+  }
+  for (const conflict of analysis.conflicts) {
+    for (const claim of conflict.rawClaims) {
+      if (claim.spanId && validSpanIds.has(claim.spanId)) edges += 1;
+    }
+  }
+  for (const question of activeQuestions) {
+    edges += new Set(question.linkedGapIds.filter((id) => validGapIds.has(id)))
+      .size;
+  }
+
+  const totalNodes =
+    analysis.spans.length +
+    analysis.fields.length +
+    analysis.checklist.length +
+    analysis.missingItems.length +
+    analysis.ambiguousItems.length +
+    analysis.conflicts.length +
+    activeQuestions.length;
+
+  return {
+    totalNodes,
+    totalEdges: edges,
+    spans: analysis.spans.length,
+    verifiedSpans,
+    unverifiedSpans,
+    fields: analysis.fields.length,
+    checklist: analysis.checklist.length,
+    missing: analysis.missingItems.length,
+    ambiguous: analysis.ambiguousItems.length,
+    conflicts: analysis.conflicts.length,
+    questions: activeQuestions.length,
+    answeredQuestions,
+  };
 }

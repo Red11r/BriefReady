@@ -17,8 +17,10 @@ import { QuestionsPane } from '@/components/questions-pane/QuestionsPane';
 import { SourcePane } from '@/components/source-pane/SourcePane';
 import type {
   BriefAnalysis,
+  FieldKey,
   PhaseBStatus,
   ProjectType,
+  QuestionOption,
   VerificationMeta,
 } from '@/lib/contracts';
 import type { PiiEntry } from '@/lib/pii';
@@ -40,6 +42,27 @@ export interface WorkspaceShellProps {
   onEditField: (fieldId: string, value: string | null) => void;
   onConfirmItem: (target: OverrideTarget, id: string) => void;
   onResolveQuestion: (questionId: string, optionId: string | null) => void;
+  onEditQuestion?: (payload: {
+    questionId: string;
+    prompt: string;
+    whyItMatters: string;
+    options?: QuestionOption[];
+  }) => void;
+  onAddQuestion?: (payload: {
+    id: string;
+    prompt: string;
+    whyItMatters: string;
+    linkedGapIds?: string[];
+  }) => void;
+  onToggleDismissQuestion?: (questionId: string, dismissed?: boolean) => void;
+  onSetClientResponse?: (questionId: string, response: string) => void;
+  onConfirmClientResponse?: (questionId: string) => void;
+  onApplyResponseToField?: (payload: {
+    questionId: string;
+    fieldKey: FieldKey;
+    fieldLabel: string;
+    value: string;
+  }) => void;
   onRetryQuestions: () => void;
   isRetryingQuestions?: boolean;
   retryError?: string | null;
@@ -61,6 +84,12 @@ export function WorkspaceShell({
   onEditField,
   onConfirmItem,
   onResolveQuestion,
+  onEditQuestion,
+  onAddQuestion,
+  onToggleDismissQuestion,
+  onSetClientResponse,
+  onConfirmClientResponse,
+  onApplyResponseToField,
   onRetryQuestions,
   isRetryingQuestions = false,
   retryError = null,
@@ -259,6 +288,12 @@ export function WorkspaceShell({
             activeItemId={activeItemId}
             onSelectItem={onSelectItem}
             onResolveQuestion={onResolveQuestion}
+            onEditQuestion={onEditQuestion}
+            onAddQuestion={onAddQuestion}
+            onToggleDismissQuestion={onToggleDismissQuestion}
+            onSetClientResponse={onSetClientResponse}
+            onConfirmClientResponse={onConfirmClientResponse}
+            onApplyResponseToField={onApplyResponseToField}
             onRetryQuestions={onRetryQuestions}
             isRetryingQuestions={isRetryingQuestions}
             retryError={retryError}

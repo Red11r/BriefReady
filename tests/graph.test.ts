@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { BriefExportSchema, type BriefAnalysis } from '@/lib/contracts';
-import { serializeBriefExport } from '@/lib/graph';
+import { computeKnowledgeGraphSummary, serializeBriefExport } from '@/lib/graph';
 import { computeReadiness } from '@/lib/readiness';
 import { SAMPLES, getSampleById } from '@/lib/samples';
 

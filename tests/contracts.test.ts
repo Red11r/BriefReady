@@ -540,6 +540,38 @@ describe('QuestionsRequestSchema bounds', () => {
     expect(
       QuestionsRequestSchema.safeParse({
         ...empty,
+        fields: [
+          {
+            id: 'f-raw',
+            key: 'goal' as const,
+            label: 'Goal',
+            value: 'should be forbidden',
+            origin: 'quote' as const,
+            spanIds: [],
+          },
+        ],
+      }).success,
+    ).toBe(false);
+
+    expect(
+      QuestionsRequestSchema.safeParse({
+        ...empty,
+        conflicts: [
+          {
+            id: 'c-raw',
+            type: 'budget_vs_scope' as const,
+            title: 'Clash',
+            summary: 'Summary',
+            rawClaims: [{ claim: 'secret quote', spanId: null }],
+            severity: 'blocker' as const,
+          },
+        ],
+      }).success,
+    ).toBe(false);
+
+    expect(
+      QuestionsRequestSchema.safeParse({
+        ...empty,
         missingItems: [
           {
             id: 'm1',

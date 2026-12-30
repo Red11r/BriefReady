@@ -30,10 +30,12 @@ import { useDialogLightDismiss } from '@/components/ui/useDialogLightDismiss';
 import { PROJECT_TYPE_LABELS } from '@/lib/constants';
 import { computeReadiness, getReadinessTone, type ReadinessTone } from '@/lib/readiness';
 import { hasProjectContent, type ClientProject } from '@/lib/state';
+import type { AnalysisStage } from './StagedLoader';
 
 export interface ProjectsSidebarProps {
   projects: readonly ClientProject[];
   activeProjectId: string;
+  analyzingStageById?: Readonly<Record<string, AnalysisStage>>;
   desktopOpen: boolean;
   mobileOpen: boolean;
   piiEnabled: boolean;
@@ -55,6 +57,7 @@ export interface ProjectsSidebarProps {
 
 type RingState =
   | { kind: 'score'; score: number }
+  | { kind: 'analyzing'; stage: AnalysisStage }
   | { kind: 'draft' }
   | { kind: 'non_project' };
 
@@ -62,6 +65,13 @@ interface ProjectMeta {
   text: string;
   ring: RingState;
 }
+
+const ANALYZING_STAGE_LABELS: Record<AnalysisStage, string> = {
+  extracting: 'Extracting…',
+  verifying: 'Verifying…',
+  questions: 'Questions…',
+  done: 'Finishing…',
+};
 
 const RING_TONE_CLASSES: Record<ReadinessTone, string> = {
   verified: 'text-badge-verified-fg',
@@ -74,7 +84,17 @@ const RING_STROKE = 2.75;
 const RING_CIRCUMFERENCE = 2 * Math.PI * RING_RADIUS;
 const ARCHIVE_TOAST_MS = 5000;
 
-function getProjectMeta(project: ClientProject): ProjectMeta {
+function getProjectMeta(
+  project: ClientProject,
+  analyzingStage?: AnalysisStage,
+): ProjectMeta {
+  if (analyzingStage) {
+    return {
+      text: ANALYZING_STAGE_LABELS[analyzingStage],
+      ring: { kind: 'analyzing', stage: analyzingStage },
+    };
+  }
+
   const { analysis, projectTypeOverride, source } = project.workspace;
 
   if (analysis) {
@@ -106,6 +126,48 @@ function getProjectMeta(project: ClientProject): ProjectMeta {
 }
 
 function ReadinessRing({ ring }: { ring: RingState }) {
+  if (ring.kind === 'analyzing') {
+    const label = ANALYZING_STAGE_LABELS[ring.stage];
+    return (
+      <span
+        role="status"
+        aria-label={`Analyzing brief: ${label}`}
+        title={label}
+        className="relative inline-flex h-[30px] w-[30px] shrink-0 items-center justify-center"
+      >
+        <svg
+          width={30}
+          height={30}
+          viewBox="0 0 32 32"
+          aria-hidden="true"
+          className="sidebar-ring-spinner"
+        >
+          <circle
+            cx={16}
+            cy={16}
+            r={RING_RADIUS}
+            fill="none"
+            stroke="currentColor"
+            strokeWidth={RING_STROKE}
+            strokeOpacity={0.22}
+            className="text-line-strong"
+          />
+          <circle
+            cx={16}
+            cy={16}
+            r={RING_RADIUS}
+            fill="none"
+            stroke="currentColor"
+            strokeWidth={RING_STROKE}
+            strokeLinecap="round"
+            strokeDasharray={`${RING_CIRCUMFERENCE * 0.28} ${RING_CIRCUMFERENCE * 0.72}`}
+            className="text-ink-muted"
+          />
+        </svg>
+      </span>
+    );
+  }
+
   if (ring.kind === 'draft') {
     return (
       <span
@@ -1169,6 +1231,7 @@ function SidebarSwipeViews({
 export function ProjectsSidebar({
   projects,
   activeProjectId,
+  analyzingStageById,
   desktopOpen,
   mobileOpen,
   piiEnabled,
@@ -1208,17 +1271,19 @@ export function ProjectsSidebar({
   const metaById = useMemo(() => {
     const map = new Map<string, ProjectMeta>();
     for (const project of projects) {
-      map.set(project.id, getProjectMeta(project));
+      map.set(project.id, getProjectMeta(project, analyzingStageById?.[project.id]));
     }
     return map;
-  }, [projects]);
+  }, [projects, analyzingStageById]);
 
   const activeProjects = useMemo(
     () =>
       projects.filter(
-        (p) => !p.archived && (hasProjectContent(p) || p.pinned),
+        (p) =>
+          !p.archived &&
+          (hasProjectContent(p) || p.pinned || Boolean(analyzingStageById?.[p.id])),
       ),
-    [projects],
+    [projects, analyzingStageById],
   );
   const archivedProjects = useMemo(
     () => projects.filter((p) => p.archived),

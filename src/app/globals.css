@@ -1121,6 +1121,22 @@
   transition: stroke-dashoffset 280ms var(--ease-out);
 }
 
+.sidebar-ring-spinner {
+  animation: loaderSpin 950ms linear infinite;
+  transform-origin: center;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .sidebar-ring-spinner {
+    animation: sidebarRingPulse 1.6s ease-in-out infinite;
+  }
+}
+
+@keyframes sidebarRingPulse {
+  0%, 100% { opacity: 0.45; }
+  50% { opacity: 1; }
+}
+
 /* Per-project three-dot action menu popover (native Popover API + Anchor Positioning) */
 .project-menu-popover {
   position: fixed;

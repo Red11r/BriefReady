@@ -133,6 +133,17 @@ export const QuestionOptionSchema = z.object({
 });
 export type QuestionOption = z.infer<typeof QuestionOptionSchema>;
 
+export const QuestionOriginSchema = z.enum(['ai_suggestion', 'user_override']);
+export type QuestionOrigin = z.infer<typeof QuestionOriginSchema>;
+
+export const QuestionResponseStatusSchema = z.enum([
+  'open',
+  'answered_option',
+  'answered_custom',
+  'needs_confirmation',
+]);
+export type QuestionResponseStatus = z.infer<typeof QuestionResponseStatusSchema>;
+
 export const ClarifyingQuestionSchema = z.object({
   id: z.string().min(1),
   rank: z.number().int().positive(),
@@ -142,6 +153,13 @@ export const ClarifyingQuestionSchema = z.object({
   options: z.array(QuestionOptionSchema),
   selectedOptionId: z.string().min(1).nullable(),
   resolvedValue: z.string().nullable(),
+  // Additive Round 2 fields (optional for backward compatibility with frozen samples & v1 sessions).
+  origin: QuestionOriginSchema.optional(),
+  isCustom: z.boolean().optional(),
+  clientResponse: z.string().nullable().optional(),
+  responseStatus: QuestionResponseStatusSchema.optional(),
+  respondedAt: z.string().nullable().optional(),
+  dismissed: z.boolean().optional(),
 });
 export type ClarifyingQuestion = z.infer<typeof ClarifyingQuestionSchema>;
 
@@ -384,57 +402,61 @@ export type ApiError = z.infer<typeof ApiErrorSchema>;
 // Bounded item schemas for Phase B retry to prevent oversized request payloads.
 const BoundedIdSchema = z.string().min(1).max(200);
 const BoundedTextSchema = z.string().min(1).max(2_000);
-const BoundedNullableTextSchema = z.string().max(2_000).nullable();
 
-const QuestionsRequestFieldSchema = z.object({
-  id: BoundedIdSchema,
-  key: FieldKeySchema,
-  label: BoundedTextSchema,
-  value: BoundedNullableTextSchema,
-  origin: OriginSchema,
-  spanIds: z.array(BoundedIdSchema).max(50),
-});
+const QuestionsRequestFieldSchema = z
+  .object({
+    id: BoundedIdSchema,
+    key: FieldKeySchema,
+    label: BoundedTextSchema,
+    hasValue: z.boolean().optional(),
+    origin: OriginSchema,
+    spanIds: z.array(BoundedIdSchema).max(50),
+  })
+  .strict();
 
-const QuestionsRequestChecklistItemSchema = z.object({
-  id: BoundedIdSchema,
-  label: BoundedTextSchema,
-  category: BoundedTextSchema,
-  origin: OriginSchema,
-  spanIds: z.array(BoundedIdSchema).max(50),
-  status: ChecklistStatusSchema,
-});
+const QuestionsRequestChecklistItemSchema = z
+  .object({
+    id: BoundedIdSchema,
+    label: BoundedTextSchema,
+    category: BoundedTextSchema,
+    origin: OriginSchema,
+    spanIds: z.array(BoundedIdSchema).max(50),
+    status: ChecklistStatusSchema,
+  })
+  .strict();
 
-const QuestionsRequestMissingItemSchema = z.object({
-  id: BoundedIdSchema,
-  field: BoundedTextSchema,
-  label: BoundedTextSchema,
-  reason: BoundedTextSchema,
-  severity: SeveritySchema,
-});
+const QuestionsRequestMissingItemSchema = z
+  .object({
+    id: BoundedIdSchema,
+    field: BoundedTextSchema,
+    label: BoundedTextSchema,
+    reason: BoundedTextSchema,
+    severity: SeveritySchema,
+  })
+  .strict();
 
-const QuestionsRequestAmbiguousItemSchema = z.object({
-  id: BoundedIdSchema,
-  term: BoundedTextSchema,
-  reason: BoundedTextSchema,
-  spanId: BoundedIdSchema.nullable(),
-  origin: OriginSchema,
-});
+const QuestionsRequestAmbiguousItemSchema = z
+  .object({
+    id: BoundedIdSchema,
+    term: BoundedTextSchema,
+    reason: BoundedTextSchema,
+    spanId: BoundedIdSchema.nullable(),
+    origin: OriginSchema,
+  })
+  .strict();
 
-const QuestionsRequestConflictClaimSchema = z.object({
-  claim: BoundedTextSchema,
-  spanId: BoundedIdSchema.nullable(),
-});
+const QuestionsRequestConflictItemSchema = z
+  .object({
+    id: BoundedIdSchema,
+    type: ConflictTypeSchema,
+    title: BoundedTextSchema,
+    summary: BoundedTextSchema,
+    severity: SeveritySchema,
+  })
+  .strict();
 
-const QuestionsRequestConflictItemSchema = z.object({
-  id: BoundedIdSchema,
-  type: ConflictTypeSchema,
-  title: BoundedTextSchema,
-  summary: BoundedTextSchema,
-  rawClaims: z.array(QuestionsRequestConflictClaimSchema).max(20),
-  severity: SeveritySchema,
-});
-
-// Strictly forbids `rawText` and `spans` so Phase B retry enforces zero raw chat exposure.
+// Strictly forbids `rawText`, `spans`, `fields[].value`, and `conflicts[].rawClaims`
+// so Phase B retry enforces zero raw chat exposure at the API schema boundary.
 export const QuestionsRequestSchema = z
   .object({
     projectType: ProjectTypeSchema.nullable(),

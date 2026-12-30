@@ -110,20 +110,40 @@ export interface PhaseBPayload {
   }>;
 }
 
-export interface BuildPhaseBPayloadInput {
+export interface PhaseBPayloadInput {
   projectType: ProjectType | null;
-  fields: readonly BriefField[];
-  checklist: readonly ChecklistItem[];
-  missingItems: readonly MissingItem[];
-  ambiguousItems: readonly AmbiguousItem[];
-  conflicts: readonly ConflictItem[];
+  fields: ReadonlyArray<
+    Pick<BriefField, 'id' | 'key' | 'label' | 'origin'> & {
+      value?: string | null;
+      hasValue?: boolean;
+      spanIds?: readonly string[];
+    }
+  >;
+  checklist: ReadonlyArray<
+    Pick<ChecklistItem, 'id' | 'label' | 'category' | 'origin' | 'status'> & {
+      spanIds?: readonly string[];
+    }
+  >;
+  missingItems: ReadonlyArray<
+    Pick<MissingItem, 'id' | 'field' | 'label' | 'reason' | 'severity'>
+  >;
+  ambiguousItems: ReadonlyArray<
+    Pick<AmbiguousItem, 'id' | 'term' | 'reason' | 'origin'> & {
+      spanId?: string | null;
+    }
+  >;
+  conflicts: ReadonlyArray<
+    Pick<ConflictItem, 'id' | 'type' | 'title' | 'summary' | 'severity'> & {
+      rawClaims?: ReadonlyArray<{ claim: string; spanId: string | null }>;
+    }
+  >;
 }
 
 /**
  * Construct a strict verified-gaps-only payload for Phase B.
  * Guarantees zero raw chat text, zero spans, and zero raw quotes leave Phase A.
  */
-export function buildPhaseBPayload(input: BuildPhaseBPayloadInput): PhaseBPayload {
+export function buildPhaseBPayload(input: PhaseBPayloadInput): PhaseBPayload {
   return {
     projectType: input.projectType,
     fields: input.fields.map((field) => ({
@@ -131,7 +151,10 @@ export function buildPhaseBPayload(input: BuildPhaseBPayloadInput): PhaseBPayloa
       key: field.key,
       label: field.label,
       origin: field.origin,
-      hasValue: field.value !== null && field.value.trim().length > 0,
+      hasValue:
+        typeof field.hasValue === 'boolean'
+          ? field.hasValue
+          : typeof field.value === 'string' && field.value.trim().length > 0,
     })),
     checklist: input.checklist.map((item) => ({
       id: item.id,

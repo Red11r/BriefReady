@@ -8,8 +8,10 @@
 import type {
   BriefAnalysis,
   ClarifyingQuestion,
+  FieldKey,
   PhaseBStatus,
   ProjectType,
+  QuestionOption,
   ResponseSource,
   VerificationMeta,
 } from '@/lib/contracts';
@@ -87,6 +89,56 @@ export type WorkspaceAction =
         questionId: string;
         optionId: string | null;
         resolvedValue?: string | null;
+      };
+    }
+  | {
+      type: 'EDIT_QUESTION';
+      payload: {
+        questionId: string;
+        prompt: string;
+        whyItMatters: string;
+        options?: QuestionOption[];
+      };
+    }
+  | {
+      type: 'ADD_QUESTION';
+      payload: {
+        id: string;
+        prompt: string;
+        whyItMatters: string;
+        linkedGapIds?: string[];
+        options?: QuestionOption[];
+      };
+    }
+  | {
+      type: 'TOGGLE_DISMISS_QUESTION';
+      payload: {
+        questionId: string;
+        dismissed?: boolean;
+      };
+    }
+  | {
+      type: 'SET_CLIENT_RESPONSE';
+      payload: {
+        questionId: string;
+        response: string;
+      };
+    }
+  | {
+      type: 'CONFIRM_CLIENT_RESPONSE';
+      payload: {
+        questionId: string;
+        nowIso?: string;
+      };
+    }
+  | {
+      type: 'APPLY_RESPONSE_TO_FIELD';
+      payload: {
+        questionId: string;
+        fieldKey: FieldKey;
+        fieldLabel: string;
+        value: string;
+        fieldId?: string;
       };
     }
   | {
@@ -293,6 +345,12 @@ export function workspaceReducer(
           ...question,
           selectedOptionId: optionId,
           resolvedValue: nextResolvedValue,
+          clientResponse: optionId !== null ? null : question.clientResponse ?? null,
+          responseStatus:
+            optionId !== null
+              ? ('answered_option' as const)
+              : ('open' as const),
+          respondedAt: optionId !== null ? new Date().toISOString() : null,
         };
       });
 
@@ -304,6 +362,206 @@ export function workspaceReducer(
           ...state.analysis,
           questions,
         },
+      };
+    }
+
+    case 'EDIT_QUESTION': {
+      if (!state.analysis) return state;
+      const { questionId, options } = action.payload;
+      const prompt = action.payload.prompt.trim();
+      const whyItMatters = action.payload.whyItMatters.trim();
+      if (!prompt) return state;
+
+      let changed = false;
+      const questions = state.analysis.questions.map((question) => {
+        if (question.id !== questionId) return question;
+        changed = true;
+        const nextOptions = options
+          ? options.map((opt) => ({
+              ...opt,
+              text: opt.text.trim() || opt.text,
+              impact: opt.impact.trim() || 'Impact pending confirmation.',
+            }))
+          : question.options;
+        const updatedResolvedValue =
+          question.selectedOptionId !== null &&
+          question.responseStatus !== 'answered_custom'
+            ? (nextOptions.find((o) => o.id === question.selectedOptionId)
+                ?.text ?? question.resolvedValue)
+            : question.resolvedValue;
+
+        return {
+          ...question,
+          prompt,
+          whyItMatters: whyItMatters || question.whyItMatters,
+          options: nextOptions,
+          resolvedValue: updatedResolvedValue,
+          origin: 'user_override' as const,
+        };
+      });
+
+      if (!changed) return state;
+      return { ...state, analysis: { ...state.analysis, questions } };
+    }
+
+    case 'ADD_QUESTION': {
+      if (!state.analysis) return state;
+      const prompt = action.payload.prompt.trim();
+      if (!prompt) return state;
+      const whyItMatters =
+        action.payload.whyItMatters.trim() ||
+        'Added manually during brief review.';
+      const existingIds = new Set(state.analysis.questions.map((q) => q.id));
+      let nextId = action.payload.id.trim() || 'custom-q-1';
+      let suffix = 2;
+      while (existingIds.has(nextId)) {
+        nextId = `${action.payload.id.trim() || 'custom-q'}-${suffix++}`;
+      }
+      const maxRank = state.analysis.questions.reduce(
+        (max, q) => Math.max(max, q.rank),
+        0,
+      );
+      const newQuestion: ClarifyingQuestion = {
+        id: nextId,
+        rank: maxRank + 1,
+        prompt,
+        whyItMatters,
+        linkedGapIds: action.payload.linkedGapIds ?? [],
+        options: action.payload.options ?? [],
+        selectedOptionId: null,
+        resolvedValue: null,
+        origin: 'user_override',
+        isCustom: true,
+        clientResponse: null,
+        responseStatus: 'open',
+        respondedAt: null,
+        dismissed: false,
+      };
+      return {
+        ...state,
+        analysis: {
+          ...state.analysis,
+          questions: [...state.analysis.questions, newQuestion],
+        },
+      };
+    }
+
+    case 'TOGGLE_DISMISS_QUESTION': {
+      if (!state.analysis) return state;
+      const { questionId, dismissed } = action.payload;
+      let changed = false;
+      const questions = state.analysis.questions.map((question) => {
+        if (question.id !== questionId) return question;
+        const nextDismissed = dismissed ?? !question.dismissed;
+        if (Boolean(question.dismissed) === nextDismissed) return question;
+        changed = true;
+        return { ...question, dismissed: nextDismissed };
+      });
+      if (!changed) return state;
+      return { ...state, analysis: { ...state.analysis, questions } };
+    }
+
+    case 'SET_CLIENT_RESPONSE': {
+      if (!state.analysis) return state;
+      const { questionId, response } = action.payload;
+      const trimmed = response.trim();
+      let changed = false;
+      const questions = state.analysis.questions.map((question) => {
+        if (question.id !== questionId) return question;
+        changed = true;
+        if (!trimmed) {
+          return {
+            ...question,
+            clientResponse: null,
+            resolvedValue:
+              question.selectedOptionId !== null
+                ? (question.options.find(
+                    (o) => o.id === question.selectedOptionId,
+                  )?.text ?? null)
+                : null,
+            responseStatus:
+              question.selectedOptionId !== null
+                ? ('answered_option' as const)
+                : ('open' as const),
+            respondedAt: null,
+          };
+        }
+        return {
+          ...question,
+          selectedOptionId: null,
+          clientResponse: response,
+          resolvedValue: trimmed,
+          // Always require explicit confirmation before counting toward Readiness.
+          responseStatus: 'needs_confirmation' as const,
+          respondedAt: null,
+        };
+      });
+      if (!changed) return state;
+      return { ...state, analysis: { ...state.analysis, questions } };
+    }
+
+    case 'CONFIRM_CLIENT_RESPONSE': {
+      if (!state.analysis) return state;
+      const { questionId, nowIso } = action.payload;
+      let changed = false;
+      const questions = state.analysis.questions.map((question) => {
+        if (question.id !== questionId) return question;
+        const text = (question.clientResponse ?? question.resolvedValue ?? '').trim();
+        if (!text) return question;
+        changed = true;
+        return {
+          ...question,
+          selectedOptionId: null,
+          clientResponse: question.clientResponse ?? text,
+          resolvedValue: text,
+          responseStatus: 'answered_custom' as const,
+          respondedAt: nowIso ?? new Date().toISOString(),
+          origin: 'user_override' as const,
+        };
+      });
+      if (!changed) return state;
+      return { ...state, analysis: { ...state.analysis, questions } };
+    }
+
+    case 'APPLY_RESPONSE_TO_FIELD': {
+      if (!state.analysis) return state;
+      const { fieldKey, fieldLabel, fieldId } = action.payload;
+      const value = action.payload.value.trim();
+      if (!value) return state;
+
+      const existingIdx = state.analysis.fields.findIndex(
+        (f) => f.key === fieldKey,
+      );
+      let fields: BriefAnalysis['fields'];
+      if (existingIdx >= 0) {
+        fields = state.analysis.fields.map((f, idx) =>
+          idx === existingIdx
+            ? { ...f, value, origin: 'user_override' as const }
+            : f,
+        );
+      } else {
+        const existingIds = new Set(state.analysis.fields.map((f) => f.id));
+        let nextId = fieldId?.trim() || `fld-user-${fieldKey}`;
+        let suffix = 2;
+        while (existingIds.has(nextId)) {
+          nextId = `fld-user-${fieldKey}-${suffix++}`;
+        }
+        fields = [
+          ...state.analysis.fields,
+          {
+            id: nextId,
+            key: fieldKey,
+            label: fieldLabel.trim() || fieldKey,
+            value,
+            origin: 'user_override',
+            spanIds: [],
+          },
+        ];
+      }
+
+      return {
+        ...state,
+        analysis: { ...state.analysis, fields },
       };
     }
 
@@ -333,8 +591,16 @@ export function workspaceReducer(
       const { questions: incomingQuestions, phaseBStatus } = action.payload;
 
       const existingById = new Map<string, ClarifyingQuestion>();
+      const coveredGapSignatures = new Set<string>();
+      const gapSignature = (ids: readonly string[]) =>
+        ids.length > 0 ? [...new Set(ids)].sort().join('|') : '';
+
       for (const existing of state.analysis.questions) {
         existingById.set(existing.id, existing);
+        if (!existing.dismissed) {
+          const sig = gapSignature(existing.linkedGapIds);
+          if (sig) coveredGapSignatures.add(sig);
+        }
       }
 
       const mergedById = new Map<string, ClarifyingQuestion>(existingById);
@@ -346,13 +612,26 @@ export function workspaceReducer(
         seenIncomingIds.add(incoming.id);
         const existing = existingById.get(incoming.id);
         if (!existing) {
+          const sig = gapSignature(incoming.linkedGapIds);
+          // Avoid duplicating an already-covered gap when Phase B retry generates fresh IDs.
+          if (sig && coveredGapSignatures.has(sig)) {
+            continue;
+          }
+          if (sig) coveredGapSignatures.add(sig);
           mergedById.set(incoming.id, incoming);
           continue;
         }
-        // Never overwrite user-resolved questions on Phase B retry
+        // Never overwrite user-edited, custom, dismissed, or answered questions on Phase B retry.
         if (
+          existing.origin === 'user_override' ||
+          existing.isCustom ||
+          existing.dismissed ||
           existing.selectedOptionId !== null ||
-          existing.resolvedValue !== null
+          (existing.clientResponse !== null && existing.clientResponse !== undefined) ||
+          existing.resolvedValue !== null ||
+          existing.responseStatus === 'needs_confirmation' ||
+          existing.responseStatus === 'answered_custom' ||
+          existing.responseStatus === 'answered_option'
         ) {
           continue;
         }

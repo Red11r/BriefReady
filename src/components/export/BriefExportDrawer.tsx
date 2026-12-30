@@ -4,6 +4,10 @@ import {
   Check,
   Copy,
   DownloadSimple,
+  FileCode,
+  GitBranch,
+  Graph,
+  Sparkle,
   X,
 } from '@phosphor-icons/react';
 import { useEffect, useMemo, useRef, useState } from 'react';
@@ -11,19 +15,49 @@ import { InfoTip } from '@/components/header/InfoTip';
 import { FallbackBadge } from '@/components/ui/FallbackBadge';
 import { useCopyFeedback } from '@/components/ui/useCopyFeedback';
 import { useDialogLightDismiss } from '@/components/ui/useDialogLightDismiss';
-import type { BriefExport } from '@/lib/contracts';
+import type { BriefAnalysis, BriefExport } from '@/lib/contracts';
+import { KnowledgeGraphPreview } from './KnowledgeGraphPreview';
 
 export interface BriefExportDrawerProps {
   open: boolean;
   onClose: () => void;
   exportData: BriefExport | null;
+  analysis?: BriefAnalysis | null;
 }
+
+type DrawerTabId = 'json' | 'graph' | 'prd' | 'spec' | 'github';
+
+const R3_HANDOFF_PREVIEWS: Record<
+  'prd' | 'spec' | 'github',
+  { label: string; title: string; description: string }
+> = {
+  prd: {
+    label: 'PRD.md',
+    title: 'Product Requirements Document',
+    description:
+      'Turns verified brief fields, confirmed checklist scope, and resolved client replies into a structured PRD with explicit open-question callouts.',
+  },
+  spec: {
+    label: 'SPEC.md',
+    title: 'Technical Handoff Specification',
+    description:
+      'Produces an implementation-ready engineering spec backed by verified quote IDs, platform constraints, and detected Scope-Clash resolutions.',
+  },
+  github: {
+    label: 'GitHub Issues',
+    title: 'GitHub Issues Pack',
+    description:
+      'Drafts one formatted issue payload per confirmed deliverable and unresolved blocker for direct backlog import (zero silent assumptions).',
+  },
+};
 
 export function BriefExportDrawer({
   open,
   onClose,
   exportData,
+  analysis = null,
 }: BriefExportDrawerProps) {
+  const [activeTab, setActiveTab] = useState<DrawerTabId>('json');
   const { copied, copyError, copy, reset: resetCopy } = useCopyFeedback(2000);
   const [downloaded, setDownloaded] = useState(false);
   const dialogRef = useRef<HTMLDialogElement | null>(null);
@@ -83,8 +117,23 @@ export function BriefExportDrawer({
   }
 
   const infoContent = exportData
-    ? `Structured JSON (schema v${exportData.schemaVersion}) with explicit IDs linking fields, source quotes, gaps, and clarifying questions.`
+    ? `Structured JSON (schema v${exportData.schemaVersion}) with explicit IDs linking fields, source quotes, gaps, clarifying questions, and client replies.`
     : 'Structured JSON export linking fields, source quotes, gaps, and clarifying questions by ID.';
+
+  const tabs: ReadonlyArray<{
+    id: DrawerTabId;
+    label: string;
+    r3?: boolean;
+  }> = [
+    { id: 'json', label: 'brief.json' },
+    { id: 'graph', label: 'Graph', r3: true },
+    { id: 'prd', label: 'PRD.md', r3: true },
+    { id: 'spec', label: 'SPEC.md', r3: true },
+    { id: 'github', label: 'GitHub Issues', r3: true },
+  ];
+
+  const isHandoffPreview =
+    activeTab === 'prd' || activeTab === 'spec' || activeTab === 'github';
 
   return (
     <dialog
@@ -96,7 +145,7 @@ export function BriefExportDrawer({
       }}
       onClose={onClose}
       {...({ closedby: 'any' } as Record<string, string>)}
-      className="export-drawer my-0 ml-auto mr-0 h-dvh max-h-dvh w-full max-w-xl border-l border-line-strong bg-surface p-0 text-ink shadow-2xl"
+      className="export-drawer my-0 ml-auto mr-0 h-dvh max-h-dvh w-full max-w-2xl border-l border-line-strong bg-surface p-0 text-ink shadow-2xl"
     >
       <div className="flex h-full w-full flex-col">
         {/* Clean single-row header matching the workspace h-14 ribbon */}
@@ -106,7 +155,7 @@ export function BriefExportDrawer({
               id="brief-export-drawer-title"
               className="truncate font-display text-base font-medium tracking-[-0.02em] text-ink"
             >
-              Export brief.json
+              Export &amp; Handoff
             </h2>
             <InfoTip label="About brief.json export" content={infoContent} />
             {exportData?.source === 'fallback' && (
@@ -125,8 +174,57 @@ export function BriefExportDrawer({
           </button>
         </div>
 
-        {/* Sleek single action + summary strip */}
-        {exportData && (
+        {/* Live + Round 3 preview tabs */}
+        <div
+          role="tablist"
+          aria-label="Export views"
+          className="flex shrink-0 items-center gap-1 overflow-x-auto border-b border-line bg-surface-muted/40 px-4 py-2"
+        >
+          {tabs.map((tab) => {
+            const isSelected = activeTab === tab.id;
+            return (
+              <button
+                key={tab.id}
+                role="tab"
+                type="button"
+                aria-selected={isSelected}
+                onClick={() => setActiveTab(tab.id)}
+                className={`inline-flex shrink-0 items-center gap-1.5 rounded-full px-3 py-1 text-xs font-medium transition-colors focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ink ${
+                  isSelected
+                    ? 'bg-accent text-accent-fg'
+                    : tab.r3
+                      ? 'text-ink-subtle hover:bg-surface hover:text-ink-muted'
+                      : 'text-ink-muted hover:bg-surface hover:text-ink'
+                }`}
+              >
+                {tab.id === 'json' && (
+                  <FileCode size={13} aria-hidden="true" />
+                )}
+                {tab.id === 'graph' && (
+                  <Graph size={13} aria-hidden="true" />
+                )}
+                {tab.id === 'github' && (
+                  <GitBranch size={13} aria-hidden="true" />
+                )}
+                <span>{tab.label}</span>
+                {tab.r3 && (
+                  <span
+                    className={`rounded-full px-1.5 py-0.25 text-[9.5px] font-semibold leading-none ${
+                      isSelected
+                        ? 'bg-accent-fg/18 text-accent-fg'
+                        : 'border border-badge-ai-border bg-badge-ai-bg text-badge-ai-fg'
+                    }`}
+                  >
+                    R3
+                  </span>
+                )}
+              </button>
+            );
+          })}
+        </div>
+
+        {/* Action strip for live brief.json tab */}
+        {exportData && activeTab === 'json' && (
           <div className="flex shrink-0 flex-wrap items-center justify-between gap-3 border-b border-line px-5 py-3">
             <div className="flex items-center gap-2 text-xs tabular-nums text-ink-subtle">
               <span>{exportData.confirmedFieldIds.length} confirmed</span>
@@ -221,16 +319,9 @@ export function BriefExportDrawer({
           </div>
         )}
 
-        {/* Full-bleed calm code preview */}
+        {/* Active tab body */}
         <div className="min-h-0 flex-1 overflow-auto overscroll-none bg-void">
-          {exportData ? (
-            <pre
-              tabIndex={0}
-              className="min-h-full px-5 py-4 font-mono text-[12px] leading-[1.65] text-ink/90 focus-visible:outline-2 focus-visible:outline-offset-[-2px] focus-visible:outline-ink"
-            >
-              {formattedJson}
-            </pre>
-          ) : (
+          {!exportData ? (
             <div className="flex h-full items-center justify-center p-8 text-center">
               <p className="text-sm text-ink-muted">
                 Analyze a brief to preview and export{' '}
@@ -240,7 +331,39 @@ export function BriefExportDrawer({
                 .
               </p>
             </div>
-          )}
+          ) : activeTab === 'json' ? (
+            <pre
+              tabIndex={0}
+              className="min-h-full px-5 py-4 font-mono text-[12px] leading-[1.65] text-ink/90 focus-visible:outline-2 focus-visible:outline-offset-[-2px] focus-visible:outline-ink"
+            >
+              {formattedJson}
+            </pre>
+          ) : activeTab === 'graph' && analysis ? (
+            <KnowledgeGraphPreview analysis={analysis} />
+          ) : isHandoffPreview ? (
+            <div className="flex h-full flex-col items-center justify-center px-6 py-12 text-center">
+              <span className="inline-flex items-center gap-1.5 rounded-full border border-badge-ai-border bg-badge-ai-bg px-3 py-1 text-[11px] font-medium text-badge-ai-fg">
+                <Sparkle size={12} weight="fill" aria-hidden="true" />
+                <span>Planned for Round 3</span>
+              </span>
+              <h3 className="mt-4 font-display text-lg font-medium tracking-[-0.02em] text-ink">
+                {R3_HANDOFF_PREVIEWS[activeTab].title}
+              </h3>
+              <p className="mt-2 max-w-sm text-xs leading-relaxed text-ink-muted">
+                {R3_HANDOFF_PREVIEWS[activeTab].description}
+              </p>
+              <p className="mt-5 text-[11px] text-ink-subtle">
+                Available in Round 2:{' '}
+                <button
+                  type="button"
+                  onClick={() => setActiveTab('json')}
+                  className="font-medium text-ink underline decoration-line-strong underline-offset-2 hover:decoration-ink focus-visible:outline-2 focus-visible:outline-ink"
+                >
+                  brief.json
+                </button>
+              </p>
+            </div>
+          ) : null}
         </div>
       </div>
     </dialog>

@@ -40,7 +40,8 @@ import {
 } from './prompts';
 
 const MIN_CANDIDATE_BUDGET_MS = 1_500;
-const PHASE_B_PRIMARY_CAP_MS = 4_500;
+const PHASE_B_PRIMARY_CAP_MS = 4_000;
+const PHASE_A_INTERMEDIATE_CAP_MS = 5_500;
 
 export class PipelineError extends Error {
   readonly status: number;
@@ -153,6 +154,10 @@ function normalizePhaseBQuestions(
 ): ClarifyingQuestion[] {
   const normalized: ClarifyingQuestion[] = [];
   const usedQuestionIds = new Set(validGapIds);
+  const canonicalGapByLower = new Map<string, string>();
+  for (const id of validGapIds) {
+    canonicalGapByLower.set(id.toLowerCase(), id);
+  }
 
   for (let i = 0; i < rawQuestions.length; i++) {
     const q = rawQuestions[i];
@@ -192,10 +197,14 @@ function normalizePhaseBQuestions(
     const seenGapIds = new Set<string>();
     for (const rawGapId of q.linkedGapIds) {
       const gapId = rawGapId.trim();
-      if (!gapId || seenGapIds.has(gapId)) continue;
-      if (validGapIds.size === 0 || validGapIds.has(gapId)) {
-        seenGapIds.add(gapId);
-        dedupedGapIds.push(gapId);
+      if (!gapId) continue;
+      const canonical =
+        validGapIds.size === 0
+          ? gapId
+          : (canonicalGapByLower.get(gapId.toLowerCase()) ?? null);
+      if (canonical && !seenGapIds.has(canonical)) {
+        seenGapIds.add(canonical);
+        dedupedGapIds.push(canonical);
       }
     }
     if (dedupedGapIds.length === 0) continue;
@@ -456,7 +465,13 @@ async function runPhaseACandidates(options: {
           remainingPhaseA,
           i === 0
             ? PHASE_A_PRIMARY_MS
-            : Math.max(MIN_CANDIDATE_BUDGET_MS, Math.floor(remainingPhaseA / 2)),
+            : Math.min(
+                PHASE_A_INTERMEDIATE_CAP_MS,
+                Math.max(
+                  MIN_CANDIDATE_BUDGET_MS,
+                  Math.floor(remainingPhaseA * 0.55),
+                ),
+              ),
         )
       : remainingPhaseA;
 

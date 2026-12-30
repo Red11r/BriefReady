@@ -57,11 +57,12 @@ const HIGH_SCOPE_PATTERNS: readonly RegExp[] = [
 
 const TIGHT_TIMELINE_PATTERNS: readonly RegExp[] = [
   /\b(?:(?:by|before|due)\s+(?:this\s+|next\s+)?|(?:this|next)\s+|(?:deadline|launch|live)\s+(?:is\s+|on\s+|by\s+)?)(?:monday|tuesday|wednesday|thursday|friday|saturday|sunday)\b/gi,
-  /\b(?:today|tonight|tomorrow|this\s+week)\b/gi,
+  /\b(?:agle|iss?|is)\s+(?:monday|tuesday|wednesday|thursday|friday|saturday|sunday|hafte)\b/gi,
+  /\b(?:today|tonight|tomorrow|this\s+week|kal\s+tak|aaj\s+(?:hi|tak))\b/gi,
   /\b(?:24|48|72)\s*(?:hours?|hrs?|h)\b/gi,
-  /\b(?:1\s*(?:-|–|—|to)\s*[23]|[123])\s*days?\b/gi,
+  /\b(?:1\s*(?:-|–|—|to)\s*[23]|[123])\s*(?:days?|din)\b/gi,
   /\b(?:couple|few)\s+of\s+days\b/gi,
-  /\b(?:within\s+a\s+week|in\s+a\s+week|1\s*week|one\s+week)\b/gi,
+  /\b(?:within\s+a\s+week|in\s+a\s+week|1\s*week|one\s+week|ek\s+hafta)\b/gi,
 ];
 
 const PLATFORM_DEMAND_PATTERNS: readonly RegExp[] = [
@@ -84,7 +85,7 @@ const CONSTRAINT_LIMIT_PATTERNS: readonly RegExp[] = [
 ];
 
 const CURRENCY_AMOUNT_PATTERN =
-  /(₹|\$|\b(?:Rs\.?|INR|USD)\s*)(\d{1,3}(?:,\d{2,3})+|\d+(?:\.\d+)?)\s*(crores?|cr|lakhs?|lacs?|k|L)?(?![a-zA-Z0-9])/gi;
+  /(₹|\$|\b(?:Rs\.?|INR|USD)\s*)(\d{1,3}(?:,\d{2,3})+|\d+(?:\.\d+)?)\s*(crores?|cr|lakhs?|lacs?|hazaars?|hazars?|k|L)?(?![a-zA-Z0-9])/gi;
 
 const INSTALLMENT_PREFIX_PATTERN =
   /\b(?:deposit|advance|milestone|down\s+payment|installment|booking)\s+(?:of\s+|is\s+|amount\s+)?$/i;
@@ -232,7 +233,7 @@ function findHighScopeClaim(text: string): TextMatch | null {
 function parseMultiplier(unit: string | undefined): number {
   if (!unit) return 1;
   const lower = unit.toLowerCase();
-  if (lower === 'k') return 1_000;
+  if (lower === 'k' || lower.startsWith('hazaar') || lower.startsWith('hazar')) return 1_000;
   if (lower === 'l' || lower.startsWith('lakh') || lower.startsWith('lac')) return 100_000;
   if (lower === 'cr' || lower.startsWith('crore')) return 10_000_000;
   return 1;
@@ -319,9 +320,6 @@ function isDuplicateConflict(
   const isInternalBudgetCandidate = candidate.id.startsWith('rule-cf-budget-internal');
   for (const item of existing) {
     if (item.type !== candidate.type) continue;
-    if (isInternalBudgetCandidate && item.id.startsWith('rule-cf-budget-internal')) {
-      return true;
-    }
     let overlappingClaims = 0;
     for (const cClaim of candidate.rawClaims) {
       if (item.rawClaims.some((eClaim) => claimsOverlap(cClaim.claim, eClaim.claim))) {
@@ -478,11 +476,20 @@ export function detectScopeClashes(input: ScopeClashInput): ScopeClashResult {
     );
   }
 
-  // Rule 4: Internal budget contradiction (two non-range same-currency budgets differing by >= 2x)
-  let foundInternalBudgetClash = false;
-  for (let i = 0; i < rangeGroups.length && !foundInternalBudgetClash; i++) {
+  // Rule 4: Internal budget contradiction (non-range same-currency budgets differing by >= 2x; capped at 3 pairs)
+  const MAX_INTERNAL_BUDGET_CLASHES = 3;
+  let internalBudgetClashes = 0;
+  for (
+    let i = 0;
+    i < rangeGroups.length && internalBudgetClashes < MAX_INTERNAL_BUDGET_CLASHES;
+    i++
+  ) {
     if (rangeGroups[i].some((b) => isInstallmentBudget(corpus, b))) continue;
-    for (let j = i + 1; j < rangeGroups.length && !foundInternalBudgetClash; j++) {
+    for (
+      let j = i + 1;
+      j < rangeGroups.length && internalBudgetClashes < MAX_INTERNAL_BUDGET_CLASHES;
+      j++
+    ) {
       if (rangeGroups[j].some((b) => isInstallmentBudget(corpus, b))) continue;
       const a = rangeGroups[i][rangeGroups[i].length - 1];
       const b = rangeGroups[j][0];
@@ -490,6 +497,7 @@ export function detectScopeClashes(input: ScopeClashInput): ScopeClashResult {
       const min = Math.min(a.value, b.value);
       const max = Math.max(a.value, b.value);
       if (min > 0 && max / min >= INTERNAL_BUDGET_RATIO_THRESHOLD) {
+        const prevLen = conflicts.length;
         addIfUnique(
           makeConflict(
             'rule-cf-budget-internal',
@@ -502,7 +510,9 @@ export function detectScopeClashes(input: ScopeClashInput): ScopeClashResult {
           conflicts,
           usedIds,
         );
-        foundInternalBudgetClash = true;
+        if (conflicts.length > prevLen) {
+          internalBudgetClashes += 1;
+        }
       }
     }
   }

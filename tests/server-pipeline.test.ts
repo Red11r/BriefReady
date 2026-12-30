@@ -893,10 +893,10 @@ describe('runAnalyzePipeline', () => {
       'groq:openai/gpt-oss-20b',
       'gemini',
     ]);
-    // Primary capped at 9s, intermediates capped at remaining/2 (6.5s), final gets full 13s
-    expect(timeouts).toEqual([9_000, 6_500, 6_500, 6_500, 13_000]);
-    // Phase B: intermediates capped at 4.5s (min(4500, floor(7000*0.65))=4500), last gets full 7s
-    expect(phaseBTimeouts).toEqual([4_500, 4_500, 7_000]);
+    // Primary capped at 7.5s, intermediates capped at min(5.5s, floor(remaining*0.55)), final gets full 13s
+    expect(timeouts).toEqual([7_500, 5_500, 5_500, 5_500, 13_000]);
+    // Phase B: intermediates capped at 4s (min(4000, floor(7000*0.65))=4000), last gets full 7s
+    expect(phaseBTimeouts).toEqual([4_000, 4_000, 7_000]);
   });
 
   it('normalizes empty strings and duplicate IDs in Phase A output without crashing', async () => {
