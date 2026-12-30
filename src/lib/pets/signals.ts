@@ -154,7 +154,7 @@ export function resolvePoseAndOverlay(
       suppressBadge: false,
       tiltDeg: 0,
       shake: false,
-      showSweat: mood === 'alert',
+      showSweat: false,
     };
   }
 

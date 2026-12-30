@@ -159,7 +159,7 @@ export function SettingsPopover({
       aria-label="Settings"
       className={`settings-popover ${
         placement === 'sidebar' ? 'settings-popover-sidebar' : ''
-      } z-40 max-h-[calc(100dvh-5.5rem)] w-[min(21.5rem,calc(100vw-2rem))] overflow-y-auto overscroll-contain rounded-2xl border border-line-strong bg-surface-elevated/95 text-ink shadow-2xl backdrop-blur-xl [scrollbar-width:none] [&::-webkit-scrollbar]:hidden`}
+      } z-40 max-h-[calc(100dvh-5.5rem)] w-[min(21.5rem,calc(100vw-2rem))] overflow-y-auto overscroll-contain rounded-2xl border border-line-strong bg-surface-elevated text-ink shadow-2xl [scrollbar-width:none] [&::-webkit-scrollbar]:hidden`}
     >
       <div className="divide-y divide-line">
         {/* Appearance */}

@@ -43,12 +43,10 @@ export function createPetBody(init: Partial<PetBody> = {}): PetBody {
     tier: init.tier ?? 'short',
     fallTime: init.fallTime ?? 0,
     peakY: init.peakY ?? y,
-    dropHeightPx: init.dropHeightPx ?? 0,
     isGliding: init.isGliding ?? false,
     squashX: init.squashX ?? 1,
     squashY: init.squashY ?? 1,
     tiltDeg: init.tiltDeg ?? 0,
-    facing: init.facing ?? 1,
   };
 }
 
@@ -81,7 +79,6 @@ export function releasePetBody(body: PetBody, dropHeightPx: number): PetBody {
     tier = 'medium';
   }
 
-  body.dropHeightPx = h;
   body.peakY = body.y;
   body.tier = tier;
   body.grounded = false;
@@ -186,10 +183,6 @@ export function stepPetBody(
     if (Math.abs(body.vx) < 2) body.vx = 0;
     body.x += body.vx * dt;
 
-    if (Math.abs(body.vx) > 4) {
-      body.facing = body.vx >= 0 ? 1 : -1;
-    }
-
     applyWallContact(body, minX, maxX, false);
 
     if (body.perchId != null) {
@@ -216,7 +209,6 @@ export function stepPetBody(
       body.tier = 'short';
       body.fallTime = 0;
       body.peakY = body.y;
-      body.dropHeightPx = 0;
       body.tiltDeg = 0;
     } else {
       body.y = bottom;
@@ -233,9 +225,6 @@ export function stepPetBody(
   if (body.vy >= 0) {
     const surfaceBelowY = findSurfaceYBelow(body.x, body.y, perches, bottom, PET_HALF_FOOT);
     const dropFromPeak = Math.max(0, surfaceBelowY - body.peakY);
-    if (dropFromPeak > body.dropHeightPx) {
-      body.dropHeightPx = Math.round(dropFromPeak);
-    }
     if (dropFromPeak > 220 && body.tier !== 'high') {
       body.tier = 'high';
       if (!body.isGliding) {
@@ -277,9 +266,6 @@ export function stepPetBody(
 
   const airDrag = Math.pow(body.isGliding ? 0.96 : 0.992, dt * 60);
   body.vx *= airDrag;
-  if (Math.abs(body.vx) > 4) {
-    body.facing = body.vx >= 0 ? 1 : -1;
-  }
 
   const prevY = body.y;
   body.x += body.vx * dt;

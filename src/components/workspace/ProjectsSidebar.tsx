@@ -24,11 +24,11 @@ import {
   type CSSProperties,
   type FormEvent,
   type KeyboardEvent,
-  type RefObject,
 } from 'react';
 import { SettingsPopover } from '@/components/header/SettingsPopover';
+import { useDialogLightDismiss } from '@/components/ui/useDialogLightDismiss';
 import { PROJECT_TYPE_LABELS } from '@/lib/constants';
-import { computeReadiness } from '@/lib/readiness';
+import { computeReadiness, getReadinessTone, type ReadinessTone } from '@/lib/readiness';
 import { hasProjectContent, type ClientProject } from '@/lib/state';
 
 export interface ProjectsSidebarProps {
@@ -62,6 +62,12 @@ interface ProjectMeta {
   text: string;
   ring: RingState;
 }
+
+const RING_TONE_CLASSES: Record<ReadinessTone, string> = {
+  verified: 'text-badge-verified-fg',
+  unverified: 'text-badge-unverified-fg',
+  clash: 'text-badge-clash-fg',
+};
 
 const RING_RADIUS = 13.25;
 const RING_STROKE = 2.75;
@@ -165,12 +171,7 @@ function ReadinessRing({ ring }: { ring: RingState }) {
   const clamped = Math.max(0, Math.min(100, Math.round(ring.score)));
   const dashOffset =
     RING_CIRCUMFERENCE - (clamped / 100) * RING_CIRCUMFERENCE;
-  const arcColorClass =
-    clamped >= 75
-      ? 'text-badge-verified-fg'
-      : clamped >= 40
-        ? 'text-badge-unverified-fg'
-        : 'text-badge-clash-fg';
+  const arcColorClass = RING_TONE_CLASSES[getReadinessTone(clamped)];
 
   return (
     <span
@@ -223,52 +224,6 @@ function ReadinessRing({ ring }: { ring: RingState }) {
       </span>
     </span>
   );
-}
-
-/**
- * Light-dismiss fallback for browsers without `<dialog closedby="any">`.
- * Requires both pointerdown and pointerup outside the dialog box so text
- * selection drags ending on the backdrop never accidentally close it.
- */
-function useDialogLightDismiss(
-  dialogRef: RefObject<HTMLDialogElement | null>,
-  enabled: boolean,
-  onDismiss: () => void,
-) {
-  useEffect(() => {
-    if (!enabled) return;
-    const dialog = dialogRef.current;
-    if (!dialog) return;
-    if ('closedBy' in HTMLDialogElement.prototype) return;
-
-    const isOutside = (event: PointerEvent) => {
-      const rect = dialog.getBoundingClientRect();
-      return (
-        event.clientX < rect.left ||
-        event.clientX > rect.right ||
-        event.clientY < rect.top ||
-        event.clientY > rect.bottom
-      );
-    };
-
-    let pressedOutside = false;
-    const handlePointerDown = (event: PointerEvent) => {
-      pressedOutside = isOutside(event);
-    };
-    const handlePointerUp = (event: PointerEvent) => {
-      if (pressedOutside && isOutside(event)) {
-        onDismiss();
-      }
-      pressedOutside = false;
-    };
-
-    dialog.addEventListener('pointerdown', handlePointerDown);
-    dialog.addEventListener('pointerup', handlePointerUp);
-    return () => {
-      dialog.removeEventListener('pointerdown', handlePointerDown);
-      dialog.removeEventListener('pointerup', handlePointerUp);
-    };
-  }, [dialogRef, enabled, onDismiss]);
 }
 
 function SidebarSettingsButton({
@@ -342,23 +297,35 @@ function SidebarSettingsButton({
 function SidebarArchivedButton({
   expanded,
   active,
+  disabled,
   onClick,
 }: {
   expanded: boolean;
   active: boolean;
+  disabled: boolean;
   onClick: () => void;
 }) {
+  const ariaLabel = expanded ? undefined : 'Archived projects';
+  const title = disabled
+    ? 'No archived projects'
+    : expanded
+      ? undefined
+      : 'Archived projects';
+
   return (
     <button
       type="button"
+      disabled={disabled}
       onClick={onClick}
-      aria-pressed={active}
-      aria-label={expanded ? undefined : 'Archived projects'}
-      title={expanded ? undefined : 'Archived projects'}
+      aria-pressed={disabled ? false : active}
+      aria-label={ariaLabel}
+      title={title}
       className={`flex h-9 w-full items-center overflow-hidden rounded-lg text-[13px] font-medium transition-colors focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ink ${
-        active
-          ? 'bg-surface text-ink'
-          : 'text-ink-muted hover:bg-surface hover:text-ink'
+        disabled
+          ? 'cursor-not-allowed text-ink-subtle opacity-50'
+          : active
+            ? 'bg-surface text-ink'
+            : 'text-ink-muted hover:bg-surface hover:text-ink'
       }`}
     >
       <span className="relative inline-flex h-9 w-9 shrink-0 items-center justify-center">
@@ -367,7 +334,7 @@ function SidebarArchivedButton({
           weight="regular"
           aria-hidden="true"
           className={`absolute shrink-0 transition-opacity duration-200 ease-[var(--ease-out)] motion-reduce:transition-none ${
-            active ? 'opacity-0' : 'opacity-100'
+            active && !disabled ? 'opacity-0' : 'opacity-100'
           }`}
         />
         <Archive
@@ -375,7 +342,7 @@ function SidebarArchivedButton({
           weight="fill"
           aria-hidden="true"
           className={`absolute shrink-0 transition-opacity duration-200 ease-[var(--ease-out)] motion-reduce:transition-none ${
-            active ? 'opacity-100' : 'opacity-0'
+            active && !disabled ? 'opacity-100' : 'opacity-0'
           }`}
         />
       </span>
@@ -391,26 +358,30 @@ function SidebarArchivedButton({
   );
 }
 
-function ProjectActionsMenu({
-  project,
+interface MenuActionItem {
+  readonly label: string;
+  readonly Icon: typeof PushPin;
+  readonly onClick: () => void;
+}
+
+function ItemActionsMenu({
+  idPrefix,
+  projectTitle,
   isActiveRow,
-  onRequestPin,
-  onRequestRename,
-  onRequestArchive,
-  onRequestDelete,
+  actions,
+  onDelete,
 }: {
-  project: ClientProject;
+  idPrefix: string;
+  projectTitle: string;
   isActiveRow: boolean;
-  onRequestPin: () => void;
-  onRequestRename: () => void;
-  onRequestArchive: () => void;
-  onRequestDelete: () => void;
+  actions: readonly MenuActionItem[];
+  onDelete: () => void;
 }) {
   const rawId = useId();
   const safeId = rawId.replace(/:/g, '');
-  const triggerId = `project-menu-btn-${safeId}`;
-  const popoverId = `project-menu-${safeId}`;
-  const anchorName = `--project-anchor-${safeId}`;
+  const triggerId = `${idPrefix}-menu-btn-${safeId}`;
+  const popoverId = `${idPrefix}-menu-${safeId}`;
+  const anchorName = `--${idPrefix}-anchor-${safeId}`;
 
   const triggerRef = useRef<HTMLButtonElement | null>(null);
   const popoverRef = useRef<HTMLDivElement | null>(null);
@@ -580,27 +551,6 @@ function ProjectActionsMenu({
     fn();
   }
 
-  const actions = [
-    {
-      label: project.pinned ? 'Unpin' : 'Pin',
-      Icon: project.pinned ? PushPinSlash : PushPin,
-      destructive: false,
-      onClick: onRequestPin,
-    },
-    {
-      label: 'Rename',
-      Icon: PencilSimple,
-      destructive: false,
-      onClick: onRequestRename,
-    },
-    {
-      label: 'Archive',
-      Icon: Archive,
-      destructive: false,
-      onClick: onRequestArchive,
-    },
-  ] as const;
-
   return (
     <>
       <button
@@ -611,7 +561,7 @@ function ProjectActionsMenu({
         aria-haspopup="menu"
         aria-expanded={open}
         aria-controls={popoverId}
-        aria-label={`More actions for ${project.title}`}
+        aria-label={`More actions for ${projectTitle}`}
         title="More actions"
         onPointerDown={handleTriggerPointerDown}
         onClick={handleTriggerClick}
@@ -673,7 +623,7 @@ function ProjectActionsMenu({
               itemRefs.current[actions.length] = node;
             }}
             type="button"
-            onClick={() => runAction(onRequestDelete)}
+            onClick={() => runAction(onDelete)}
             onPointerMove={(e) => {
               if (document.activeElement !== e.currentTarget) {
                 e.currentTarget.focus({ preventScroll: true });
@@ -769,13 +719,28 @@ function ProjectItemsList({
             </span>
           </button>
 
-          <ProjectActionsMenu
-            project={project}
+          <ItemActionsMenu
+            idPrefix="project"
+            projectTitle={project.title}
             isActiveRow={isActive}
-            onRequestPin={() => onTogglePinProject(project.id)}
-            onRequestRename={() => onRequestRename(project)}
-            onRequestArchive={() => onRequestArchive(project)}
-            onRequestDelete={() => onRequestDelete(project)}
+            actions={[
+              {
+                label: project.pinned ? 'Unpin' : 'Pin',
+                Icon: project.pinned ? PushPinSlash : PushPin,
+                onClick: () => onTogglePinProject(project.id),
+              },
+              {
+                label: 'Rename',
+                Icon: PencilSimple,
+                onClick: () => onRequestRename(project),
+              },
+              {
+                label: 'Archive',
+                Icon: Archive,
+                onClick: () => onRequestArchive(project),
+              },
+            ]}
+            onDelete={() => onRequestDelete(project)}
           />
         </div>
       </li>
@@ -867,12 +832,12 @@ function RenameProjectDialog({
       className="project-modal m-auto w-[min(26rem,calc(100vw-2rem))] rounded-2xl border border-line-strong bg-surface-elevated p-5 text-ink shadow-2xl"
     >
       <div className="flex items-start justify-between gap-3">
-        <h1
+        <h2
           id={titleId}
           className="font-display text-lg font-medium tracking-[-0.02em] text-ink"
         >
           Rename project
-        </h1>
+        </h2>
         <button
           type="button"
           onClick={onClose}
@@ -935,14 +900,17 @@ function DeleteProjectDialog({
 }) {
   const dialogRef = useRef<HTMLDialogElement | null>(null);
   const cancelBtnRef = useRef<HTMLButtonElement | null>(null);
+  const [cachedTitle, setCachedTitle] = useState<string | null>(null);
   const titleId = useId();
   const descId = useId();
+  const shownTitle = project?.title ?? cachedTitle;
 
   useEffect(() => {
     const dialog = dialogRef.current;
     if (!dialog) return;
 
     if (project) {
+      setCachedTitle(project.title);
       if (!dialog.open) {
         dialog.showModal();
       }
@@ -965,17 +933,17 @@ function DeleteProjectDialog({
       {...({ closedby: 'any' } as Record<string, string>)}
       className="project-modal m-auto w-[min(25rem,calc(100vw-2rem))] rounded-2xl border border-line-strong bg-surface-elevated p-5 text-ink shadow-2xl"
     >
-      <h1
+      <h2
         id={titleId}
         className="font-display text-lg font-medium tracking-[-0.02em] text-ink"
       >
         Delete project?
-      </h1>
+      </h2>
       <p id={descId} className="mt-2 break-words text-[13px] leading-relaxed text-ink-muted">
-        {project ? (
+        {shownTitle !== null ? (
           <>
             <span className="font-medium text-ink">
-              &ldquo;{project.title}&rdquo;
+              &ldquo;{shownTitle}&rdquo;
             </span>{' '}
             will be permanently removed from this browser session.
           </>
@@ -1007,265 +975,6 @@ function DeleteProjectDialog({
         </button>
       </div>
     </dialog>
-  );
-}
-
-function ArchivedActionsMenu({
-  project,
-  isActiveRow,
-  onRestore,
-  onDelete,
-}: {
-  project: ClientProject;
-  isActiveRow: boolean;
-  onRestore: () => void;
-  onDelete: () => void;
-}) {
-  const rawId = useId();
-  const safeId = rawId.replace(/:/g, '');
-  const triggerId = `archived-menu-btn-${safeId}`;
-  const popoverId = `archived-menu-${safeId}`;
-  const anchorName = `--archived-anchor-${safeId}`;
-
-  const triggerRef = useRef<HTMLButtonElement | null>(null);
-  const popoverRef = useRef<HTMLDivElement | null>(null);
-  const groupRef = useRef<HTMLDivElement | null>(null);
-  const itemRefs = useRef<Array<HTMLButtonElement | null>>([]);
-  const enterModeRef = useRef<'none' | 'first' | 'last'>('none');
-  const pointerDownRef = useRef(false);
-  const [open, setOpen] = useState(false);
-
-  const hideMenu = useCallback(() => {
-    const el = popoverRef.current;
-    if (el && el.matches(':popover-open')) {
-      el.hidePopover();
-    }
-  }, []);
-
-  useEffect(() => {
-    const group = groupRef.current;
-    if (!group) return;
-    if ('focusGroup' in HTMLElement.prototype) return;
-
-    group.setAttribute('role', 'menu');
-    group.querySelectorAll('button').forEach((btn) => {
-      btn.setAttribute('role', 'menuitem');
-    });
-  }, []);
-
-  useEffect(() => {
-    const popover = popoverRef.current;
-    if (!popover) return;
-
-    const handleToggle = (event: Event) => {
-      const nextOpen = (event as ToggleEvent).newState === 'open';
-      setOpen(nextOpen);
-      if (!nextOpen) {
-        enterModeRef.current = 'none';
-        return;
-      }
-      if (enterModeRef.current !== 'none') {
-        const mode = enterModeRef.current;
-        enterModeRef.current = 'none';
-        window.requestAnimationFrame(() => {
-          const valid = itemRefs.current.filter(
-            (item): item is HTMLButtonElement => item !== null,
-          );
-          if (valid.length === 0) return;
-          (mode === 'last' ? valid[valid.length - 1] : valid[0]).focus({
-            preventScroll: true,
-          });
-        });
-      }
-    };
-
-    popover.addEventListener('toggle', handleToggle);
-    return () => popover.removeEventListener('toggle', handleToggle);
-  }, []);
-
-  useEffect(() => {
-    if (!open) return;
-    if (CSS.supports('position-area', 'block-end')) return;
-    const trigger = triggerRef.current;
-    const popover = popoverRef.current;
-    if (!trigger || !popover) return;
-
-    const triggerRect = trigger.getBoundingClientRect();
-    const popRect = popover.getBoundingClientRect();
-    const margin = 8;
-
-    let top = triggerRect.bottom + 4;
-    if (top + popRect.height > window.innerHeight - margin) {
-      top = Math.max(margin, triggerRect.top - popRect.height - 4);
-    }
-
-    let left = triggerRect.right - popRect.width;
-    left = Math.max(
-      margin,
-      Math.min(left, window.innerWidth - popRect.width - margin),
-    );
-
-    popover.style.top = `${top}px`;
-    popover.style.left = `${left}px`;
-  }, [open]);
-
-  function handleMenuKeyDown(event: KeyboardEvent<HTMLDivElement>) {
-    const items = itemRefs.current.filter(
-      (item): item is HTMLButtonElement => item !== null,
-    );
-    if (items.length === 0) return;
-
-    if (event.key === 'Escape') {
-      event.preventDefault();
-      event.stopPropagation();
-      hideMenu();
-      triggerRef.current?.focus({ preventScroll: true });
-      return;
-    }
-
-    if (event.key === 'Tab') {
-      hideMenu();
-      return;
-    }
-
-    if (!['ArrowDown', 'ArrowUp', 'Home', 'End'].includes(event.key)) return;
-
-    const currentIdx = items.indexOf(
-      document.activeElement as HTMLButtonElement,
-    );
-    const nextIdx =
-      event.key === 'Home'
-        ? 0
-        : event.key === 'End'
-          ? items.length - 1
-          : event.key === 'ArrowDown'
-            ? currentIdx < 0
-              ? 0
-              : (currentIdx + 1) % items.length
-            : currentIdx < 0
-              ? items.length - 1
-              : (currentIdx - 1 + items.length) % items.length;
-
-    event.preventDefault();
-    event.stopPropagation();
-    items[nextIdx].focus({ preventScroll: true });
-  }
-
-  return (
-    <>
-      <button
-        ref={triggerRef}
-        id={triggerId}
-        type="button"
-        popoverTarget={popoverId}
-        aria-haspopup="menu"
-        aria-expanded={open}
-        aria-controls={popoverId}
-        aria-label={`More actions for ${project.title}`}
-        title="More actions"
-        onPointerDown={() => {
-          pointerDownRef.current = true;
-          enterModeRef.current = 'none';
-        }}
-        onClick={() => {
-          if (!pointerDownRef.current && !open) {
-            enterModeRef.current = 'first';
-          }
-          pointerDownRef.current = false;
-        }}
-        onKeyDown={(event) => {
-          if (event.key === 'ArrowDown' || event.key === 'ArrowUp') {
-            event.preventDefault();
-            const targetMode = event.key === 'ArrowUp' ? 'last' : 'first';
-            if (open) {
-              const valid = itemRefs.current.filter(
-                (item): item is HTMLButtonElement => item !== null,
-              );
-              if (valid.length === 0) return;
-              (targetMode === 'last'
-                ? valid[valid.length - 1]
-                : valid[0]
-              ).focus({ preventScroll: true });
-            } else {
-              enterModeRef.current = targetMode;
-              popoverRef.current?.showPopover();
-            }
-          }
-        }}
-        style={{ anchorName } as CSSProperties}
-        className={`inline-flex h-7 w-7 shrink-0 items-center justify-center rounded-md transition-[opacity,background-color,color] duration-150 hover:bg-ink/8 hover:text-ink focus-visible:opacity-100 focus-visible:outline-2 focus-visible:outline-ink ${
-          open
-            ? 'bg-ink/8 text-ink opacity-100'
-            : isActiveRow
-              ? 'text-ink-muted opacity-100'
-              : 'text-ink-subtle opacity-100 [@media(hover:hover)]:opacity-0 [@media(hover:hover)]:group-focus-within:opacity-100 [@media(hover:hover)]:group-hover:opacity-100'
-        }`}
-      >
-        <DotsThree size={16} weight="bold" aria-hidden="true" />
-      </button>
-
-      <div
-        ref={popoverRef}
-        id={popoverId}
-        popover="auto"
-        style={{ positionAnchor: anchorName } as CSSProperties}
-        className="project-menu-popover min-w-[11rem] rounded-xl border border-line bg-surface-elevated p-1 text-ink shadow-xl"
-      >
-        <div
-          ref={groupRef}
-          aria-labelledby={triggerId}
-          onKeyDown={handleMenuKeyDown}
-          {...({ focusgroup: 'menu nomemory' } as Record<string, string>)}
-          className="flex flex-col"
-        >
-          <button
-            ref={(node) => {
-              itemRefs.current[0] = node;
-            }}
-            type="button"
-            onClick={() => {
-              hideMenu();
-              onRestore();
-            }}
-            onPointerMove={(e) => {
-              if (document.activeElement !== e.currentTarget) {
-                e.currentTarget.focus({ preventScroll: true });
-              }
-            }}
-            className="flex h-8 w-full items-center gap-2 rounded-lg px-2.5 text-left text-xs font-medium text-ink-muted transition-colors duration-100 hover:bg-surface-muted hover:text-ink focus:bg-surface-muted focus:text-ink focus:outline-none focus-visible:outline-2 focus-visible:outline-offset-[-2px] focus-visible:outline-ink"
-          >
-            <ArrowCounterClockwise
-              size={14}
-              aria-hidden="true"
-              className="shrink-0"
-            />
-            <span className="whitespace-nowrap">Restore</span>
-          </button>
-
-          <hr aria-hidden="true" className="my-1 border-line" />
-
-          <button
-            ref={(node) => {
-              itemRefs.current[1] = node;
-            }}
-            type="button"
-            onClick={() => {
-              hideMenu();
-              onDelete();
-            }}
-            onPointerMove={(e) => {
-              if (document.activeElement !== e.currentTarget) {
-                e.currentTarget.focus({ preventScroll: true });
-              }
-            }}
-            className="flex h-8 w-full items-center gap-2 rounded-lg px-2.5 text-left text-xs font-medium text-badge-clash-fg transition-colors duration-100 hover:bg-badge-clash-bg focus:bg-badge-clash-bg focus:outline-none focus-visible:outline-2 focus-visible:outline-offset-[-2px] focus-visible:outline-badge-clash-fg"
-          >
-            <Trash size={14} aria-hidden="true" className="shrink-0" />
-            <span className="whitespace-nowrap">Delete</span>
-          </button>
-        </div>
-      </div>
-    </>
   );
 }
 
@@ -1346,10 +1055,17 @@ function ArchivedItemsList({
                     </span>
                   </button>
 
-                  <ArchivedActionsMenu
-                    project={project}
+                  <ItemActionsMenu
+                    idPrefix="archived"
+                    projectTitle={project.title}
                     isActiveRow={isActive}
-                    onRestore={() => onRestoreProject(project.id)}
+                    actions={[
+                      {
+                        label: 'Restore',
+                        Icon: ArrowCounterClockwise,
+                        onClick: () => onRestoreProject(project.id),
+                      },
+                    ]}
                     onDelete={() => onRequestDelete(project)}
                   />
                 </div>
@@ -1717,23 +1433,23 @@ export function ProjectsSidebar({
           </div>
         </div>
 
-        {/* Archived projects entry docked cleanly above Settings when non-empty */}
-        {archivedProjects.length > 0 && (
-          <div className="shrink-0 px-2.5 pb-2.5">
-            <SidebarArchivedButton
-              expanded={desktopOpen}
-              active={showArchived}
-              onClick={() => {
-                if (!desktopOpen) {
-                  onOpenDesktop();
-                  setShowArchived(true);
-                } else {
-                  setShowArchived((prev) => !prev);
-                }
-              }}
-            />
-          </div>
-        )}
+        {/* Archived projects entry docked cleanly above Settings (disabled when empty) */}
+        <div className="shrink-0 px-2.5 pb-2.5">
+          <SidebarArchivedButton
+            expanded={desktopOpen}
+            active={showArchived}
+            disabled={archivedProjects.length === 0}
+            onClick={() => {
+              if (archivedProjects.length === 0) return;
+              if (!desktopOpen) {
+                onOpenDesktop();
+                setShowArchived(true);
+              } else {
+                setShowArchived((prev) => !prev);
+              }
+            }}
+          />
+        </div>
 
         {/* Bottom row: fixed h-14 matches top ribbon & main bottom bar exactly */}
         <div
@@ -1854,15 +1570,17 @@ export function ProjectsSidebar({
             />
           </div>
 
-          {archivedProjects.length > 0 && (
-            <div className="shrink-0 px-2.5 pb-2.5">
-              <SidebarArchivedButton
-                expanded
-                active={showArchived}
-                onClick={() => setShowArchived((prev) => !prev)}
-              />
-            </div>
-          )}
+          <div className="shrink-0 px-2.5 pb-2.5">
+            <SidebarArchivedButton
+              expanded
+              active={showArchived}
+              disabled={archivedProjects.length === 0}
+              onClick={() => {
+                if (archivedProjects.length === 0) return;
+                setShowArchived((prev) => !prev);
+              }}
+            />
+          </div>
 
           <div className="flex h-14 shrink-0 items-center border-t border-line px-2.5">
             <SidebarSettingsButton

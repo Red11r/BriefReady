@@ -19,21 +19,12 @@ import {
 } from '@/lib/pets';
 import { useOptionalPet } from '@/components/pets/PetContext';
 import { renderPetThumbnail } from '@/components/pets/render-pet';
+import {
+  readEffectiveTheme,
+  subscribeEffectiveTheme,
+} from '@/components/pets/theme';
 
 const OPTIONS: readonly PetSelection[] = ['off', ...PET_IDS];
-
-function readEffectiveTheme(): PetTheme {
-  if (typeof window === 'undefined') return 'dark';
-  const meta = document.querySelector<HTMLMetaElement>(
-    'meta[name="color-scheme"]',
-  );
-  const content = meta?.content?.trim().toLowerCase() ?? 'light dark';
-  if (content === 'dark') return 'dark';
-  if (content === 'light') return 'light';
-  return window.matchMedia('(prefers-color-scheme: dark)').matches
-    ? 'dark'
-    : 'light';
-}
 
 function PetThumbCanvas({
   pet,
@@ -70,28 +61,16 @@ export function PetPicker() {
   const panelId = `${baseId}-pet-panel`;
   const [theme, setTheme] = useState<PetTheme>('dark');
   const [expanded, setExpanded] = useState(false);
+  const panelRef = useRef<HTMLDivElement | null>(null);
   const panelInnerRef = useRef<HTMLDivElement | null>(null);
+  const animRef = useRef<Animation | null>(null);
+  const mountedRef = useRef(false);
   const itemRefs = useRef<Array<HTMLButtonElement | null>>([]);
 
   useEffect(() => {
     const sync = () => setTheme(readEffectiveTheme());
     sync();
-
-    const mq = window.matchMedia('(prefers-color-scheme: dark)');
-    mq.addEventListener('change', sync);
-
-    const meta = document.querySelector<HTMLMetaElement>(
-      'meta[name="color-scheme"]',
-    );
-    const observer = meta ? new MutationObserver(sync) : null;
-    if (meta && observer) {
-      observer.observe(meta, { attributes: true, attributeFilter: ['content'] });
-    }
-
-    return () => {
-      mq.removeEventListener('change', sync);
-      observer?.disconnect();
-    };
+    return subscribeEffectiveTheme(sync);
   }, []);
 
   // Keep collapsed tray out of keyboard/screen-reader focus order.
@@ -100,6 +79,64 @@ export function PetPicker() {
       panelInnerRef.current.inert = !expanded;
     }
   }, [expanded]);
+
+  // Interruptible WAAPI measured-height accordion (zero CSS grid/opacity/transform lag).
+  useEffect(() => {
+    const panel = panelRef.current;
+    const inner = panelInnerRef.current;
+    if (!panel || !inner) return;
+
+    if (!mountedRef.current) {
+      mountedRef.current = true;
+      return;
+    }
+
+    const startH = panel.getBoundingClientRect().height;
+    animRef.current?.cancel();
+    animRef.current = null;
+
+    const endH = expanded ? inner.getBoundingClientRect().height : 0;
+    const prefersReduced =
+      window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+
+    if (
+      prefersReduced ||
+      Math.abs(endH - startH) < 1 ||
+      typeof panel.animate !== 'function'
+    ) {
+      panel.style.height = expanded ? 'auto' : '0px';
+      return;
+    }
+
+    panel.style.height = `${endH}px`;
+    const anim = panel.animate(
+      [{ height: `${startH}px` }, { height: `${endH}px` }],
+      {
+        duration: expanded ? 200 : 160,
+        easing: 'cubic-bezier(0.23, 1, 0.32, 1)',
+      },
+    );
+    animRef.current = anim;
+
+    anim.onfinish = () => {
+      if (animRef.current === anim) {
+        animRef.current = null;
+        panel.style.height = expanded ? 'auto' : '0px';
+      }
+    };
+    anim.oncancel = () => {
+      if (animRef.current === anim) {
+        animRef.current = null;
+      }
+    };
+  }, [expanded]);
+
+  useEffect(() => {
+    return () => {
+      animRef.current?.cancel();
+      animRef.current = null;
+    };
+  }, []);
 
   const selection: PetSelection = petCtx?.selection ?? 'off';
   const setSelection = petCtx?.setSelection;
@@ -154,11 +191,13 @@ export function PetPicker() {
         <span className="text-trim">Companion</span>
 
         <span className="flex items-center gap-2">
-          {/* Mini preview smoothly scales/fades away when expanded */}
+          {/* Mini preview fades cleanly with zero pixel-art scaling shimmer */}
           <span
             aria-hidden="true"
-            className={`inline-flex h-6 w-6 items-center justify-center transition-[opacity,transform] duration-200 ease-[var(--ease-out)] motion-reduce:transform-none motion-reduce:transition-opacity ${
-              expanded ? 'scale-75 opacity-0' : 'scale-100 opacity-100'
+            className={`inline-flex h-6 w-6 items-center justify-center transition-opacity ease-[var(--ease-out)] motion-reduce:transition-opacity motion-reduce:duration-120 ${
+              expanded
+                ? 'opacity-0 duration-100'
+                : 'opacity-100 duration-160'
             } ${activePet ? '' : 'font-mono text-xs text-ink-subtle'}`}
           >
             {activePet ? (
@@ -180,14 +219,14 @@ export function PetPicker() {
         </span>
       </button>
 
-      {/* Smooth collapsible unboxed 3×2 grid directly on popover surface */}
+      {/* Interruptible measured-height unboxed 3×2 grid directly on popover surface */}
       <div
+        ref={panelRef}
         id={panelId}
-        data-open={expanded ? 'true' : 'false'}
         aria-hidden={!expanded}
-        className="pet-accordion-panel"
+        style={{ height: '0px', overflow: 'hidden' }}
       >
-        <div ref={panelInnerRef} className="pet-accordion-inner">
+        <div ref={panelInnerRef}>
           <div className="px-0.5 pb-1 pt-1.5">
             <div
               role="radiogroup"
@@ -203,7 +242,7 @@ export function PetPicker() {
                   transform: `translate3d(calc(${selectedCol} * (100% + 4px)), calc(${selectedRow} * (100% + 4px)), 0)`,
                   borderColor: activeRingColor,
                 }}
-                className={`pointer-events-none absolute left-0 top-0 rounded-xl border bg-surface-muted transition-[transform,border-color] duration-260 ease-[cubic-bezier(0.22,1,0.36,1)] motion-reduce:transition-none ${
+                className={`pointer-events-none absolute left-0 top-0 rounded-xl border bg-surface-muted transition-[transform,border-color] duration-200 ease-[var(--ease-out)] motion-reduce:transition-none ${
                   activeRingColor ? '' : 'border-line-strong'
                 }`}
               />

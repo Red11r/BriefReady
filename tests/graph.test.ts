@@ -139,7 +139,7 @@ describe('serializeBriefExport', () => {
             { id: 'opt-a', label: 'A', text: 'Under ₹50k', impact: 'MVP' },
           ],
           selectedOptionId: 'ghost-option',
-          resolvedValue: null,
+          resolvedValue: 'Stale resolved value',
         },
       ],
       conflicts: [
@@ -176,10 +176,15 @@ describe('serializeBriefExport', () => {
     expect(exported.fields[0].spanIds).toEqual(['sp-1']);
     expect(exported.checklist[0].spanIds).toEqual([]);
     expect(exported.ambiguousItems[0].spanId).toBeNull();
+    expect(exported.ambiguousItems[0].origin).toBe('needs_review');
     expect(exported.conflicts[0].rawClaims[0].spanId).toBeNull();
     expect(exported.questions[0].linkedGapIds).toEqual(['miss-1']);
     expect(exported.questions[0].selectedOptionId).toBeNull();
-    expect(exported.verificationMeta.downgradedItemIds).toEqual(['chk-1']);
+    expect(exported.questions[0].resolvedValue).toBeNull();
+    expect(exported.verificationMeta.downgradedItemIds).toEqual(
+      expect.arrayContaining(['chk-1', 'amb-1']),
+    );
+    expect(exported.verificationMeta.downgradedItemIds).not.toContain('ghost-downgraded');
     expect(exported.openQuestionIds).toEqual(['q-1']);
   });
 
@@ -320,10 +325,60 @@ describe('serializeBriefExport', () => {
     expect(exported.fields[0].spanIds).toEqual([]);
     expect(exported.checklist[0].origin).toBe('needs_review');
     expect(exported.checklist[0].status).toBe('needs_review');
+    expect(exported.ambiguousItems[1].origin).toBe('needs_review');
     expect(exported.conflicts[0].rawClaims[0].spanId).toBeNull();
+    expect(exported.verificationMeta.downgradedItemIds).toEqual(
+      expect.arrayContaining(['f-q', 'c-q', 'amb-quote']),
+    );
     expect(exported.confirmedFieldIds).toEqual([]);
     expect(exported.unresolvedItemIds).toEqual(
       expect.arrayContaining(['f-q', 'c-q', 'amb-unv', 'amb-quote', 'cf-1']),
     );
+  });
+
+  it('excludes user_override ambiguousItems from unresolvedItemIds', () => {
+    const exported = serializeBriefExport({
+      analysis: {
+        isProjectRequest: true,
+        detectedProjectType: 'website',
+        spans: [],
+        ambiguousItems: [
+          {
+            id: 'amb-confirmed',
+            term: 'modern',
+            reason: 'Confirmed by user',
+            spanId: null,
+            origin: 'user_override',
+          },
+          {
+            id: 'amb-open',
+            term: 'fast',
+            reason: 'Still ambiguous',
+            spanId: null,
+            origin: 'needs_review',
+          },
+        ],
+        missingItems: [],
+        fields: [],
+        checklist: [],
+        questions: [],
+        conflicts: [],
+      },
+      verificationMeta: {
+        totalSpans: 0,
+        exactCount: 0,
+        normalizedCount: 0,
+        unverifiedCount: 0,
+        downgradedItemIds: [],
+        durationMs: 0,
+        clashRuleCount: 4,
+      },
+      source: 'live',
+      projectType: 'website',
+      readinessScore: 0,
+    });
+
+    expect(exported.unresolvedItemIds).not.toContain('amb-confirmed');
+    expect(exported.unresolvedItemIds).toContain('amb-open');
   });
 });

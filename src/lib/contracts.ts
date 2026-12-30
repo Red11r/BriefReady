@@ -15,6 +15,7 @@ import {
   MAX_PII_PLACEHOLDER_EXPANSION,
   ORIGINS,
   PROJECT_TYPES,
+  countPiiPlaceholders,
 } from './constants';
 
 // ---------------------------------------------------------------------------
@@ -25,7 +26,6 @@ export const OriginSchema = z.enum(ORIGINS);
 export type Origin = z.infer<typeof OriginSchema>;
 
 export const LlmOriginSchema = z.enum(['quote', 'ai_suggestion', 'needs_review']);
-export type LlmOrigin = z.infer<typeof LlmOriginSchema>;
 
 export const ProjectTypeSchema = z.enum(PROJECT_TYPES);
 export type ProjectType = z.infer<typeof ProjectTypeSchema>;
@@ -187,7 +187,6 @@ export const PhaseASpanSchema = z.object({
   kind: SpanKindSchema,
   linkedItemIds: z.array(z.string()),
 });
-export type PhaseASpan = z.infer<typeof PhaseASpanSchema>;
 
 export const PhaseAAmbiguousItemSchema = z.object({
   id: z.string(),
@@ -195,7 +194,6 @@ export const PhaseAAmbiguousItemSchema = z.object({
   reason: z.string(),
   spanId: z.string().nullable(),
 });
-export type PhaseAAmbiguousItem = z.infer<typeof PhaseAAmbiguousItemSchema>;
 
 export const PhaseAMissingItemSchema = z.object({
   id: z.string(),
@@ -204,7 +202,6 @@ export const PhaseAMissingItemSchema = z.object({
   reason: z.string(),
   severity: SeveritySchema,
 });
-export type PhaseAMissingItem = z.infer<typeof PhaseAMissingItemSchema>;
 
 export const PhaseAFieldSchema = z.object({
   id: z.string(),
@@ -214,7 +211,6 @@ export const PhaseAFieldSchema = z.object({
   origin: LlmOriginSchema,
   spanIds: z.array(z.string()),
 });
-export type PhaseAField = z.infer<typeof PhaseAFieldSchema>;
 
 export const PhaseAChecklistItemSchema = z.object({
   id: z.string(),
@@ -224,13 +220,11 @@ export const PhaseAChecklistItemSchema = z.object({
   spanIds: z.array(z.string()),
   status: ChecklistStatusSchema,
 });
-export type PhaseAChecklistItem = z.infer<typeof PhaseAChecklistItemSchema>;
 
 export const PhaseAConflictClaimSchema = z.object({
   claim: z.string(),
   spanId: z.string().nullable(),
 });
-export type PhaseAConflictClaim = z.infer<typeof PhaseAConflictClaimSchema>;
 
 export const PhaseAConflictItemSchema = z.object({
   id: z.string(),
@@ -240,7 +234,6 @@ export const PhaseAConflictItemSchema = z.object({
   rawClaims: z.array(PhaseAConflictClaimSchema),
   severity: SeveritySchema,
 });
-export type PhaseAConflictItem = z.infer<typeof PhaseAConflictItemSchema>;
 
 export const PhaseAExtractionSchema = z.object({
   isProjectRequest: z.boolean(),
@@ -329,9 +322,12 @@ export const AnalyzeRequestSchema = z
         message: 'Masked text exceeds the allowed placeholder expansion.',
       });
     }
-    if (request.rawText.length > MAX_BRIEF_CHARS) {
-      const placeholderCount =
-        request.rawText.match(/\[(?:EMAIL|PHONE|URL|NAME)_\d+\]/g)?.length ?? 0;
+    if (
+      request.rawText.length > MAX_BRIEF_CHARS ||
+      (request.originalTextLength !== undefined &&
+        request.rawText.length > request.originalTextLength)
+    ) {
+      const placeholderCount = countPiiPlaceholders(request.rawText);
       if (
         request.originalTextLength === undefined ||
         placeholderCount < request.piiCount
@@ -376,7 +372,6 @@ export const ApiErrorCodeSchema = z.enum([
   'timeout',
   'bad_output',
 ]);
-export type ApiErrorCode = z.infer<typeof ApiErrorCodeSchema>;
 
 export const ApiErrorSchema = z.object({
   error: z.string().min(1),
@@ -509,7 +504,7 @@ export type AnalyzePhaseEvent =
 // Strict JSON Schema Helper (native Zod v4 `z.toJSONSchema()`)
 // ---------------------------------------------------------------------------
 
-function isRecord(value: unknown): value is Record<string, unknown> {
+export function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === 'object' && value !== null && !Array.isArray(value);
 }
 

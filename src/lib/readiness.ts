@@ -11,6 +11,14 @@
  */
 import type { BriefAnalysis, FieldKey, ProjectType } from './contracts';
 
+export type ReadinessTone = 'verified' | 'unverified' | 'clash';
+
+export function getReadinessTone(score: number): ReadinessTone {
+  if (score >= 75) return 'verified';
+  if (score >= 40) return 'unverified';
+  return 'clash';
+}
+
 export interface ReadinessBreakdown {
   score: number;
   confirmedFields: number;
@@ -50,11 +58,11 @@ const BLOCKER_MISSING_PENALTY = 4;
 const BLOCKER_CONFLICT_PENALTY = 12;
 const WARNING_CONFLICT_PENALTY = 6;
 
-function isConfirmedOrigin(origin: string): boolean {
+export function isConfirmedOrigin(origin: string): boolean {
   return origin === 'quote' || origin === 'user_override';
 }
 
-function hasNonEmptyValue(value: string | null): value is string {
+export function hasNonEmptyValue(value: string | null): value is string {
   return value !== null && value.trim().length > 0;
 }
 
@@ -106,19 +114,25 @@ export function computeReadiness(
   const missingCount = analysis.missingItems.length;
 
   const downgradedItemIds = new Set<string>();
+  const overriddenItemIds = new Set<string>();
   for (const f of analysis.fields) {
     if (f.origin === 'needs_review') downgradedItemIds.add(f.id);
+    if (f.origin === 'user_override') overriddenItemIds.add(f.id);
   }
   for (const c of analysis.checklist) {
     if (c.origin === 'needs_review') downgradedItemIds.add(c.id);
+    if (c.origin === 'user_override') overriddenItemIds.add(c.id);
   }
   for (const a of analysis.ambiguousItems) {
     if (a.origin === 'needs_review') downgradedItemIds.add(a.id);
+    if (a.origin === 'user_override') overriddenItemIds.add(a.id);
   }
   const orphanUnverifiedSpanCount = analysis.spans.filter(
     (span) =>
       span.verificationStatus === 'unverified' &&
-      !span.linkedItemIds.some((id) => downgradedItemIds.has(id)),
+      !span.linkedItemIds.some(
+        (id) => downgradedItemIds.has(id) || overriddenItemIds.has(id),
+      ),
   ).length;
   const unverifiedCount = downgradedItemIds.size + orphanUnverifiedSpanCount;
 

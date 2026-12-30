@@ -17,8 +17,10 @@ import {
   useRef,
   useState,
   type CSSProperties,
+  type KeyboardEvent,
   type ReactNode,
 } from 'react';
+import { useSlidingIndicator } from '@/components/ui/useSlidingIndicator';
 import { useWorkspace } from '@/components/workspace/WorkspaceProvider';
 import { maskPii } from '@/lib/pii';
 import { hinglishWhatsappSample } from '@/lib/samples/hinglish-whatsapp';
@@ -219,8 +221,15 @@ function HighlightedSource({
 }) {
   const tone = TONE_STYLE[activeStep.tone];
 
-  const mark = (text: string, targetQuote: string): ReactNode => {
-    const isHit = activeStep.sourceQuote === targetQuote;
+  const mark = (
+    text: string,
+    targetQuote: string | readonly string[],
+  ): ReactNode => {
+    const isHit =
+      activeStep.sourceQuote !== null &&
+      (typeof targetQuote === 'string'
+        ? activeStep.sourceQuote === targetQuote
+        : targetQuote.includes(activeStep.sourceQuote));
     return (
       <span
         className={`rounded-[2px] box-decoration-clone border-b py-[1px] transition-[background-color,color,border-color] duration-300 ease-[var(--ease-out)] ${
@@ -236,6 +245,7 @@ function HighlightedSource({
 
   if (mode === 'hinglish-whatsapp') {
     const showMasked = activeStep.id !== 'hw-mask';
+    const isMaskStep = activeStep.id === 'hw-mask';
     return (
       <div className="space-y-2.5 text-[13.5px] leading-[1.68] text-ink-muted">
         <p>
@@ -253,13 +263,13 @@ function HighlightedSource({
           <span className="block">
             {mark(
               showMasked ? maskedEmail : 'rohan.demo@example.com',
-              'rohan.demo@example.com',
+              isMaskStep ? ['rohan.demo@example.com'] : [],
             )}
           </span>
           <span className="block">
             {mark(
               showMasked ? maskedPhone : '+91 98765 43210',
-              'rohan.demo@example.com',
+              isMaskStep ? ['rohan.demo@example.com'] : [],
             )}
           </span>
         </p>
@@ -301,14 +311,17 @@ export function TracePreview() {
   const [isPaused, setIsPaused] = useState(false);
   const [reducedMotion, setReducedMotion] = useState(false);
   const [cycleKey, setCycleKey] = useState(0);
-  const [tabIndicator, setTabIndicator] = useState<{
-    left: number;
-    width: number;
-  } | null>(null);
 
   const tabListRef = useRef<HTMLDivElement | null>(null);
   const waTabRef = useRef<HTMLButtonElement | null>(null);
   const emailTabRef = useRef<HTMLButtonElement | null>(null);
+  const activeTabRef = mode === 'hinglish-whatsapp' ? waTabRef : emailTabRef;
+  const tabIndicator = useSlidingIndicator(
+    tabListRef,
+    activeTabRef,
+    mode,
+    'x',
+  );
 
   const steps = mode === 'hinglish-whatsapp' ? WHATSAPP_STEPS : EMAIL_STEPS;
   const activeStep = steps[stepIndex] ?? steps[0];
@@ -353,25 +366,6 @@ export function TracePreview() {
     setCycleKey((k) => k + 1);
   }, [stepIndex, steps.length, mode]);
 
-  const measureTabIndicator = useCallback(() => {
-    const activeTab =
-      mode === 'hinglish-whatsapp' ? waTabRef.current : emailTabRef.current;
-    if (!activeTab) return;
-    setTabIndicator({
-      left: activeTab.offsetLeft,
-      width: activeTab.offsetWidth,
-    });
-  }, [mode]);
-
-  useEffect(() => {
-    measureTabIndicator();
-    const listEl = tabListRef.current;
-    if (!listEl || typeof ResizeObserver === 'undefined') return;
-    const observer = new ResizeObserver(measureTabIndicator);
-    observer.observe(listEl);
-    return () => observer.disconnect();
-  }, [measureTabIndicator]);
-
   const handleModeChange = useCallback(
     (nextMode: SampleMode) => {
       if (nextMode === mode) return;
@@ -381,6 +375,27 @@ export function TracePreview() {
       setCycleKey((k) => k + 1);
     },
     [mode],
+  );
+
+  const handleTabKeyDown = useCallback(
+    (event: KeyboardEvent<HTMLButtonElement>) => {
+      let nextMode: SampleMode | null = null;
+      if (event.key === 'ArrowRight' || event.key === 'ArrowLeft') {
+        nextMode =
+          mode === 'hinglish-whatsapp'
+            ? 'contradictory-email'
+            : 'hinglish-whatsapp';
+      } else if (event.key === 'Home') {
+        nextMode = 'hinglish-whatsapp';
+      } else if (event.key === 'End') {
+        nextMode = 'contradictory-email';
+      }
+      if (!nextMode) return;
+      event.preventDefault();
+      handleModeChange(nextMode);
+      (nextMode === 'hinglish-whatsapp' ? waTabRef : emailTabRef).current?.focus();
+    },
+    [handleModeChange, mode],
   );
 
   const handleStepSelect = useCallback((idx: number) => {
@@ -405,10 +420,14 @@ export function TracePreview() {
         >
           <button
             ref={waTabRef}
+            id="trace-tab-whatsapp"
             type="button"
             role="tab"
             aria-selected={mode === 'hinglish-whatsapp'}
+            aria-controls="trace-preview-panel"
+            tabIndex={mode === 'hinglish-whatsapp' ? 0 : -1}
             onClick={() => handleModeChange('hinglish-whatsapp')}
+            onKeyDown={handleTabKeyDown}
             className={`relative py-3 text-xs font-medium transition-colors duration-200 ease-[var(--ease-out)] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ink ${
               mode === 'hinglish-whatsapp'
                 ? 'text-ink'
@@ -419,10 +438,14 @@ export function TracePreview() {
           </button>
           <button
             ref={emailTabRef}
+            id="trace-tab-email"
             type="button"
             role="tab"
             aria-selected={mode === 'contradictory-email'}
+            aria-controls="trace-preview-panel"
+            tabIndex={mode === 'contradictory-email' ? 0 : -1}
             onClick={() => handleModeChange('contradictory-email')}
+            onKeyDown={handleTabKeyDown}
             className={`relative py-3 text-xs font-medium transition-colors duration-200 ease-[var(--ease-out)] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ink ${
               mode === 'contradictory-email'
                 ? 'text-ink'
@@ -437,8 +460,8 @@ export function TracePreview() {
               aria-hidden="true"
               className="pointer-events-none absolute bottom-0 left-0 h-[1.5px] bg-ink transition-[transform,width] duration-250 ease-[var(--ease-out)]"
               style={{
-                width: `${tabIndicator.width}px`,
-                transform: `translate3d(${tabIndicator.left}px, 0, 0)`,
+                width: `${tabIndicator.size}px`,
+                transform: `translate3d(${tabIndicator.offset}px, 0, 0)`,
               }}
             />
           )}
@@ -462,7 +485,16 @@ export function TracePreview() {
       </div>
 
       {/* Fixed-height split stage: exact 50/50 seam aligned with footer bar */}
-      <div className="grid grid-cols-1 md:h-[260px] md:grid-cols-2 lg:h-[304px] xl:h-[280px]">
+      <div
+        id="trace-preview-panel"
+        role="tabpanel"
+        aria-labelledby={
+          mode === 'hinglish-whatsapp'
+            ? 'trace-tab-whatsapp'
+            : 'trace-tab-email'
+        }
+        className="grid grid-cols-1 md:h-[260px] md:grid-cols-2 lg:h-[304px] xl:h-[280px]"
+      >
         {/* Left: Client message */}
         <div className="flex min-h-[196px] flex-col justify-center border-b border-line px-6 py-5 md:min-h-0 md:border-b-0 md:border-r">
           <div

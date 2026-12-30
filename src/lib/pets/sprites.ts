@@ -11,9 +11,7 @@ export const PETS: readonly PetDefinition[] = [
     id: 'mochi',
     name: 'Mochi',
     subtitle: 'Tuxedo Cat',
-    accentLabel: 'Verified',
     accentHex: { light: '#146c4e', dark: '#93d6ba' },
-    glideLabel: 'Paper Parasol',
     blurb: 'Sits neatly beside your workspace and glides down under a crisp paper parasol.',
     palette: {
       light: {
@@ -132,9 +130,7 @@ export const PETS: readonly PetDefinition[] = [
     id: 'miso',
     name: 'Miso',
     subtitle: 'Shiba Pup',
-    accentLabel: 'Unverified',
     accentHex: { light: '#805008', dark: '#ebd09d' },
-    glideLabel: 'Ear-Copter',
     blurb: 'Perks up at busy sessions and helicopter-ears back down with a happy bounce.',
     palette: {
       light: {
@@ -253,9 +249,7 @@ export const PETS: readonly PetDefinition[] = [
     id: 'pip',
     name: 'Pip',
     subtitle: 'Round Owl',
-    accentLabel: 'AI Suggestion',
     accentHex: { light: '#5c3d99', dark: '#cfc2e8' },
-    glideLabel: 'Silent Glide',
     blurb: 'Perches quietly while you review and glides smoothly between panes.',
     palette: {
       light: {
@@ -372,9 +366,7 @@ export const PETS: readonly PetDefinition[] = [
     id: 'kuro',
     name: 'Kuro',
     subtitle: 'Desk Ghost',
-    accentLabel: 'User Override',
     accentHex: { light: '#2c52a3', dark: '#b8c9f2' },
-    glideLabel: 'Zero-G Drift',
     blurb: 'Floats quietly above your desk and drifts lightly on soft glowing wisps.',
     palette: {
       light: {
@@ -485,9 +477,7 @@ export const PETS: readonly PetDefinition[] = [
     id: 'pebble',
     name: 'Pebble',
     subtitle: 'Pixel Frog',
-    accentLabel: 'Scope Clash',
     accentHex: { light: '#9a2c29', dark: '#f0b5b1' },
-    glideLabel: 'Lotus Leaf',
     blurb: 'Keeps watch over messy drafts and floats down under a fresh lotus-leaf canopy.',
     palette: {
       light: {

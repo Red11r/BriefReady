@@ -17,10 +17,9 @@ import { scrollWithinPane } from '@/components/workspace/scroll-within-pane';
 import type {
   BriefAnalysis,
   Severity,
-  Span,
   VerificationMeta,
 } from '@/lib/contracts';
-import type { PiiEntry } from '@/lib/pii';
+import { buildMaskedDisplay, type MaskedDisplay, type PiiEntry } from '@/lib/pii';
 import { buildRenderRuns, type RenderHighlight } from '@/lib/verifier';
 
 export interface SourcePaneProps {
@@ -34,96 +33,28 @@ export interface SourcePaneProps {
   onSelectItem: (itemId: string | null) => void;
 }
 
-interface MappedDisplay {
-  text: string;
-  spans: Span[];
+function escapeRegExp(value: string): string {
+  return value.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 }
 
-function buildMaskedDisplay(
-  rawText: string,
-  spans: readonly Span[],
+function maskWithEntries(
+  text: string,
   piiEntries: readonly PiiEntry[],
-): MappedDisplay {
-  const validEntries = [...piiEntries]
-    .filter(
-      (entry) =>
-        entry.origStart >= 0 &&
-        entry.origEnd >= entry.origStart &&
-        entry.origEnd <= rawText.length,
-    )
-    .sort((a, b) => a.origStart - b.origStart || a.origEnd - b.origEnd);
-
-  const applied: Array<{
-    origStart: number;
-    origEnd: number;
-    maskedStart: number;
-    maskedEnd: number;
-    placeholder: string;
-  }> = [];
-
-  let cursor = 0;
-  let maskedText = '';
-
-  for (const entry of validEntries) {
-    if (entry.origStart < cursor) continue;
-    maskedText += rawText.slice(cursor, entry.origStart);
-    const maskedStart = maskedText.length;
-    maskedText += entry.placeholder;
-    const maskedEnd = maskedText.length;
-    applied.push({
-      origStart: entry.origStart,
-      origEnd: entry.origEnd,
-      maskedStart,
-      maskedEnd,
-      placeholder: entry.placeholder,
-    });
-    cursor = entry.origEnd;
-  }
-  maskedText += rawText.slice(cursor);
-
-  function mapOrigOffset(pos: number, side: 'start' | 'end'): number {
-    let delta = 0;
-    for (const entry of applied) {
-      if (pos < entry.origStart) {
-        return pos + delta;
-      }
-      if (pos === entry.origStart && side === 'start') {
-        return entry.maskedStart;
-      }
-      if (pos === entry.origEnd && side === 'end') {
-        return entry.maskedEnd;
-      }
-      if (pos > entry.origStart && pos < entry.origEnd) {
-        return side === 'start' ? entry.maskedStart : entry.maskedEnd;
-      }
-      delta += entry.placeholder.length - (entry.origEnd - entry.origStart);
+): string {
+  if (piiEntries.length === 0 || !text) return text;
+  const lookup = new Map<string, string>();
+  for (const entry of piiEntries) {
+    if (entry.original.length > 0 && !lookup.has(entry.original)) {
+      lookup.set(entry.original, entry.placeholder);
     }
-    return pos + delta;
   }
-
-  const mappedSpans: Span[] = spans.map((span) => {
-    if (
-      span.verificationStatus === 'unverified' ||
-      span.start === null ||
-      span.end === null
-    ) {
-      return { ...span, start: null, end: null };
-    }
-    const clampedStart = Math.max(0, Math.min(rawText.length, span.start));
-    const clampedEnd = Math.max(
-      clampedStart,
-      Math.min(rawText.length, span.end),
-    );
-    const nextStart = mapOrigOffset(clampedStart, 'start');
-    const nextEnd = mapOrigOffset(clampedEnd, 'end');
-    return {
-      ...span,
-      start: nextStart,
-      end: Math.max(nextStart, nextEnd),
-    };
-  });
-
-  return { text: maskedText, spans: mappedSpans };
+  if (lookup.size === 0) return text;
+  const alternation = [...lookup.keys()]
+    .sort((a, b) => b.length - a.length)
+    .map(escapeRegExp)
+    .join('|');
+  const pattern = new RegExp(alternation, 'g');
+  return text.replace(pattern, (match) => lookup.get(match) ?? match);
 }
 
 const HIGHLIGHT_CLASSES: Record<Exclude<RenderHighlight, 'none'>, string> = {
@@ -182,7 +113,7 @@ export function SourcePane({
   const hasPii = piiEntries.length > 0;
   const effectiveMasked = showMasked && hasPii;
 
-  const display = useMemo<MappedDisplay>(() => {
+  const display = useMemo<MaskedDisplay>(() => {
     if (!effectiveMasked) {
       return { text: rawText, spans: analysis.spans };
     }
@@ -207,6 +138,9 @@ export function SourcePane({
 
   const verifiedCount =
     verificationMeta.exactCount + verificationMeta.normalizedCount;
+
+  const displayText = (value: string): string =>
+    effectiveMasked ? maskWithEntries(value, piiEntries) : value;
 
   useEffect(() => {
     if (!activeItemId || !paneRef.current) return;
@@ -250,6 +184,7 @@ export function SourcePane({
           <button
             type="button"
             aria-pressed={showMasked}
+            aria-label={`Mask PII in preview (${piiEntries.length})`}
             onClick={() => onToggleShowMasked(!showMasked)}
             className="inline-flex min-w-[9.5rem] shrink-0 items-center justify-center gap-1.5 rounded-full border border-line bg-surface/60 px-3 py-1.5 text-xs font-medium text-ink transition hover:border-line-strong hover:bg-surface focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ink"
           >
@@ -363,7 +298,7 @@ export function SourcePane({
                     }`.trim()}
                   >
                     <p className="break-words text-xs font-medium text-badge-unverified-fg">
-                      &ldquo;{span.quote}&rdquo;
+                      &ldquo;{displayText(span.quote)}&rdquo;
                     </p>
                     <p className="mt-1 text-[11px] text-ink-muted">
                       Could not be matched to the source text — excluded from
@@ -409,12 +344,12 @@ export function SourcePane({
                   >
                     <div className="flex flex-wrap items-center justify-between gap-2">
                       <span className="text-xs font-semibold text-ink">
-                        &ldquo;{item.term}&rdquo;
+                        &ldquo;{displayText(item.term)}&rdquo;
                       </span>
                       <StatusBadge variant={item.origin} size="sm" />
                     </div>
                     <p className="mt-1.5 text-xs leading-relaxed text-ink-muted">
-                      {item.reason}
+                      {displayText(item.reason)}
                     </p>
                   </button>
                 </li>
@@ -461,7 +396,7 @@ export function SourcePane({
                   >
                     <div className="flex flex-wrap items-center justify-between gap-2">
                       <span className="text-xs font-semibold text-ink">
-                        {item.label}
+                        {displayText(item.label)}
                       </span>
                       <span
                         className={`inline-flex shrink-0 items-center gap-1 rounded-full border px-2 py-0.5 text-[11px] font-medium leading-tight ${sev.classes}`}
@@ -476,7 +411,7 @@ export function SourcePane({
                       </span>
                     </div>
                     <p className="mt-1.5 text-xs leading-relaxed text-ink-muted">
-                      {item.reason}
+                      {displayText(item.reason)}
                     </p>
                   </button>
                 </li>

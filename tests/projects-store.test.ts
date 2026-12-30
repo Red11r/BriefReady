@@ -353,4 +353,46 @@ describe('projects-store & multi-project persistence', () => {
       }
     }
   });
+
+  it('resets privacy flags to safe defaults on CLEAR_ALL and truncates titleHint (LIB-3, LIB-6)', () => {
+    let state = createInitialProjectsState({ id: 'p1', now: 1 });
+    state = projectsReducer(state, {
+      type: 'SET_GLOBAL_PRIVACY',
+      payload: { key: 'piiEnabled', enabled: false },
+    });
+    state = projectsReducer(state, {
+      type: 'SET_GLOBAL_PRIVACY',
+      payload: { key: 'maskUrls', enabled: true },
+    });
+    expect(getActiveProject(state).workspace.piiEnabled).toBe(false);
+    expect(getActiveProject(state).workspace.maskUrls).toBe(true);
+
+    state = projectsReducer(state, {
+      type: 'CLEAR_ALL',
+      payload: { id: 'after-clear', now: 10 },
+    });
+    expect(getActiveProject(state).workspace.piiEnabled).toBe(true);
+    expect(getActiveProject(state).workspace.maskUrls).toBe(false);
+    expect(getActiveProject(state).workspace.maskNames).toBe(false);
+
+    const sample = mustGetSample('one-liner');
+    const longTitle = 'A'.repeat(80);
+    state = projectsReducer(state, {
+      type: 'WORKSPACE_ACTION',
+      payload: {
+        titleHint: `  ${longTitle}  `,
+        action: {
+          type: 'LOAD_ANALYSIS',
+          payload: {
+            rawText: sample.rawText,
+            analysis: sample.response.analysis,
+            verificationMeta: sample.response.verificationMeta,
+            source: sample.response.source,
+            phaseBStatus: 'ok',
+          },
+        },
+      },
+    });
+    expect(getActiveProject(state).title).toBe('A'.repeat(56));
+  });
 });

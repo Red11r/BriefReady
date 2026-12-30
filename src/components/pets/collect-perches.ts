@@ -16,10 +16,20 @@ const FALLBACK_EXCLUDED_CONTAINER =
 const MIN_FALLBACK_WIDTH = 48;
 const MAX_PERCHES = 32;
 
+const perchElementIds = new WeakMap<HTMLElement, string>();
+let nextPerchUid = 1;
+
+function getStablePerchId(el: HTMLElement, kind: string): string {
+  const existing = perchElementIds.get(el);
+  if (existing) return existing;
+  const id = `perch-${kind}-${nextPerchUid++}`;
+  perchElementIds.set(el, id);
+  return id;
+}
+
 function isFallbackExcluded(el: HTMLElement): boolean {
   if (el.closest(FALLBACK_EXCLUDED_CONTAINER)) return true;
   if (el.tagName === 'A' && el.closest('p, dd, blockquote')) return true;
-  if (el.getBoundingClientRect().width < MIN_FALLBACK_WIDTH) return true;
   return false;
 }
 const ENTRANCE_ANIMATION_NAMES = new Set([
@@ -83,7 +93,11 @@ function toPetRect(r: DOMRectReadOnly): PetRect {
   };
 }
 
-function getElementVisibility(el: HTMLElement, allowEntranceOpacity: boolean): boolean {
+function getElementVisibility(
+  el: HTMLElement,
+  allowEntranceOpacity: boolean,
+  getStyle: () => CSSStyleDeclaration,
+): boolean {
   const anyEl = el as HTMLElement & {
     checkVisibility?: (opts?: {
       checkOpacity?: boolean;
@@ -100,7 +114,7 @@ function getElementVisibility(el: HTMLElement, allowEntranceOpacity: boolean): b
       // Fall through to computed style check.
     }
   }
-  const cs = getComputedStyle(el);
+  const cs = getStyle();
   if (
     cs.display === 'none' ||
     cs.visibility === 'hidden' ||
@@ -151,8 +165,7 @@ function getAncestorClipRects(el: HTMLElement): PetRect[] {
   return clips;
 }
 
-function readTopCornerRadius(el: HTMLElement): number {
-  const cs = getComputedStyle(el);
+function readTopCornerRadius(el: HTMLElement, cs: CSSStyleDeclaration): number {
   const tl = parseFloat(cs.borderTopLeftRadius) || 0;
   const tr = parseFloat(cs.borderTopRightRadius) || 0;
   const avg = (tl + tr) / 2;
@@ -160,7 +173,11 @@ function readTopCornerRadius(el: HTMLElement): number {
   return Math.min(Math.max(0, avg), maxR);
 }
 
-function isCandidateAllowed(el: HTMLElement, isExplicitLandmark: boolean): boolean {
+function isCandidateAllowed(
+  el: HTMLElement,
+  isExplicitLandmark: boolean,
+  getStyle: () => CSSStyleDeclaration,
+): boolean {
   const disabled =
     (el as HTMLButtonElement).disabled === true ||
     el.getAttribute('aria-disabled') === 'true';
@@ -176,7 +193,7 @@ function isCandidateAllowed(el: HTMLElement, isExplicitLandmark: boolean): boole
   // temporarily start at opacity: 0 — allow them so we don't drop to the wrong perch.
   const allowEntranceOpacity =
     isExplicitLandmark && hasRunningEntranceAncestor(el);
-  const visible = getElementVisibility(el, allowEntranceOpacity);
+  const visible = getElementVisibility(el, allowEntranceOpacity, getStyle);
 
   return isPerchElementCandidate({
     disabled,
@@ -191,31 +208,34 @@ function isCandidateAllowed(el: HTMLElement, isExplicitLandmark: boolean): boole
 function pushPerchForElement(
   el: HTMLElement,
   kind: string,
-  index: number,
   vw: number,
   vh: number,
   out: PetPerch[],
   isExplicitLandmark: boolean,
 ): void {
   if (out.length >= MAX_PERCHES) return;
-  if (!isCandidateAllowed(el, isExplicitLandmark)) return;
+  let cachedStyle: CSSStyleDeclaration | null = null;
+  const getStyle = (): CSSStyleDeclaration => {
+    if (!cachedStyle) cachedStyle = getComputedStyle(el);
+    return cachedStyle;
+  };
+  if (!isCandidateAllowed(el, isExplicitLandmark, getStyle)) return;
 
-  const viewportClip: PetRect = { left: 0, top: 0, right: vw, bottom: vh };
-  const clips = [viewportClip, ...getAncestorClipRects(el)];
   const rawRect = el.getBoundingClientRect();
-
-  if (rawRect.width < 12 || rawRect.height < 1) return;
+  if (rawRect.width < (isExplicitLandmark ? 12 : MIN_FALLBACK_WIDTH) || rawRect.height < 1) {
+    return;
+  }
 
   // Tilted cards (-1.4deg -> 0deg on hover over 300ms): Tailwind v4 emits the
   // standalone CSS `rotate` property (with `transform: none`), so check both.
   if (kind === 'card-tilted') {
-    const cs = getComputedStyle(el);
+    const cs = getStyle();
     const angleDeg = parseCssAngleDeg(cs.rotate, cs.transform);
     const cx = rawRect.left + rawRect.width / 2;
     const cy = rawRect.top + rawRect.height / 2;
     const width = el.offsetWidth || rawRect.width;
     const height = el.offsetHeight || rawRect.height;
-    const radius = readTopCornerRadius(el);
+    const radius = readTopCornerRadius(el, cs);
     const edge = computeRotatedTopEdge({
       cx,
       cy,
@@ -228,7 +248,7 @@ function pushPerchForElement(
       return;
     }
     out.push({
-      id: `perch-${kind}-${index}`,
+      id: getStablePerchId(el, kind),
       x1: edge.x1,
       y1: edge.y1,
       x2: edge.x2,
@@ -241,6 +261,8 @@ function pushPerchForElement(
     return;
   }
 
+  const viewportClip: PetRect = { left: 0, top: 0, right: vw, bottom: vh };
+  const clips = [viewportClip, ...getAncestorClipRects(el)];
   const clipped = clipRectToAncestors(toPetRect(rawRect), clips);
   if (!clipped) return;
 
@@ -249,7 +271,7 @@ function pushPerchForElement(
     const y = clipped.bottom;
     if (y < 24 || y > vh - 12 || clipped.right - clipped.left < 32) return;
     out.push({
-      id: `perch-${kind}-${index}`,
+      id: getStablePerchId(el, kind),
       x1: clipped.left,
       y1: y,
       x2: clipped.right,
@@ -269,10 +291,10 @@ function pushPerchForElement(
 
   const isHorizontalClipped =
     clipped.left > rawRect.left + 1 || clipped.right < rawRect.right - 1;
-  const radius = isHorizontalClipped ? 0 : readTopCornerRadius(el);
+  const radius = isHorizontalClipped ? 0 : readTopCornerRadius(el, getStyle());
 
   out.push({
-    id: `perch-${kind}-${index}`,
+    id: getStablePerchId(el, kind),
     x1: clipped.left,
     y1: y,
     x2: clipped.right,
@@ -300,22 +322,20 @@ export function collectPerches(): { perches: PetPerch[]; hasTiltedCard: boolean 
   let hasTiltedCard = false;
 
   const landmarks = document.querySelectorAll<HTMLElement>(LANDMARK_SELECTOR);
-  landmarks.forEach((el, idx) => {
+  landmarks.forEach((el) => {
     seen.add(el);
     const kind = el.getAttribute('data-pet-perch') ?? 'landmark';
     if (kind === 'card-tilted') hasTiltedCard = true;
-    pushPerchForElement(el, kind, idx, vw, vh, perches, true);
+    pushPerchForElement(el, kind, vw, vh, perches, true);
   });
 
   // Auto-scan fallback when sparse (keeps / and /privacy rich without clutter).
   if (perches.length < 10) {
     const fallback = document.querySelectorAll<HTMLElement>(FALLBACK_SELECTOR);
-    let fbIdx = 0;
     fallback.forEach((el) => {
       if (perches.length >= MAX_PERCHES || seen.has(el)) return;
       if (isFallbackExcluded(el)) return;
-      pushPerchForElement(el, 'auto', 1000 + fbIdx, vw, vh, perches, false);
-      fbIdx += 1;
+      pushPerchForElement(el, 'auto', vw, vh, perches, false);
     });
   }
 

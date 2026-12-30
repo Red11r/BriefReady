@@ -29,6 +29,10 @@ import {
 } from '@/components/pets/collect-perches';
 import { useOptionalPet } from '@/components/pets/PetContext';
 import { renderPetCanvas } from '@/components/pets/render-pet';
+import {
+  readEffectiveTheme,
+  subscribeEffectiveTheme,
+} from '@/components/pets/theme';
 
 const SCALE = 2; // 28x32 logical -> 56x64 CSS px (40x40 visible sprite body).
 const PAD_BOTTOM_PX = PET_DEFAULT_PAD.padBottom * SCALE;
@@ -70,19 +74,6 @@ function clamp(value: number, min: number, max: number): number {
   if (value < min) return min;
   if (value > max) return max;
   return value;
-}
-
-function readEffectiveTheme(): PetTheme {
-  if (typeof window === 'undefined') return 'dark';
-  const meta = document.querySelector<HTMLMetaElement>(
-    'meta[name="color-scheme"]',
-  );
-  const content = meta?.content?.trim().toLowerCase() ?? 'light dark';
-  if (content === 'dark') return 'dark';
-  if (content === 'light') return 'light';
-  return window.matchMedia('(prefers-color-scheme: dark)').matches
-    ? 'dark'
-    : 'light';
 }
 
 function isAnyModalDialogOpen(): boolean {
@@ -241,6 +232,7 @@ export function PetOverlay() {
   const simTimeRef = useRef(0);
   const lastFrameTsRef = useRef(0);
   const rafIdRef = useRef<number | null>(null);
+  const idleTimerRef = useRef<number | null>(null);
   const themeRef = useRef<PetTheme>('dark');
   const reducedMotionRef = useRef(false);
   const tabHiddenRef = useRef(false);
@@ -250,7 +242,6 @@ export function PetOverlay() {
   const navFrozenRef = useRef(false);
   const navFallbackTimerRef = useRef<number | null>(null);
   const prevSelectionRef = useRef<string | null>(null);
-  const prevGroundedRef = useRef(true);
   const dustRef = useRef<DustPuff[]>(
     Array.from({ length: DUST_COUNT }, () => ({
       active: false,
@@ -343,7 +334,6 @@ export function PetOverlay() {
         tiltDeg: seat.tiltDeg,
       });
       petsRef.current = [inst];
-      prevGroundedRef.current = true;
       awaitingRouteSeatRef.current = false;
 
       if (triggerArrivalHop && !reducedMotionRef.current) {
@@ -363,20 +353,23 @@ export function PetOverlay() {
   );
 
   // Draw one frame immediately (used on static/paused initial paint too).
-  const drawFrame = useRef<(dtSec: number) => void>((dtSec) => {
+  // Returns true if another animation frame is needed right away.
+  const drawFrame = useRef<(dtSec: number) => boolean>((dtSec) => {
     const ctx = ctxRef.current;
     const actor = actorRef.current;
     const canvas = canvasRef.current;
-    if (!ctx || !ctx.hydrated || ctx.selection === 'off' || !actor || !canvas) return;
+    if (!ctx || !ctx.hydrated || ctx.selection === 'off' || !actor || !canvas) {
+      return false;
+    }
 
     // Never paint at a stale/fallback floor spot while waiting for a new route's landmarks.
     if (awaitingRouteSeatRef.current) {
       actor.style.transition = 'none';
       actor.style.opacity = '0';
-      return;
+      return false;
     }
     // Keep the last rendered frame frozen during departing link click (no mood flip or abrupt vanish).
-    if (navFrozenRef.current) return;
+    if (navFrozenRef.current) return false;
 
     const petId = ctx.selection;
     const petDef = PET_BY_ID[petId];
@@ -419,7 +412,6 @@ export function PetOverlay() {
     if (!wasGrounded && body.grounded && !dragRef.current && prevVy > 60) {
       spawnDustPuff.current(body.x, body.y, clamp(prevVy / 350, 0.55, 1.15));
     }
-    prevGroundedRef.current = body.grounded;
 
     updateDustDom.current(dtSec);
 
@@ -464,7 +456,6 @@ export function PetOverlay() {
       reducedMotion: reducedMotionRef.current,
       scale: SCALE,
       theme: themeRef.current,
-      showFloorGuide: false,
     });
 
     const drawLeft = body.x - CANVAS_W / 2;
@@ -480,11 +471,24 @@ export function PetOverlay() {
     actor.style.opacity = '1';
     actor.style.transform = `translate3d(${drawLeft.toFixed(1)}px, ${drawTop.toFixed(1)}px, 0) rotate(${rotDeg.toFixed(2)}deg) scale(${body.squashX.toFixed(3)}, ${body.squashY.toFixed(3)})`;
 
-    // Keep loop running briefly if dust puffs are still finishing, then pause at 60s idle.
+    // Keep loop running only while physics, transient emotes, dust, or active
+    // non-reduced-motion mood overlays are animating. Static idle and reduced
+    // motion rely on idle timers instead of spinning at 60fps.
     const anyDustActive = dustRef.current.some((p) => p.active);
     if (idleSeconds >= IDLE_PAUSE_SEC && !dragRef.current && !anyDustActive) {
       stopLoop.current();
+      return false;
     }
+
+    const hasActiveAnimation =
+      Boolean(dragRef.current) ||
+      !body.grounded ||
+      isHopping ||
+      isAltTrick ||
+      anyDustActive ||
+      (!reducedMotionRef.current && moodRes.mood !== 'idle');
+
+    return hasActiveAnimation;
   });
 
   // Main effect: lifecycle, observers, scroll/resize listeners, rAF gating.
@@ -501,6 +505,40 @@ export function PetOverlay() {
       });
     };
 
+    const clearIdleTimer = () => {
+      if (idleTimerRef.current !== null) {
+        window.clearTimeout(idleTimerRef.current);
+        idleTimerRef.current = null;
+      }
+    };
+
+    const scheduleIdleCheck = () => {
+      clearIdleTimer();
+      if (computePaused() || awaitingRouteSeatRef.current || navFrozenRef.current) {
+        return;
+      }
+      const idleSeconds = (performance.now() - lastActivityRef.current) / 1000;
+      let delayMs: number | null = null;
+      if (idleSeconds < IDLE_SLEEP_SEC) {
+        delayMs = Math.max(50, Math.ceil((IDLE_SLEEP_SEC - idleSeconds) * 1000) + 25);
+      } else if (idleSeconds < IDLE_PAUSE_SEC) {
+        delayMs = Math.max(50, Math.ceil((IDLE_PAUSE_SEC - idleSeconds) * 1000) + 25);
+      }
+      if (delayMs === null) return;
+      idleTimerRef.current = window.setTimeout(() => {
+        idleTimerRef.current = null;
+        if (computePaused() || awaitingRouteSeatRef.current || navFrozenRef.current) {
+          return;
+        }
+        const needsLoop = drawFrame.current(0);
+        if (needsLoop) {
+          startLoop.current();
+        } else {
+          scheduleIdleCheck();
+        }
+      }, delayMs);
+    };
+
     const tick = (now: number) => {
       rafIdRef.current = null;
       if (computePaused()) return;
@@ -508,13 +546,17 @@ export function PetOverlay() {
         ? clamp((now - lastFrameTsRef.current) / 1000, 0, 0.05)
         : 0.016;
       lastFrameTsRef.current = now;
-      drawFrame.current(dt);
-      if (!computePaused()) {
+      const keepLooping = drawFrame.current(dt);
+      if (computePaused()) return;
+      if (keepLooping) {
         rafIdRef.current = window.requestAnimationFrame(tick);
+      } else {
+        scheduleIdleCheck();
       }
     };
 
     stopLoop.current = () => {
+      clearIdleTimer();
       if (rafIdRef.current !== null) {
         window.cancelAnimationFrame(rafIdRef.current);
         rafIdRef.current = null;
@@ -523,6 +565,7 @@ export function PetOverlay() {
     };
 
     startLoop.current = () => {
+      clearIdleTimer();
       if (rafIdRef.current !== null || computePaused()) return;
       lastFrameTsRef.current = performance.now();
       rafIdRef.current = window.requestAnimationFrame(tick);
@@ -537,7 +580,13 @@ export function PetOverlay() {
     reducedMotionRef.current = reducedMq.matches;
     const onReducedChange = (e: MediaQueryListEvent) => {
       reducedMotionRef.current = e.matches;
-      drawFrame.current(0);
+      const needsLoop = drawFrame.current(0);
+      if (needsLoop) {
+        startLoop.current();
+      } else {
+        stopLoop.current();
+        scheduleIdleCheck();
+      }
     };
     reducedMq.addEventListener('change', onReducedChange);
 
@@ -553,21 +602,42 @@ export function PetOverlay() {
         startLoop.current();
       }
     };
-    const schemeMq = window.matchMedia('(prefers-color-scheme: dark)');
-    schemeMq.addEventListener('change', onThemeCheck);
-    const meta = document.querySelector<HTMLMetaElement>(
-      'meta[name="color-scheme"]',
-    );
-    const metaObserver = meta ? new MutationObserver(onThemeCheck) : null;
-    if (meta && metaObserver) {
-      metaObserver.observe(meta, {
-        attributes: true,
-        attributeFilter: ['content'],
-      });
-    }
+    const unsubscribeTheme = subscribeEffectiveTheme(onThemeCheck);
 
     // Track modal <dialog> open/close (BriefExportDrawer & mobile ProjectsSidebar).
-    const dialogObserver = new MutationObserver(() => {
+    const nodeHasDialog = (node: Node): boolean => {
+      if (node.nodeType !== Node.ELEMENT_NODE) return false;
+      const el = node as Element;
+      return el.tagName === 'DIALOG' || el.querySelector('dialog') !== null;
+    };
+    const dialogObserver = new MutationObserver((mutations) => {
+      let relevant = false;
+      for (let i = 0; i < mutations.length; i++) {
+        const m = mutations[i]!;
+        if (m.type === 'attributes') {
+          if ((m.target as Element).tagName === 'DIALOG') {
+            relevant = true;
+            break;
+          }
+          continue;
+        }
+        for (let j = 0; j < m.addedNodes.length; j++) {
+          if (nodeHasDialog(m.addedNodes[j]!)) {
+            relevant = true;
+            break;
+          }
+        }
+        if (relevant) break;
+        for (let j = 0; j < m.removedNodes.length; j++) {
+          if (nodeHasDialog(m.removedNodes[j]!)) {
+            relevant = true;
+            break;
+          }
+        }
+        if (relevant) break;
+      }
+      if (!relevant) return;
+
       const open = isAnyModalDialogOpen();
       if (open !== modalDomOpenRef.current) {
         modalDomOpenRef.current = open;
@@ -591,8 +661,10 @@ export function PetOverlay() {
       const wasSleeping =
         (performance.now() - lastActivityRef.current) / 1000 >= IDLE_SLEEP_SEC;
       lastActivityRef.current = performance.now();
-      if (wasSleeping || rafIdRef.current === null) {
+      if (wasSleeping || (rafIdRef.current === null && idleTimerRef.current === null)) {
         startLoop.current();
+      } else if (rafIdRef.current === null) {
+        scheduleIdleCheck();
       }
     };
     window.addEventListener('pointerdown', wakeActivity, { passive: true });
@@ -615,6 +687,26 @@ export function PetOverlay() {
     // perches like /workspace's fixed header/bottom bar stay calmly grounded).
     let scrollRafId: number | null = null;
     let scrollEndTimer: number | null = null;
+    const snapToSurfaceBelow = (body: PetInstance['body'], floorY: number) => {
+      let bestY = floorY;
+      let bestPerch: PetPerch | null = null;
+      for (let i = 0; i < perchesRef.current.length; i++) {
+        const p = perchesRef.current[i]!;
+        const s = samplePerchForPet(p, body.x, PET_HALF_FOOT);
+        if (s.supported && s.y >= body.y - 4 && s.y < bestY) {
+          bestY = s.y;
+          bestPerch = p;
+        }
+      }
+      body.y = bestY;
+      body.grounded = true;
+      body.perchId = bestPerch ? bestPerch.id : null;
+      body.tiltDeg = bestPerch ? (bestPerch.tiltDeg ?? 0) : 0;
+      body.vx = 0;
+      body.vy = 0;
+      body.isGliding = false;
+    };
+
     const checkScrollDetach = () => {
       scrollRafId = null;
       const ctx = ctxRef.current;
@@ -633,15 +725,19 @@ export function PetOverlay() {
           sample !== null && sample.supported && Math.abs(sample.y - body.y) <= 2;
 
         if (!stillSameSpot) {
+          if (reducedMotionRef.current) {
+            if (sample && sample.supported) {
+              body.y = sample.y;
+              body.tiltDeg = perch?.tiltDeg ?? 0;
+            } else {
+              snapToSurfaceBelow(body, window.innerHeight);
+            }
+            drawFrame.current(0);
+            return;
+          }
           // Detach immediately so the pet falls/glides smoothly as the page scrolls!
-          body.grounded = false;
-          body.perchId = null;
+          releasePetBody(body, 0);
           body.tiltDeg = 0;
-          body.isGliding = false;
-          body.tier = 'short';
-          body.fallTime = 0;
-          body.peakY = body.y;
-          body.dropHeightPx = 0;
           body.vy = Math.max(body.vy, 16);
           lastActivityRef.current = performance.now();
           startLoop.current();
@@ -659,6 +755,7 @@ export function PetOverlay() {
       if (scrollEndTimer !== null) window.clearTimeout(scrollEndTimer);
       scrollEndTimer = window.setTimeout(() => {
         scrollEndTimer = null;
+        if (computePaused()) return;
         refreshPerches.current();
         startLoop.current();
       }, 120);
@@ -675,6 +772,18 @@ export function PetOverlay() {
         const vh = window.innerHeight;
         const halfW = (inst.body.width || PET_BODY_WIDTH) / 2;
         inst.body.x = clamp(inst.body.x, halfW, Math.max(halfW, vw - halfW));
+        if (inst.body.grounded && inst.body.perchId !== null && reducedMotionRef.current) {
+          const perch = perchesRef.current.find((p) => p.id === inst.body.perchId);
+          const sample = perch
+            ? samplePerchForPet(perch, inst.body.x, PET_HALF_FOOT)
+            : null;
+          if (sample && sample.supported) {
+            inst.body.y = sample.y;
+            inst.body.tiltDeg = perch?.tiltDeg ?? 0;
+          } else {
+            snapToSurfaceBelow(inst.body, vh);
+          }
+        }
         if (inst.body.grounded && inst.body.y > vh) {
           inst.body.y = vh;
           inst.body.perchId = null;
@@ -810,8 +919,7 @@ export function PetOverlay() {
 
     const endDrag = (e: PointerEvent) => {
       const drag = dragRef.current;
-      const inst = petsRef.current[0];
-      if (!drag || !inst || e.pointerId !== drag.pointerId) return;
+      if (!drag || e.pointerId !== drag.pointerId) return;
 
       try {
         hitboxRef.current?.releasePointerCapture(drag.pointerId);
@@ -822,15 +930,18 @@ export function PetOverlay() {
         hitboxRef.current.style.cursor = 'grab';
       }
 
+      const inst = petsRef.current[0];
+      const now = performance.now();
       const wasMoved = drag.moved;
-      const tapDuration = performance.now() - drag.startT;
-      const releaseVx = clamp(drag.vx, -900, 900);
-      const releaseVy = clamp(drag.vy, -600, 600);
+      const tapDuration = now - drag.startT;
+      const isStaleVelocity = now - drag.lastT > 80;
+      const releaseVx = isStaleVelocity ? 0 : clamp(drag.vx, -900, 900);
+      const releaseVy = isStaleVelocity ? 0 : clamp(drag.vy, -600, 600);
       const handoffRot = drag.smoothRot;
       dragRef.current = null;
+      if (!inst) return;
 
       if (!wasMoved && tapDuration < 250) {
-        const now = performance.now();
         if (now - lastTapRef.current < 320) {
           altTimerRef.current = ALT_DURATION_SEC;
           lastTapRef.current = 0;
@@ -873,8 +984,7 @@ export function PetOverlay() {
       }
       window.clearInterval(idleSync);
       reducedMq.removeEventListener('change', onReducedChange);
-      schemeMq.removeEventListener('change', onThemeCheck);
-      metaObserver?.disconnect();
+      unsubscribeTheme();
       dialogObserver.disconnect();
       window.removeEventListener('pointerdown', wakeActivity);
       window.removeEventListener('keydown', wakeActivity);
@@ -937,6 +1047,10 @@ export function PetOverlay() {
     prevSelectionRef.current = next;
 
     if (next === 'off') {
+      if (dragRef.current) {
+        dragRef.current = null;
+        if (hitboxRef.current) hitboxRef.current.style.cursor = 'grab';
+      }
       petsRef.current = [];
       awaitingRouteSeatRef.current = true;
       stopLoop.current();
@@ -970,6 +1084,10 @@ export function PetOverlay() {
     const actor = actorRef.current;
 
     awaitingRouteSeatRef.current = true;
+    if (dragRef.current) {
+      dragRef.current = null;
+      if (hitboxRef.current) hitboxRef.current.style.cursor = 'grab';
+    }
     petsRef.current = [];
     if (actor) {
       actor.style.transition = 'none';

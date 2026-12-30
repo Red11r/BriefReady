@@ -253,4 +253,30 @@ describe('detectScopeClashes', () => {
       true,
     );
   });
+
+  it('treats "no need for" phrases as negated (LIB-5)', () => {
+    const platformIos = detectScopeClashes({
+      analyzedText: 'Static website only, no need for iOS.',
+      spans: [],
+      fields: [],
+      checklist: [],
+    });
+    expect(platformIos.conflicts).toHaveLength(0);
+
+    const platformBackend = detectScopeClashes({
+      analyzedText: 'Static website only, no need for a backend.',
+      spans: [],
+      fields: [],
+      checklist: [],
+    });
+    expect(platformBackend.conflicts).toHaveLength(0);
+
+    const scope = detectScopeClashes({
+      analyzedText: 'Budget ₹15,000. No need for a Swiggy clone; just a contact page.',
+      spans: [],
+      fields: [],
+      checklist: [],
+    });
+    expect(scope.conflicts).toHaveLength(0);
+  });
 });

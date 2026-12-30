@@ -16,6 +16,7 @@ import {
   type ResponseSource,
   type VerificationMeta,
 } from './contracts';
+import { hasNonEmptyValue, isConfirmedOrigin } from './readiness';
 
 export interface SerializeBriefInput {
   analysis: BriefAnalysis;
@@ -24,14 +25,6 @@ export interface SerializeBriefInput {
   projectType: ProjectType | null;
   readinessScore: number;
   exportedAt?: string;
-}
-
-function isConfirmedOrigin(origin: string): boolean {
-  return origin === 'quote' || origin === 'user_override';
-}
-
-function hasNonEmptyValue(value: string | null): value is string {
-  return value !== null && value.trim().length > 0;
 }
 
 function uniqueIds(ids: readonly string[]): string[] {
@@ -83,6 +76,8 @@ export function serializeBriefExport(input: SerializeBriefInput): BriefExport {
     ),
   }));
 
+  const newlyDowngradedIds: string[] = [];
+
   const fields = analysis.fields.map((field) => {
     const isQuote = field.origin === 'quote';
     const spanIds = uniqueIds(
@@ -91,6 +86,7 @@ export function serializeBriefExport(input: SerializeBriefInput): BriefExport {
       ),
     );
     if (isQuote && spanIds.length === 0) {
+      newlyDowngradedIds.push(field.id);
       return {
         ...field,
         origin: 'needs_review' as const,
@@ -111,6 +107,7 @@ export function serializeBriefExport(input: SerializeBriefInput): BriefExport {
       ),
     );
     if (isQuote && spanIds.length === 0) {
+      newlyDowngradedIds.push(item.id);
       return {
         ...item,
         origin: 'needs_review' as const,
@@ -124,13 +121,25 @@ export function serializeBriefExport(input: SerializeBriefInput): BriefExport {
     };
   });
 
-  const ambiguousItems = analysis.ambiguousItems.map((item) => ({
-    ...item,
-    spanId:
-      item.spanId !== null && validSpanIds.has(item.spanId)
+  const ambiguousItems = analysis.ambiguousItems.map((item) => {
+    const isQuote = item.origin === 'quote';
+    const spanId =
+      item.spanId !== null && verifiedSpanIds.has(item.spanId)
         ? item.spanId
-        : null,
-  }));
+        : null;
+    if (isQuote && spanId === null) {
+      newlyDowngradedIds.push(item.id);
+      return {
+        ...item,
+        spanId,
+        origin: 'needs_review' as const,
+      };
+    }
+    return {
+      ...item,
+      spanId,
+    };
+  });
 
   const conflicts = analysis.conflicts.map((conflict) => ({
     ...conflict,
@@ -145,16 +154,16 @@ export function serializeBriefExport(input: SerializeBriefInput): BriefExport {
 
   const questions = analysis.questions.map((question) => {
     const validOptionIds = new Set(question.options.map((opt) => opt.id));
+    const hasValidSelection =
+      question.selectedOptionId !== null &&
+      validOptionIds.has(question.selectedOptionId);
     return {
       ...question,
       linkedGapIds: uniqueIds(
         question.linkedGapIds.filter((id) => validGapIds.has(id)),
       ),
-      selectedOptionId:
-        question.selectedOptionId !== null &&
-        validOptionIds.has(question.selectedOptionId)
-          ? question.selectedOptionId
-          : null,
+      selectedOptionId: hasValidSelection ? question.selectedOptionId : null,
+      resolvedValue: hasValidSelection ? question.resolvedValue : null,
     };
   });
 
@@ -186,7 +195,9 @@ export function serializeBriefExport(input: SerializeBriefInput): BriefExport {
           item.origin === 'ai_suggestion',
       )
       .map((item) => item.id),
-    ...ambiguousItems.map((item) => item.id),
+    ...ambiguousItems
+      .filter((item) => item.origin !== 'user_override')
+      .map((item) => item.id),
     ...missingItems.map((item) => item.id),
     ...conflicts.map((item) => item.id),
   ]);
@@ -217,7 +228,9 @@ export function serializeBriefExport(input: SerializeBriefInput): BriefExport {
     verificationMeta: {
       ...verificationMeta,
       downgradedItemIds: uniqueIds(
-        verificationMeta.downgradedItemIds.filter((id) => validItemIds.has(id)),
+        [...verificationMeta.downgradedItemIds, ...newlyDowngradedIds].filter(
+          (id) => validItemIds.has(id),
+        ),
       ),
     },
   };

@@ -6,6 +6,7 @@
  * Keeps `workspace-reducer.ts` untouched for single-project analysis state.
  */
 import { MAX_BRIEF_CHARS } from '@/lib/constants';
+import { isRecord } from '@/lib/contracts';
 import {
   clearSessionState,
   loadSessionState,
@@ -149,12 +150,7 @@ export function isProjectBlank(project: ClientProject): boolean {
 }
 
 export function hasProjectContent(project: ClientProject): boolean {
-  return (
-    project.draftText.trim().length > 0 ||
-    project.workspace.rawText.trim().length > 0 ||
-    project.workspace.analysis !== null ||
-    project.titleCustomized
-  );
+  return !isProjectBlank(project);
 }
 
 export function createClientProject(options?: {
@@ -223,6 +219,33 @@ function getPrivacyTemplate(state: ProjectsState): Pick<
   };
 }
 
+function createFreshProject(
+  state: ProjectsState,
+  options?: {
+    id?: string;
+    title?: string;
+    titleCustomized?: boolean;
+    draftText?: string;
+    now?: number;
+    inheritPrivacy?: boolean;
+  },
+): ClientProject {
+  const inheritPrivacy = options?.inheritPrivacy ?? true;
+  return createClientProject({
+    id: options?.id ?? generateProjectId(),
+    title: options?.title,
+    titleCustomized: options?.titleCustomized ?? false,
+    draftText: options?.draftText ?? '',
+    now: options?.now ?? Date.now(),
+    workspace: inheritPrivacy
+      ? {
+          ...createInitialWorkspaceState(),
+          ...getPrivacyTemplate(state),
+        }
+      : createInitialWorkspaceState(),
+  });
+}
+
 export function projectsReducer(
   state: ProjectsState,
   action: ProjectsAction,
@@ -247,7 +270,6 @@ export function projectsReducer(
       const reuseIfBlank = payload.reuseIfBlank ?? true;
       const incomingDraft = payload.draftText ?? '';
       const active = getActiveProject(state);
-      const privacy = getPrivacyTemplate(state);
 
       if (
         reuseIfBlank &&
@@ -269,16 +291,12 @@ export function projectsReducer(
         }
       }
 
-      const nextProject = createClientProject({
-        id: payload.id ?? generateProjectId(),
+      const nextProject = createFreshProject(state, {
+        id: payload.id,
         title: payload.title,
-        titleCustomized: payload.titleCustomized ?? false,
+        titleCustomized: payload.titleCustomized,
         draftText: incomingDraft,
-        now: payload.now ?? Date.now(),
-        workspace: {
-          ...createInitialWorkspaceState(),
-          ...privacy,
-        },
+        now: payload.now,
       });
 
       return {
@@ -345,15 +363,7 @@ export function projectsReducer(
 
       const activeRemaining = updatedProjects.filter((p) => !p.archived);
       if (activeRemaining.length === 0) {
-        const privacy = getPrivacyTemplate(state);
-        const fresh = createClientProject({
-          id: fallbackId ?? generateProjectId(),
-          now,
-          workspace: {
-            ...createInitialWorkspaceState(),
-            ...privacy,
-          },
-        });
+        const fresh = createFreshProject(state, { id: fallbackId, now });
         return {
           ...state,
           projects: [fresh, ...updatedProjects],
@@ -413,15 +423,7 @@ export function projectsReducer(
         };
       }
 
-      const privacy = getPrivacyTemplate(state);
-      const fresh = createClientProject({
-        id: fallbackId ?? generateProjectId(),
-        now,
-        workspace: {
-          ...createInitialWorkspaceState(),
-          ...privacy,
-        },
-      });
+      const fresh = createFreshProject(state, { id: fallbackId, now });
       return {
         ...state,
         projects: [fresh, ...remaining],
@@ -515,29 +517,31 @@ export function projectsReducer(
         let nextTitle = project.title;
         let nextTitleCustomized = project.titleCustomized;
 
+        const normalizedTitleHint =
+          action.payload.titleHint !== undefined
+            ? action.payload.titleHint.trim().slice(0, MAX_TITLE_LENGTH)
+            : undefined;
+
         if (wsAction.type === 'LOAD_ANALYSIS') {
           nextDraftText = wsAction.payload.rawText;
           if (!project.titleCustomized) {
             nextTitle =
-              action.payload.titleHint ??
+              normalizedTitleHint ??
               deriveProjectTitle(wsAction.payload.rawText);
           }
         } else if (wsAction.type === 'RESET_TO_PASTE') {
           nextDraftText = '';
           if (!project.titleCustomized) {
-            nextTitle = action.payload.titleHint ?? DEFAULT_PROJECT_TITLE;
+            nextTitle = normalizedTitleHint ?? DEFAULT_PROJECT_TITLE;
           }
         } else if (
           !project.titleCustomized &&
-          action.payload.titleHint !== undefined
+          normalizedTitleHint !== undefined
         ) {
-          nextTitle = action.payload.titleHint;
+          nextTitle = normalizedTitleHint;
         }
 
-        if (
-          nextTitle === '' ||
-          nextTitle.trim().length === 0
-        ) {
+        if (nextTitle.trim().length === 0) {
           nextTitle = DEFAULT_PROJECT_TITLE;
           nextTitleCustomized = false;
         }
@@ -556,14 +560,11 @@ export function projectsReducer(
     }
 
     case 'CLEAR_ALL': {
-      const privacy = getPrivacyTemplate(state);
-      const fresh = createClientProject({
-        id: action.payload?.id ?? generateProjectId(),
-        now: action.payload?.now ?? Date.now(),
-        workspace: {
-          ...createInitialWorkspaceState(),
-          ...privacy,
-        },
+      // Reset privacy flags to safe defaults (`piiEnabled: true`, matching `workspaceReducer`).
+      const fresh = createFreshProject(state, {
+        id: action.payload?.id,
+        now: action.payload?.now,
+        inheritPrivacy: false,
       });
       return {
         projects: [fresh],
@@ -572,10 +573,6 @@ export function projectsReducer(
       };
     }
   }
-}
-
-function isRecord(value: unknown): value is Record<string, unknown> {
-  return typeof value === 'object' && value !== null && !Array.isArray(value);
 }
 
 function isFiniteTimestamp(value: unknown): value is number {

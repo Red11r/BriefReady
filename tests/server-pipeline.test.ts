@@ -314,7 +314,6 @@ describe('runAnalyzePipeline', () => {
     expect(response.phaseBStatus).toBe('ok');
     expect(callGroqPhaseA).toHaveBeenCalledTimes(1);
     expect(callGroqPhaseA.mock.calls[0][0].model).toBe('openai/gpt-oss-120b');
-    expect(callGroqPhaseA.mock.calls[0][0].reasoningEffort).toBe('low');
     expect(callGeminiPhaseA).not.toHaveBeenCalled();
     expect(callGeminiPhaseB).toHaveBeenCalledTimes(1);
     expect(callGroqPhaseB).not.toHaveBeenCalled();
@@ -356,7 +355,6 @@ describe('runAnalyzePipeline', () => {
     expect(callGroqPhaseA).toHaveBeenCalledTimes(2);
     expect(callGroqPhaseA.mock.calls[0][0].model).toBe('openai/gpt-oss-120b');
     expect(callGroqPhaseA.mock.calls[1][0].model).toBe('openai/gpt-oss-20b');
-    expect(callGroqPhaseA.mock.calls[1][0].reasoningEffort).toBe('low');
   });
 
   it('does NOT retry Groq primary on timeout; rotates directly to fallback', async () => {

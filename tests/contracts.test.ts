@@ -204,6 +204,51 @@ describe('AnalyzeRequestSchema', () => {
       }).success,
     ).toBe(true);
   });
+
+  it('rejects inconsistent piiCount, excessive expansion, and <=15k overflow-routing bypasses without placeholders', () => {
+    // piiCount > Math.floor(sourceLength / 5)
+    expect(
+      AnalyzeRequestSchema.safeParse({
+        rawText: 'Need a site',
+        projectType: null,
+        piiCount: 3,
+      }).success,
+    ).toBe(false);
+
+    // rawText.length > sourceLength + piiCount * MAX_PII_PLACEHOLDER_EXPANSION
+    expect(
+      AnalyzeRequestSchema.safeParse({
+        rawText: 'a'.repeat(100),
+        projectType: null,
+        piiCount: 1,
+        originalTextLength: 50,
+      }).success,
+    ).toBe(false);
+
+    // SRV-8: crafted 15k payload claiming originalTextLength=7999 with 0 placeholders
+    expect(
+      AnalyzeRequestSchema.safeParse({
+        rawText: 'a'.repeat(MAX_BRIEF_CHARS),
+        projectType: null,
+        piiCount: 701,
+        originalTextLength: 7_999,
+      }).success,
+    ).toBe(false);
+
+    // Genuine masked payload expanding from 7999 -> <= 8002 passes with matching placeholder
+    const original = `${'a'.repeat(7_992)} a@b.co`;
+    const masked = maskPii(original);
+    expect(masked.maskedText.length).toBeGreaterThan(original.length);
+    expect(masked.maskedText.length).toBeLessThanOrEqual(MAX_BRIEF_CHARS);
+    expect(
+      AnalyzeRequestSchema.safeParse({
+        rawText: masked.maskedText,
+        projectType: null,
+        piiCount: masked.counts.total,
+        originalTextLength: original.length,
+      }).success,
+    ).toBe(true);
+  });
 });
 
 describe('Sample fixtures', () => {

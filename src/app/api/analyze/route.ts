@@ -2,84 +2,29 @@ import { NextResponse } from 'next/server';
 import {
   AnalyzeRequestSchema,
   type AnalyzePhaseEvent,
-  type ApiError,
 } from '@/lib/contracts';
 import { PipelineError, runAnalyzePipeline } from '@/lib/server/pipeline';
-import { analyzeRateLimiter, extractClientIp } from '@/lib/server/rate-limit';
-import { readBoundedRequestBody } from '@/lib/server/request-body';
+import { analyzeRateLimiter } from '@/lib/server/rate-limit';
+import {
+  jsonErrorResponse,
+  parseBoundedJsonRequest,
+} from '@/lib/server/request-body';
 
-const MAX_REQUEST_BODY_BYTES = 128 * 1024;
 export const maxDuration = 60;
 
-function errorResponse(
-  status: number,
-  body: ApiError,
-  headers?: HeadersInit,
-): NextResponse<ApiError> {
-  return NextResponse.json(body, { status, headers });
-}
-
 export async function POST(request: Request): Promise<Response> {
-  const clientIp = extractClientIp(request);
-  const limit = analyzeRateLimiter.check(clientIp);
-  if (!limit.allowed) {
-    return errorResponse(
-      429,
-      {
-        error: 'Too many analysis requests. Please wait a moment and try again.',
-        code: 'rate_limited',
-        retryable: true,
-        phase: null,
-      },
-      { 'Retry-After': String(limit.retryAfterSec) },
-    );
-  }
-
-  const contentLengthHeader = request.headers.get('content-length');
-  if (contentLengthHeader !== null) {
-    const declaredBytes = Number.parseInt(contentLengthHeader, 10);
-    if (Number.isFinite(declaredBytes) && declaredBytes > MAX_REQUEST_BODY_BYTES) {
-      return errorResponse(413, {
-        error: 'Request payload is too large.',
-        code: 'invalid_request',
-        retryable: false,
-        phase: null,
-      });
-    }
-  }
-
-  let body: unknown;
-  try {
-    const rawBody = await readBoundedRequestBody(
-      request.body,
-      MAX_REQUEST_BODY_BYTES,
-    );
-    if (rawBody === null) {
-      return errorResponse(413, {
-        error: 'Request payload is too large.',
-        code: 'invalid_request',
-        retryable: false,
-        phase: null,
-      });
-    }
-    body = JSON.parse(rawBody);
-  } catch {
-    return errorResponse(400, {
-      error: 'Request body must be valid JSON.',
-      code: 'invalid_request',
-      retryable: false,
-      phase: null,
-    });
-  }
-
-  const parsed = AnalyzeRequestSchema.safeParse(body);
-  if (!parsed.success) {
-    return errorResponse(400, {
-      error: 'Invalid analyze request. Ensure the original brief is 1 to 15,000 characters and masked text expansion is within limits.',
-      code: 'invalid_request',
-      retryable: false,
-      phase: null,
-    });
+  const parsed = await parseBoundedJsonRequest({
+    request,
+    schema: AnalyzeRequestSchema,
+    phase: null,
+    rateLimiter: analyzeRateLimiter,
+    rateLimitMessage:
+      'Too many analysis requests. Please wait a moment and try again.',
+    invalidRequestMessage:
+      'Invalid analyze request. Ensure the original brief is 1 to 15,000 characters and masked text expansion is within limits.',
+  });
+  if (!parsed.ok) {
+    return parsed.response;
   }
 
   const wantsStream =
@@ -93,9 +38,9 @@ export async function POST(request: Request): Promise<Response> {
       return NextResponse.json(result, { status: 200 });
     } catch (err) {
       if (err instanceof PipelineError) {
-        return errorResponse(err.status, err.body);
+        return jsonErrorResponse(err.status, err.body);
       }
-      return errorResponse(500, {
+      return jsonErrorResponse(500, {
         error: 'Unexpected error while analyzing brief. Please retry.',
         code: 'provider_unavailable',
         retryable: true,

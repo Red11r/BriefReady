@@ -14,8 +14,6 @@ import {
   PET_GLYPHS,
   PET_LOGICAL_HEIGHT,
   PET_LOGICAL_WIDTH,
-  PET_MOOD_PRIORITY,
-  PET_STATE_INFO,
 } from '@/lib/pets/data';
 
 const HEX_COLOR = /^#[0-9a-f]{6}$/i;
@@ -140,23 +138,13 @@ describe('locked pet sprites', () => {
     }
   });
 
-  it('keeps logical canvas padding, mood metadata, badge colors, and true-diagonal glyphs valid', () => {
+  it('keeps logical canvas padding, badge colors, and true-diagonal glyphs valid', () => {
     expect(PET_DEFAULT_PAD).toEqual({ padTop: 8, padSide: 4, padBottom: 4 });
     expect(PET_LOGICAL_WIDTH).toBe(PET_SPRITE_SIZE + PET_DEFAULT_PAD.padSide * 2);
     expect(PET_LOGICAL_HEIGHT).toBe(
       PET_SPRITE_SIZE + PET_DEFAULT_PAD.padTop + PET_DEFAULT_PAD.padBottom,
     );
     expect(PET_FLOOR_Y).toBe(PET_LOGICAL_HEIGHT - PET_DEFAULT_PAD.padBottom);
-    expect(PET_MOOD_PRIORITY).toEqual(['sleep', 'alert', 'curious', 'idle']);
-    expect(Object.keys(PET_STATE_INFO).sort()).toEqual([
-      'alert',
-      'alt',
-      'curious',
-      'glide',
-      'hop',
-      'idle',
-      'sleep',
-    ]);
 
     for (const theme of ['light', 'dark'] as const) {
       for (const hex of Object.values(PET_BADGE_COLORS[theme])) {

@@ -12,6 +12,7 @@ import {
   X,
 } from '@phosphor-icons/react';
 import { useEffect, useMemo, useRef, useState } from 'react';
+import { useCopyFeedback } from '@/components/ui/useCopyFeedback';
 import { scrollWithinPane } from '@/components/workspace/scroll-within-pane';
 import {
   formatEmailFollowUp,
@@ -24,6 +25,7 @@ import type {
   ProjectType,
 } from '@/lib/contracts';
 import type { PiiEntry } from '@/lib/pii';
+import { hasUnresolvedGaps } from '@/lib/readiness';
 
 export interface QuestionsPaneProps {
   analysis: BriefAnalysis;
@@ -101,10 +103,7 @@ export function QuestionsPane({
   retryError = null,
 }: QuestionsPaneProps) {
   const [copyChannel, setCopyChannel] = useState<CopyChannel>('whatsapp');
-  const [copyFeedback, setCopyFeedback] = useState<'idle' | 'copied' | 'error'>(
-    'idle',
-  );
-  const copyTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const { status: copyFeedback, copy } = useCopyFeedback(2_000, 2_500);
   const containerRef = useRef<HTMLDivElement | null>(null);
 
   const sortedQuestions = useMemo(
@@ -117,10 +116,7 @@ export function QuestionsPane({
     [sortedQuestions],
   );
 
-  const hasGaps =
-    analysis.missingItems.length > 0 ||
-    analysis.ambiguousItems.length > 0 ||
-    analysis.conflicts.length > 0;
+  const hasGaps = hasUnresolvedGaps(analysis);
 
   const showRetryBanner =
     phaseBStatus === 'failed' || (phaseBStatus === 'skipped' && hasGaps);
@@ -154,26 +150,8 @@ export function QuestionsPane({
     scrollWithinPane(containerRef.current, el);
   }, [activeItemId, sortedQuestions, analysis]);
 
-  useEffect(() => {
-    return () => {
-      if (copyTimerRef.current) {
-        clearTimeout(copyTimerRef.current);
-      }
-    };
-  }, []);
-
-  async function handleCopyMessage() {
-    if (copyTimerRef.current) {
-      clearTimeout(copyTimerRef.current);
-    }
-    try {
-      await navigator.clipboard.writeText(formattedMessage);
-      setCopyFeedback('copied');
-      copyTimerRef.current = setTimeout(() => setCopyFeedback('idle'), 2_000);
-    } catch {
-      setCopyFeedback('error');
-      copyTimerRef.current = setTimeout(() => setCopyFeedback('idle'), 2_500);
-    }
+  function handleCopyMessage() {
+    void copy(formattedMessage, true);
   }
 
   return (

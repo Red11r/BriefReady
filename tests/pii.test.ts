@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import type { BriefAnalysis } from '@/lib/contracts';
 import {
+  buildMaskedDisplay,
   maskPii,
   remapAnalysisToOriginal,
   remapSpanToOriginal,
@@ -385,5 +386,68 @@ describe('maskPii', () => {
     expect(remapped.missingItems[0].label).toBe('Budget for user@example.com');
     expect(remapped.fields[0].label).toBe('Owner user@example.com');
     expect(remapped.conflicts[0].title).toBe('Mismatch for user@example.com');
+  });
+
+  it('does not match signoff names across blank lines (LIB-4)', () => {
+    const raw = 'Thanks,\n\nPlease.\n\nRegards,\n\nMonday\nWe need a website.';
+    const res = maskPii(raw, { maskNames: true });
+    expect(res.counts.name).toBe(0);
+    expect(res.maskedText).toBe(raw);
+  });
+});
+
+describe('buildMaskedDisplay', () => {
+  it('projects original text and spans to masked offsets while guarding stale/overlapping entries', () => {
+    const raw = 'Mail rohan.demo@example.com for a website build.';
+    const { piiEntries } = maskPii(raw);
+    const quote = 'website build';
+    const qStart = raw.indexOf(quote);
+    const display = buildMaskedDisplay(
+      raw,
+      [
+        {
+          id: 'sp-1',
+          quote,
+          start: qStart,
+          end: qStart + quote.length,
+          offsetHint: qStart,
+          kind: 'fact',
+          linkedItemIds: [],
+          verificationStatus: 'exact',
+        },
+        {
+          id: 'sp-unv',
+          quote: 'invented',
+          start: null,
+          end: null,
+          offsetHint: null,
+          kind: 'fact',
+          linkedItemIds: [],
+          verificationStatus: 'unverified',
+        },
+      ],
+      [
+        ...piiEntries,
+        // Overlapping entry and out-of-bounds stale entry should be skipped cleanly
+        {
+          ...piiEntries[0],
+          id: 'pii-dup',
+          origStart: piiEntries[0].origStart + 1,
+        },
+        {
+          ...piiEntries[0],
+          id: 'pii-oob',
+          origStart: raw.length + 5,
+          origEnd: raw.length + 10,
+        },
+      ],
+    );
+
+    expect(display.text).toBe('Mail [EMAIL_1] for a website build.');
+    expect(
+      display.text.slice(display.spans[0].start!, display.spans[0].end!),
+    ).toBe(quote);
+    expect(display.spans[1].start).toBeNull();
+    expect(display.spans[1].end).toBeNull();
   });
 });

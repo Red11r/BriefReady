@@ -38,6 +38,18 @@ function getOpenQuestionsSorted(
     .sort((a, b) => a.rank - b.rank);
 }
 
+function prepareFollowUp(
+  questions: readonly ClarifyingQuestion[],
+  options: FollowUpCopyOptions,
+  defaultIntro: string,
+) {
+  const r = (text: string) => maybeRestore(text, options.piiEntries);
+  const contextLabel = r(resolveContextLabel(options));
+  const open = getOpenQuestionsSorted(questions);
+  const intro = options.intro?.trim() ? r(options.intro.trim()) : defaultIntro;
+  return { r, contextLabel, open, intro };
+}
+
 /**
  * Format blocker-ranked open questions as a concise WhatsApp follow-up message.
  */
@@ -45,17 +57,15 @@ export function formatWhatsAppFollowUp(
   questions: readonly ClarifyingQuestion[],
   options: FollowUpCopyOptions = {},
 ): string {
-  const r = (text: string) => maybeRestore(text, options.piiEntries);
-  const contextLabel = r(resolveContextLabel(options));
-  const open = getOpenQuestionsSorted(questions);
+  const { r, contextLabel, open, intro } = prepareFollowUp(
+    questions,
+    options,
+    'Could you reply with A, B, or C for each point below so we can lock scope?',
+  );
 
   if (open.length === 0) {
     return `*Quick update — ${contextLabel}*\n\nNo open clarifying questions left right now.`;
   }
-
-  const intro = options.intro?.trim()
-    ? r(options.intro.trim())
-    : 'Could you reply with A, B, or C for each point below so we can lock scope?';
 
   const blocks = open.map((question, idx) => {
     const header = `*${idx + 1}. ${r(question.prompt)}*`;
@@ -81,9 +91,11 @@ export function formatEmailFollowUp(
   questions: readonly ClarifyingQuestion[],
   options: FollowUpCopyOptions = {},
 ): string {
-  const r = (text: string) => maybeRestore(text, options.piiEntries);
-  const contextLabel = r(resolveContextLabel(options));
-  const open = getOpenQuestionsSorted(questions);
+  const { r, contextLabel, open, intro } = prepareFollowUp(
+    questions,
+    options,
+    'Before we finalize the brief and estimate, could you confirm the following points? Replying with A, B, or C for each is plenty.',
+  );
 
   if (open.length === 0) {
     return [
@@ -96,10 +108,6 @@ export function formatEmailFollowUp(
       'Thanks,',
     ].join('\n');
   }
-
-  const intro = options.intro?.trim()
-    ? r(options.intro.trim())
-    : 'Before we finalize the brief and estimate, could you confirm the following points? Replying with A, B, or C for each is plenty.';
 
   const blocks = open.map((question, idx) => {
     const line = `• ${idx + 1}. ${r(question.prompt)}`;

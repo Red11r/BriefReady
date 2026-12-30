@@ -1,5 +1,4 @@
 export {
-  INITIAL_WORKSPACE_STATE,
   createInitialWorkspaceState,
   workspaceReducer,
   type OverrideTarget,

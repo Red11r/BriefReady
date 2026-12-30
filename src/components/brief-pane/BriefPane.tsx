@@ -16,7 +16,7 @@ import { useEffect, useMemo, useRef, useState } from 'react';
 import { StatusBadge } from '@/components/ui/StatusBadge';
 import { scrollWithinPane } from '@/components/workspace/scroll-within-pane';
 import type { BriefAnalysis, ChecklistStatus, ProjectType } from '@/lib/contracts';
-import { computeReadiness } from '@/lib/readiness';
+import { computeReadiness, getReadinessTone, type ReadinessTone } from '@/lib/readiness';
 
 export interface BriefPaneProps {
   analysis: BriefAnalysis;
@@ -24,11 +24,14 @@ export interface BriefPaneProps {
   activeItemId: string | null;
   onSelectItem: (itemId: string | null) => void;
   onEditField: (fieldId: string, value: string | null) => void;
-  onConfirmItem: (
-    target: 'field' | 'checklist' | 'ambiguous',
-    id: string,
-  ) => void;
+  onConfirmItem: (target: 'field' | 'checklist', id: string) => void;
 }
+
+const METER_TONE_CLASSES: Record<ReadinessTone, string> = {
+  verified: 'bg-badge-verified-fg',
+  unverified: 'bg-badge-unverified-fg',
+  clash: 'bg-badge-clash-fg',
+};
 
 const CHECKLIST_STATUS_META: Record<
   ChecklistStatus,
@@ -78,12 +81,7 @@ export function BriefPane({
     [analysis, projectType],
   );
 
-  const meterColorClass =
-    readiness.score >= 75
-      ? 'bg-badge-verified-fg'
-      : readiness.score >= 40
-        ? 'bg-badge-unverified-fg'
-        : 'bg-badge-clash-fg';
+  const meterColorClass = METER_TONE_CLASSES[getReadinessTone(readiness.score)];
 
   useEffect(() => {
     if (!activeItemId || !paneRef.current) return;

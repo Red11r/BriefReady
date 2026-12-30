@@ -26,7 +26,11 @@ import {
   type AnalysisStage,
   type LoaderState,
 } from '@/components/workspace/StagedLoader';
-import { CLIENT_ABORT_MS, MAX_BRIEF_CHARS } from '@/lib/constants';
+import {
+  CLIENT_ABORT_MS,
+  MAX_BRIEF_CHARS,
+  PII_PLACEHOLDER_PATTERN,
+} from '@/lib/constants';
 import {
   AnalyzeResponseSchema,
   ApiErrorSchema,
@@ -51,7 +55,6 @@ import {
   createInitialProjectsState,
   getActiveProject,
   hasProjectContent,
-  isProjectBlank,
   loadProjectsState,
   projectsReducer,
   saveProjectsState,
@@ -67,7 +70,10 @@ export interface AnalyzeErrorState {
   retryable: boolean;
 }
 
-const PHASE_B_PLACEHOLDER_TOKEN = /\[(?:EMAIL|PHONE|URL|NAME)_\d+\]/g;
+const PHASE_B_PLACEHOLDER_TOKEN = new RegExp(
+  PII_PLACEHOLDER_PATTERN.source,
+  'g',
+);
 
 const PII_PREFIX_BY_KIND: Record<PiiEntry['kind'], string> = {
   email: 'EMAIL',
@@ -238,7 +244,6 @@ export interface WorkspaceContextValue {
   runLiveAnalyze: (textToAnalyze: string) => Promise<void>;
   handleCancelAnalyze: () => void;
   handleSelectSample: (sampleId: string, navigate?: boolean) => void;
-  handleBackToLanding: () => void;
   handleClearSession: () => void;
   handleRetryQuestions: () => Promise<void>;
   openExport: () => void;
@@ -933,15 +938,6 @@ export function WorkspaceProvider({ children }: { children: ReactNode }) {
     ],
   );
 
-  const handleBackToLanding = useCallback(() => {
-    handleCancelAnalyze();
-    cancelRetryQuestions();
-    setExportOpen(false);
-    setAnalyzeError(null);
-    setRetryError(null);
-    router.push('/');
-  }, [cancelRetryQuestions, handleCancelAnalyze, router]);
-
   const handleClearSession = useCallback(() => {
     handleCancelAnalyze();
     cancelRetryQuestions();
@@ -1132,7 +1128,6 @@ export function WorkspaceProvider({ children }: { children: ReactNode }) {
       runLiveAnalyze,
       handleCancelAnalyze,
       handleSelectSample,
-      handleBackToLanding,
       handleClearSession,
       handleRetryQuestions,
       openExport: () => setExportOpen(true),
@@ -1166,7 +1161,6 @@ export function WorkspaceProvider({ children }: { children: ReactNode }) {
       runLiveAnalyze,
       handleCancelAnalyze,
       handleSelectSample,
-      handleBackToLanding,
       handleClearSession,
       handleRetryQuestions,
     ],

@@ -11,6 +11,7 @@ import {
   ProjectTypeSchema,
   ResponseSourceSchema,
   VerificationMetaSchema,
+  isRecord,
 } from '@/lib/contracts';
 import type { PiiEntry } from '@/lib/pii';
 import type { WorkspacePaneId, WorkspaceState } from './workspace-reducer';
@@ -24,10 +25,6 @@ const VALID_PII_KINDS = new Set<PiiEntry['kind']>([
   'url',
   'name',
 ]);
-
-function isRecord(value: unknown): value is Record<string, unknown> {
-  return typeof value === 'object' && value !== null && !Array.isArray(value);
-}
 
 function isNonNegInt(value: unknown): value is number {
   return typeof value === 'number' && Number.isInteger(value) && value >= 0;

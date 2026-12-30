@@ -3,18 +3,19 @@
 import {
   ArrowRight,
   Export,
-  NotePencil,
   ShieldCheck,
   SidebarSimple,
   WarningCircle,
 } from '@phosphor-icons/react';
 import {
+  useDeferredValue,
   useEffect,
   useMemo,
   useRef,
   useState,
   type KeyboardEvent,
 } from 'react';
+import { FallbackBadge } from '@/components/ui/FallbackBadge';
 import { ProjectTypeSelect } from '@/components/ui/ProjectTypeSelect';
 import { StatusBadge } from '@/components/ui/StatusBadge';
 import { NonProjectState } from '@/components/workspace/NonProjectState';
@@ -94,15 +95,22 @@ export function WorkspaceRouteView() {
     isResultView && (state.analysis?.conflicts.length ?? 0) > 0;
   const isManualFallback = isResultView && state.source === 'fallback';
 
+  const deferredDraftText = useDeferredValue(draftText);
+
   const piiPreviewCount = useMemo(() => {
-    if (!state.piiEnabled || charCount === 0) return 0;
-    return maskPii(draftText, {
+    if (!state.piiEnabled || deferredDraftText.length === 0) return 0;
+    return maskPii(deferredDraftText, {
       maskEmails: true,
       maskPhones: true,
       maskUrls: state.maskUrls,
       maskNames: state.maskNames,
     }).counts.total;
-  }, [draftText, charCount, state.piiEnabled, state.maskUrls, state.maskNames]);
+  }, [
+    deferredDraftText,
+    state.piiEnabled,
+    state.maskUrls,
+    state.maskNames,
+  ]);
 
   function handleTitleCommit() {
     setIsEditingTitle(false);
@@ -436,18 +444,11 @@ export function WorkspaceRouteView() {
             {isResultView && (
               <>
                 {isManualFallback && (
-                  <span
-                    title="Manual brief or fallback workspace — not live LLM output"
-                    className="hidden shrink-0 items-center gap-1 whitespace-nowrap rounded-full border border-badge-fallback-border bg-badge-fallback-bg px-2.5 py-0.5 text-[11px] font-medium leading-tight text-badge-fallback-fg md:inline-flex"
-                  >
-                    <NotePencil
-                      size={12}
-                      weight="bold"
-                      aria-hidden="true"
-                      className="shrink-0"
-                    />
-                    <span>Manual / Fallback</span>
-                  </span>
+                  <FallbackBadge
+                    label="Manual / Fallback"
+                    size="md"
+                    className="hidden md:inline-flex"
+                  />
                 )}
 
                 {hasConflicts && (

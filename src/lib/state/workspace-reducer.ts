@@ -165,6 +165,7 @@ export function workspaceReducer(
         ...state,
         rawText,
         piiEntries: [...piiEntries],
+        showMasked: false,
         projectTypeOverride,
         analysis,
         verificationMeta,

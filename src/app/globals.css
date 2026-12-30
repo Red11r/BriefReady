@@ -13,7 +13,7 @@
   --surface-muted-dark: #151920;
   --surface-light: #ffffff;
   --surface-dark: #1b2029;
-  --surface-elevated-light: #ffffff;
+  --surface-elevated-light: #f8f9fb;
   --surface-elevated-dark: #232934;
   --ink-light: #14181f;
   --ink-dark: #f1f3f5;
@@ -29,6 +29,49 @@
   --accent-dark: #eef0f3;
   --accent-fg-light: #f4f5f7;
   --accent-fg-dark: #101318;
+
+  /* Raw semantic badge light / dark pairs (fallback for browsers without light-dark()) */
+  --badge-verified-bg-light: rgba(22, 128, 92, 0.11);
+  --badge-verified-bg-dark: rgba(74, 166, 130, 0.14);
+  --badge-verified-fg-light: #146c4e;
+  --badge-verified-fg-dark: #93d6ba;
+  --badge-verified-border-light: rgba(20, 108, 78, 0.26);
+  --badge-verified-border-dark: rgba(147, 214, 186, 0.28);
+
+  --badge-override-bg-light: rgba(52, 92, 178, 0.1);
+  --badge-override-bg-dark: rgba(128, 152, 214, 0.15);
+  --badge-override-fg-light: #2c52a3;
+  --badge-override-fg-dark: #b8c9f2;
+  --badge-override-border-light: rgba(44, 82, 163, 0.25);
+  --badge-override-border-dark: rgba(184, 201, 242, 0.3);
+
+  --badge-ai-bg-light: rgba(104, 72, 168, 0.1);
+  --badge-ai-bg-dark: rgba(168, 148, 206, 0.14);
+  --badge-ai-fg-light: #5c3d99;
+  --badge-ai-fg-dark: #cfc2e8;
+  --badge-ai-border-light: rgba(92, 61, 153, 0.24);
+  --badge-ai-border-dark: rgba(207, 194, 232, 0.28);
+
+  --badge-unverified-bg-light: rgba(168, 108, 18, 0.11);
+  --badge-unverified-bg-dark: rgba(212, 168, 92, 0.14);
+  --badge-unverified-fg-light: #805008;
+  --badge-unverified-fg-dark: #ebd09d;
+  --badge-unverified-border-light: rgba(128, 80, 8, 0.26);
+  --badge-unverified-border-dark: rgba(235, 208, 157, 0.3);
+
+  --badge-fallback-bg-light: rgba(20, 24, 31, 0.06);
+  --badge-fallback-bg-dark: rgba(200, 206, 214, 0.1);
+  --badge-fallback-fg-light: #3b4352;
+  --badge-fallback-fg-dark: #d1d7df;
+  --badge-fallback-border-light: rgba(20, 24, 31, 0.18);
+  --badge-fallback-border-dark: rgba(209, 215, 223, 0.22);
+
+  --badge-clash-bg-light: rgba(180, 56, 52, 0.1);
+  --badge-clash-bg-dark: rgba(214, 114, 108, 0.15);
+  --badge-clash-fg-light: #9a2c29;
+  --badge-clash-fg-dark: #f0b5b1;
+  --badge-clash-border-light: rgba(154, 44, 41, 0.26);
+  --badge-clash-border-dark: rgba(240, 181, 177, 0.3);
 
   --scrollbar-thumb: rgba(20, 24, 31, 0.22);
   --scrollbar-track: transparent;
@@ -67,7 +110,7 @@
   --color-void: light-dark(#f4f5f7, #0f1217);
   --color-surface-muted: light-dark(#ebedf1, #151920);
   --color-surface: light-dark(#ffffff, #1b2029);
-  --color-surface-elevated: light-dark(#ffffff, #232934);
+  --color-surface-elevated: light-dark(#f8f9fb, #232934);
   --color-ink: light-dark(#14181f, #f1f3f5);
   --color-ink-muted: light-dark(#4a5362, #a8b1bd);
   --color-ink-subtle: light-dark(#646f80, #808998);
@@ -152,6 +195,24 @@
     --color-line-strong: var(--line-strong-light);
     --color-accent: var(--accent-light);
     --color-accent-fg: var(--accent-fg-light);
+    --color-badge-verified-bg: var(--badge-verified-bg-light);
+    --color-badge-verified-fg: var(--badge-verified-fg-light);
+    --color-badge-verified-border: var(--badge-verified-border-light);
+    --color-badge-override-bg: var(--badge-override-bg-light);
+    --color-badge-override-fg: var(--badge-override-fg-light);
+    --color-badge-override-border: var(--badge-override-border-light);
+    --color-badge-ai-bg: var(--badge-ai-bg-light);
+    --color-badge-ai-fg: var(--badge-ai-fg-light);
+    --color-badge-ai-border: var(--badge-ai-border-light);
+    --color-badge-unverified-bg: var(--badge-unverified-bg-light);
+    --color-badge-unverified-fg: var(--badge-unverified-fg-light);
+    --color-badge-unverified-border: var(--badge-unverified-border-light);
+    --color-badge-fallback-bg: var(--badge-fallback-bg-light);
+    --color-badge-fallback-fg: var(--badge-fallback-fg-light);
+    --color-badge-fallback-border: var(--badge-fallback-border-light);
+    --color-badge-clash-bg: var(--badge-clash-bg-light);
+    --color-badge-clash-fg: var(--badge-clash-fg-light);
+    --color-badge-clash-border: var(--badge-clash-border-light);
   }
 
   @media (prefers-color-scheme: dark) {
@@ -167,6 +228,24 @@
       --color-line-strong: var(--line-strong-dark);
       --color-accent: var(--accent-dark);
       --color-accent-fg: var(--accent-fg-dark);
+      --color-badge-verified-bg: var(--badge-verified-bg-dark);
+      --color-badge-verified-fg: var(--badge-verified-fg-dark);
+      --color-badge-verified-border: var(--badge-verified-border-dark);
+      --color-badge-override-bg: var(--badge-override-bg-dark);
+      --color-badge-override-fg: var(--badge-override-fg-dark);
+      --color-badge-override-border: var(--badge-override-border-dark);
+      --color-badge-ai-bg: var(--badge-ai-bg-dark);
+      --color-badge-ai-fg: var(--badge-ai-fg-dark);
+      --color-badge-ai-border: var(--badge-ai-border-dark);
+      --color-badge-unverified-bg: var(--badge-unverified-bg-dark);
+      --color-badge-unverified-fg: var(--badge-unverified-fg-dark);
+      --color-badge-unverified-border: var(--badge-unverified-border-dark);
+      --color-badge-fallback-bg: var(--badge-fallback-bg-dark);
+      --color-badge-fallback-fg: var(--badge-fallback-fg-dark);
+      --color-badge-fallback-border: var(--badge-fallback-border-dark);
+      --color-badge-clash-bg: var(--badge-clash-bg-dark);
+      --color-badge-clash-fg: var(--badge-clash-fg-dark);
+      --color-badge-clash-border: var(--badge-clash-border-dark);
     }
   }
 }
@@ -804,26 +883,6 @@
   }
 }
 
-/* Scroll-triggered reveal for landing sections (GPU transform + opacity) */
-.reveal-item {
-  transition-property: opacity, transform;
-  transition-duration: var(--reveal-dur, 520ms);
-  transition-timing-function: var(--ease-out);
-  transition-delay: var(--reveal-delay, 0ms);
-}
-
-@media (prefers-reduced-motion: no-preference) {
-  .reveal-item[data-revealed="false"] {
-    opacity: 0;
-    transform: translateY(14px);
-  }
-
-  .reveal-item[data-revealed="true"] {
-    opacity: 1;
-    transform: translateY(0);
-  }
-}
-
 /* Readiness score bar GPU fill (scaleX from left) */
 .readiness-bar {
   transform-origin: left center;
@@ -1438,42 +1497,6 @@
   }
   .loader-container[data-exiting="true"] {
     transform: none;
-  }
-}
-
-/* Smooth collapsible accordion row inside SettingsPopover (respects reduced motion) */
-.pet-accordion-panel {
-  display: grid;
-  grid-template-rows: 0fr;
-  opacity: 0;
-  transition:
-    grid-template-rows 260ms cubic-bezier(0.22, 1, 0.36, 1),
-    opacity 200ms var(--ease-out);
-}
-
-.pet-accordion-panel[data-open="true"] {
-  grid-template-rows: 1fr;
-  opacity: 1;
-}
-
-.pet-accordion-inner {
-  overflow: hidden;
-  transform: translateY(-4px);
-  transition: transform 240ms cubic-bezier(0.22, 1, 0.36, 1);
-}
-
-.pet-accordion-panel[data-open="true"] .pet-accordion-inner {
-  transform: translateY(0);
-}
-
-@media (prefers-reduced-motion: reduce) {
-  .pet-accordion-panel {
-    transition: opacity 120ms ease;
-  }
-
-  .pet-accordion-inner {
-    transform: none;
-    transition: none;
   }
 }
 

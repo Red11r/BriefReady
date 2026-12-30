@@ -91,8 +91,12 @@ const INSTALLMENT_PREFIX_PATTERN =
 const INSTALLMENT_SUFFIX_PATTERN =
   /^\s*(?:deposit|advance|milestone|down\s+payment|installment|booking)\b/i;
 
-const NEGATION_PREFIX_PATTERN =
-  /(?:^|[\s,;(])(?:no|not|without|skip|exclude|excluding|never)(?:\s+(?:a|an|the|launching|going|live|due|shipping|delivering|building|adding|including|needing|targeting|planning|swiggy|zomato|uber|airbnb|food|gps|mobile|native)){0,2}\s+$/i;
+const NEGATION_GAP_WORDS =
+  '(?:a|an|the|launching|going|live|due|shipping|delivering|building|adding|including|needing|targeting|planning|swiggy|zomato|uber|airbnb|food|gps|mobile|native)';
+const NEGATION_PREFIX_PATTERN = new RegExp(
+  `(?:^|[\\s,;(])(?:no(?:\\s+need\\s+for)?|not|without|skip|exclude|excluding|never)(?:\\s+${NEGATION_GAP_WORDS}){0,2}\\s+$`,
+  'i',
+);
 
 function normalizeForCompare(text: string): string {
   return text

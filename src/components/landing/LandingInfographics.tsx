@@ -10,13 +10,15 @@ import {
 } from '@phosphor-icons/react';
 import Link from 'next/link';
 import {
-  useCallback,
   useEffect,
   useMemo,
   useRef,
   useState,
   type CSSProperties,
+  type KeyboardEvent,
 } from 'react';
+import { useCopyFeedback } from '@/components/ui/useCopyFeedback';
+import { useSlidingIndicator } from '@/components/ui/useSlidingIndicator';
 import { useWorkspace } from '@/components/workspace/WorkspaceProvider';
 import {
   formatEmailFollowUp,
@@ -434,40 +436,25 @@ export function ReadinessInfographic() {
 export function OutputPreviewInfographic() {
   const { handleSelectSample } = useWorkspace();
   const [format, setFormat] = useState<'whatsapp' | 'email'>('whatsapp');
-  const [copied, setCopied] = useState(false);
-  const [tabIndicator, setTabIndicator] = useState<{
-    left: number;
-    width: number;
-  } | null>(null);
+  const { copied, copy } = useCopyFeedback(1800);
 
   const preRef = useRef<HTMLPreElement | null>(null);
   const tabListRef = useRef<HTMLDivElement | null>(null);
   const waTabRef = useRef<HTMLButtonElement | null>(null);
   const emailTabRef = useRef<HTMLButtonElement | null>(null);
+  const activeTabRef = format === 'whatsapp' ? waTabRef : emailTabRef;
+  const tabIndicator = useSlidingIndicator(
+    tabListRef,
+    activeTabRef,
+    format,
+    'x',
+  );
 
   useEffect(() => {
     if (preRef.current) {
       preRef.current.scrollTop = 0;
     }
   }, [format]);
-
-  const measureTabIndicator = useCallback(() => {
-    const activeTab = format === 'whatsapp' ? waTabRef.current : emailTabRef.current;
-    if (!activeTab) return;
-    setTabIndicator({
-      left: activeTab.offsetLeft,
-      width: activeTab.offsetWidth,
-    });
-  }, [format]);
-
-  useEffect(() => {
-    measureTabIndicator();
-    const listEl = tabListRef.current;
-    if (!listEl || typeof ResizeObserver === 'undefined') return;
-    const observer = new ResizeObserver(measureTabIndicator);
-    observer.observe(listEl);
-    return () => observer.disconnect();
-  }, [measureTabIndicator]);
 
   const previewText = useMemo(() => {
     const topQuestions = hinglishWhatsappSample.response.analysis.questions.slice(
@@ -484,14 +471,23 @@ export function OutputPreviewInfographic() {
       : formatEmailFollowUp(topQuestions, options);
   }, [format]);
 
-  const handleCopy = async () => {
-    try {
-      await navigator.clipboard.writeText(previewText);
-      setCopied(true);
-      window.setTimeout(() => setCopied(false), 1800);
-    } catch {
-      // Clipboard unavailable in restricted context
+  const handleCopy = () => {
+    void copy(previewText);
+  };
+
+  const handleTabKeyDown = (event: KeyboardEvent<HTMLButtonElement>) => {
+    let next: 'whatsapp' | 'email' | null = null;
+    if (event.key === 'ArrowRight' || event.key === 'ArrowLeft') {
+      next = format === 'whatsapp' ? 'email' : 'whatsapp';
+    } else if (event.key === 'Home') {
+      next = 'whatsapp';
+    } else if (event.key === 'End') {
+      next = 'email';
     }
+    if (!next) return;
+    event.preventDefault();
+    setFormat(next);
+    (next === 'whatsapp' ? waTabRef : emailTabRef).current?.focus();
   };
 
   return (
@@ -534,10 +530,14 @@ export function OutputPreviewInfographic() {
           >
             <button
               ref={waTabRef}
+              id="output-tab-whatsapp"
               type="button"
               role="tab"
               aria-selected={format === 'whatsapp'}
+              aria-controls="output-preview-panel"
+              tabIndex={format === 'whatsapp' ? 0 : -1}
               onClick={() => setFormat('whatsapp')}
+              onKeyDown={handleTabKeyDown}
               className={`relative py-3 text-xs font-medium transition-colors duration-200 ease-[var(--ease-out)] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ink ${
                 format === 'whatsapp'
                   ? 'text-ink'
@@ -548,10 +548,14 @@ export function OutputPreviewInfographic() {
             </button>
             <button
               ref={emailTabRef}
+              id="output-tab-email"
               type="button"
               role="tab"
               aria-selected={format === 'email'}
+              aria-controls="output-preview-panel"
+              tabIndex={format === 'email' ? 0 : -1}
               onClick={() => setFormat('email')}
+              onKeyDown={handleTabKeyDown}
               className={`relative py-3 text-xs font-medium transition-colors duration-200 ease-[var(--ease-out)] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ink ${
                 format === 'email'
                   ? 'text-ink'
@@ -566,8 +570,8 @@ export function OutputPreviewInfographic() {
                 aria-hidden="true"
                 className="pointer-events-none absolute bottom-0 left-0 h-[1.5px] bg-ink transition-[transform,width] duration-250 ease-[var(--ease-out)]"
                 style={{
-                  width: `${tabIndicator.width}px`,
-                  transform: `translate3d(${tabIndicator.left}px, 0, 0)`,
+                  width: `${tabIndicator.size}px`,
+                  transform: `translate3d(${tabIndicator.offset}px, 0, 0)`,
                 }}
               />
             )}
@@ -595,16 +599,19 @@ export function OutputPreviewInfographic() {
               </>
             )}
           </button>
+          <span className="sr-only" aria-live="polite">
+            {copied ? 'Follow-up preview copied to clipboard' : ''}
+          </span>
         </div>
 
         <pre
           ref={preRef}
-          tabIndex={0}
-          aria-label={
-            format === 'whatsapp'
-              ? 'WhatsApp follow-up message preview'
-              : 'Email follow-up message preview'
+          id="output-preview-panel"
+          role="tabpanel"
+          aria-labelledby={
+            format === 'whatsapp' ? 'output-tab-whatsapp' : 'output-tab-email'
           }
+          tabIndex={0}
           className="output-preview-scroller h-[260px] overflow-y-auto overflow-x-hidden whitespace-pre-wrap break-words font-mono text-[11.5px] leading-[1.65] text-ink/85 focus-visible:outline-2 focus-visible:outline-offset-[-2px] focus-visible:outline-ink md:h-[280px]"
         >
           <span key={format} className="trace-panel-enter block px-5 py-4">

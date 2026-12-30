@@ -417,7 +417,7 @@ describe('llm-groq', () => {
     openAiCtorCalls.length = 0;
   });
 
-  it('forces reasoning_effort low for gpt-oss even if caller passes none, and uses none + token cap for qwen', async () => {
+  it('derives reasoning_effort low for gpt-oss without token cap, and none + token cap for qwen', async () => {
     openAiCreateMock.mockResolvedValueOnce({
       choices: [
         { finish_reason: 'stop', message: { content: JSON.stringify(SAMPLE_PHASE_A) } },
@@ -427,7 +427,6 @@ describe('llm-groq', () => {
       systemPrompt: 'sys',
       userMessage: 'usr',
       model: 'openai/gpt-oss-120b',
-      reasoningEffort: 'none',
       timeoutMs: 5_000,
       apiKey: 'test-key',
     });
@@ -443,7 +442,6 @@ describe('llm-groq', () => {
       systemPrompt: 'sys',
       userMessage: 'usr',
       model: 'qwen/qwen3.8-27b',
-      reasoningEffort: 'low',
       timeoutMs: 5_000,
       apiKey: 'test-key',
     });

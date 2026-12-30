@@ -160,15 +160,7 @@ function normalizePhaseBQuestions(
     const whyItMatters = q.whyItMatters.trim();
     if (!prompt) continue;
 
-    let qId = q.id.trim() || `q-${i + 1}`;
-    if (usedQuestionIds.has(qId)) {
-      let suffix = 2;
-      while (usedQuestionIds.has(`${qId}-${suffix}`)) {
-        suffix++;
-      }
-      qId = `${qId}-${suffix}`;
-    }
-    usedQuestionIds.add(qId);
+    const qId = makeUniqueId(q.id.trim() || `q-${i + 1}`, usedQuestionIds);
 
     const usedOptionIds = new Set<string>();
     const options = q.options
@@ -176,15 +168,10 @@ function normalizePhaseBQuestions(
         const text = opt.text.trim();
         const impact = opt.impact.trim();
         if (!text) return null;
-        let optId = opt.id.trim() || `${qId}-${opt.label.toLowerCase()}-${optIdx + 1}`;
-        if (usedOptionIds.has(optId)) {
-          let suffix = 2;
-          while (usedOptionIds.has(`${optId}-${suffix}`)) {
-            suffix++;
-          }
-          optId = `${optId}-${suffix}`;
-        }
-        usedOptionIds.add(optId);
+        const optId = makeUniqueId(
+          opt.id.trim() || `${qId}-${opt.label.toLowerCase()}-${optIdx + 1}`,
+          usedOptionIds,
+        );
         return {
           id: optId,
           label: opt.label,
@@ -466,29 +453,16 @@ async function runPhaseACandidates(options: {
     const hasMore = i < candidates.length - 1;
     const timeoutMs = hasMore
       ? Math.min(
-          i === 0 ? PHASE_A_PRIMARY_MS : remainingPhaseA,
-          Math.max(
-            MIN_CANDIDATE_BUDGET_MS,
-            i === 0 ? PHASE_A_PRIMARY_MS : Math.floor(remainingPhaseA / 2),
-          ),
+          remainingPhaseA,
+          i === 0
+            ? PHASE_A_PRIMARY_MS
+            : Math.max(MIN_CANDIDATE_BUDGET_MS, Math.floor(remainingPhaseA / 2)),
         )
       : remainingPhaseA;
 
     try {
       let rawExtraction: PhaseAExtraction;
       if (candidate === 'gemini') {
-        if (!env.geminiApiKey) {
-          errors.push(
-            new LlmProviderError({
-              provider: 'gemini',
-              kind: 'missing_key',
-              retryable: false,
-              status: null,
-              message: 'Gemini API key is not configured.',
-            }),
-          );
-          continue;
-        }
         rawExtraction = await geminiPhaseA({
           systemPrompt: PHASE_A_SYSTEM_PROMPT,
           userMessage,
@@ -501,18 +475,6 @@ async function runPhaseACandidates(options: {
         candidate === 'adaption-primary' ||
         candidate === 'adaption-fallback'
       ) {
-        if (!env.adaptionApiKey) {
-          errors.push(
-            new LlmProviderError({
-              provider: 'adaption',
-              kind: 'missing_key',
-              retryable: false,
-              status: null,
-              message: 'Adaption API key is not configured.',
-            }),
-          );
-          continue;
-        }
         rawExtraction = await adaptionPhaseA({
           systemPrompt: PHASE_A_SYSTEM_PROMPT,
           userMessage,
@@ -525,27 +487,12 @@ async function runPhaseACandidates(options: {
           apiKey: env.adaptionApiKey,
         });
       } else {
-        if (!env.groqApiKey) {
-          errors.push(
-            new LlmProviderError({
-              provider: 'groq',
-              kind: 'missing_key',
-              retryable: false,
-              status: null,
-              message: 'Groq API key is not configured.',
-            }),
-          );
-          continue;
-        }
-
         const isPrimary = candidate === 'groq-primary';
         const model = isPrimary ? env.groqPrimaryModel : env.groqFallbackModel;
-        const reasoningEffort = model.includes('gpt-oss') ? 'low' : 'none';
         rawExtraction = await groqPhaseA({
           systemPrompt: PHASE_A_SYSTEM_PROMPT,
           userMessage,
           model,
-          reasoningEffort,
           timeoutMs,
           signal,
           apiKey: env.groqApiKey,
@@ -641,7 +588,6 @@ async function runPhaseBCandidates(options: {
     try {
       let rawQuestions: readonly PhaseBQuestion[];
       if (candidate === 'adaption') {
-        if (!env.adaptionApiKey) continue;
         attempted = true;
         const result = await adaptionPhaseB({
           systemPrompt: PHASE_B_SYSTEM_PROMPT,
@@ -653,7 +599,6 @@ async function runPhaseBCandidates(options: {
         });
         rawQuestions = result.questions;
       } else if (candidate === 'gemini') {
-        if (!env.geminiApiKey) continue;
         attempted = true;
         const result = await geminiPhaseB({
           systemPrompt: PHASE_B_SYSTEM_PROMPT,
@@ -665,7 +610,6 @@ async function runPhaseBCandidates(options: {
         });
         rawQuestions = result.questions;
       } else {
-        if (!env.groqApiKey) continue;
         attempted = true;
         const result = await groqPhaseB({
           systemPrompt: PHASE_B_SYSTEM_PROMPT,
@@ -700,6 +644,19 @@ async function runPhaseBCandidates(options: {
     questions: [],
     phaseBStatus: attempted ? 'failed' : 'skipped',
   };
+}
+
+function parseAnalyzeResponseOrThrow(payload: unknown): AnalyzeResponse {
+  const parsed = AnalyzeResponseSchema.safeParse(payload);
+  if (!parsed.success) {
+    throw new PipelineError(502, {
+      error: 'The analysis model returned an unusable response. Please retry.',
+      code: 'bad_output',
+      retryable: true,
+      phase: 'phase_a',
+    });
+  }
+  return parsed.data;
 }
 
 /**
@@ -766,7 +723,7 @@ export async function runAnalyzePipeline(
     !hasGaps ||
     remainingAfterVerify < PHASE_B_MIN_REMAINING_MS
   ) {
-    const skippedParsed = AnalyzeResponseSchema.safeParse({
+    return parseAnalyzeResponseOrThrow({
       analysis: {
         ...mergedAnalysis,
         questions: [],
@@ -775,15 +732,6 @@ export async function runAnalyzePipeline(
       source: 'live',
       phaseBStatus: 'skipped',
     });
-    if (!skippedParsed.success) {
-      throw new PipelineError(502, {
-        error: 'The analysis model returned an unusable response. Please retry.',
-        code: 'bad_output',
-        retryable: true,
-        phase: 'phase_a',
-      });
-    }
-    return skippedParsed.data;
   }
 
   deps?.onPhase?.({
@@ -818,7 +766,7 @@ export async function runAnalyzePipeline(
     geminiPhaseB,
   });
 
-  const finalParsed = AnalyzeResponseSchema.safeParse({
+  return parseAnalyzeResponseOrThrow({
     analysis: {
       ...mergedAnalysis,
       questions: phaseBResult.questions,
@@ -827,15 +775,6 @@ export async function runAnalyzePipeline(
     source: 'live',
     phaseBStatus: phaseBResult.phaseBStatus,
   });
-  if (!finalParsed.success) {
-    throw new PipelineError(502, {
-      error: 'The analysis model returned an unusable response. Please retry.',
-      code: 'bad_output',
-      retryable: true,
-      phase: 'phase_a',
-    });
-  }
-  return finalParsed.data;
 }
 
 /**

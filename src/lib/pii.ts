@@ -13,7 +13,8 @@
  * All offsets are UTF-16 code-unit indices matching JS `String.prototype.slice`,
  * so emojis / surrogate pairs remap without drift.
  */
-import type { BriefAnalysis } from './contracts';
+import { PII_PLACEHOLDER_PATTERN } from './constants';
+import type { BriefAnalysis, Span } from './contracts';
 
 export type PiiKind = 'email' | 'phone' | 'url' | 'name';
 
@@ -74,7 +75,7 @@ const GREETING_NAME_REGEX =
   /\b(?:Hi|Hello|Hey|Dear|Namaste)\s+([A-Z][a-z]+(?:\s+[A-Z][a-z]+)?)(?=[,!\n:])/g;
 
 const SIGNOFF_NAME_REGEX =
-  /\b(?:Thanks|Thank\s+you|Regards|Best\s+regards|Warm\s+regards|Cheers|Best|Sincerely)\s*,\s*(?:\r?\n[ \t]*)?([A-Z][a-z]+(?:\s+[A-Z][a-z]+)?)(?=[ \t]*(?:[,.\r\n]|$))/g;
+  /\b(?:Thanks|Thank\s+you|Regards|Best\s+regards|Warm\s+regards|Cheers|Best|Sincerely)[ \t]*,[ \t]*(?:\r?\n[ \t]*)?([A-Z][a-z]+(?:\s+[A-Z][a-z]+)?)(?=[ \t]*(?:[,.\r\n]|$))/g;
 
 const NON_NAME_WORDS = new Set([
   'team',
@@ -119,7 +120,7 @@ const STRICT_LOCAL_PHONE_SHAPES = [
 
 const ISO_OR_SLASH_DATE_SHAPE = /^(?:\d{4}[-/]\d{2}[-/]\d{2}|\d{2}[-/]\d{2}[-/]\d{4})$/;
 
-const PLACEHOLDER_TOKEN_REGEX = /\[(?:EMAIL|PHONE|URL|NAME)_\d+\]/g;
+const PLACEHOLDER_TOKEN_REGEX = new RegExp(PII_PLACEHOLDER_PATTERN.source, 'g');
 
 function overlapsAny(
   start: number,
@@ -482,10 +483,10 @@ export function remapAnalysisToOriginal(
       const remappedRange = isUnverified
         ? { origStart: null, origEnd: null }
         : (() => {
-            const { origStart, origEnd } = remapSpanToOriginal(
-              span.start!,
-              span.end!,
-              sorted,
+            const origStart = mapMaskedPosition(span.start!, 'start', sorted);
+            const origEnd = Math.max(
+              origStart,
+              mapMaskedPosition(span.end!, 'end', sorted),
             );
             return { origStart, origEnd };
           })();
@@ -543,4 +544,100 @@ export function remapAnalysisToOriginal(
       })),
     })),
   };
+}
+
+export interface MaskedDisplay {
+  text: string;
+  spans: Span[];
+}
+
+/**
+ * Project original unmasked text and spans into a masked display view using
+ * `piiEntries`, with bounds and overlap guards against stale persisted entries.
+ */
+export function buildMaskedDisplay(
+  rawText: string,
+  spans: readonly Span[],
+  piiEntries: readonly PiiEntry[],
+): MaskedDisplay {
+  const validEntries = [...piiEntries]
+    .filter(
+      (entry) =>
+        entry.origStart >= 0 &&
+        entry.origEnd >= entry.origStart &&
+        entry.origEnd <= rawText.length,
+    )
+    .sort((a, b) => a.origStart - b.origStart || a.origEnd - b.origEnd);
+
+  const applied: Array<{
+    origStart: number;
+    origEnd: number;
+    maskedStart: number;
+    maskedEnd: number;
+    placeholder: string;
+  }> = [];
+
+  let cursor = 0;
+  let maskedText = '';
+
+  for (const entry of validEntries) {
+    if (entry.origStart < cursor) continue;
+    maskedText += rawText.slice(cursor, entry.origStart);
+    const maskedStart = maskedText.length;
+    maskedText += entry.placeholder;
+    const maskedEnd = maskedText.length;
+    applied.push({
+      origStart: entry.origStart,
+      origEnd: entry.origEnd,
+      maskedStart,
+      maskedEnd,
+      placeholder: entry.placeholder,
+    });
+    cursor = entry.origEnd;
+  }
+  maskedText += rawText.slice(cursor);
+
+  function mapOrigOffset(pos: number, side: 'start' | 'end'): number {
+    let delta = 0;
+    for (const entry of applied) {
+      if (pos < entry.origStart) {
+        return pos + delta;
+      }
+      if (pos === entry.origStart && side === 'start') {
+        return entry.maskedStart;
+      }
+      if (pos === entry.origEnd && side === 'end') {
+        return entry.maskedEnd;
+      }
+      if (pos > entry.origStart && pos < entry.origEnd) {
+        return side === 'start' ? entry.maskedStart : entry.maskedEnd;
+      }
+      delta += entry.placeholder.length - (entry.origEnd - entry.origStart);
+    }
+    return pos + delta;
+  }
+
+  const mappedSpans: Span[] = spans.map((span) => {
+    if (
+      span.verificationStatus === 'unverified' ||
+      span.start === null ||
+      span.end === null
+    ) {
+      return { ...span, start: null, end: null };
+    }
+    const clampedStart = Math.max(0, Math.min(rawText.length, span.start));
+    const clampedEnd = Math.max(
+      clampedStart,
+      Math.min(rawText.length, span.end),
+    );
+    const nextStart = mapOrigOffset(clampedStart, 'start');
+    const nextEnd = mapOrigOffset(clampedEnd, 'end');
+    return {
+      ...span,
+      start: nextStart,
+      end: Math.max(nextStart, nextEnd),
+    };
+  });
+
+  return { text: maskedText, spans: mappedSpans };
 }

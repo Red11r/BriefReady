@@ -4,11 +4,13 @@ import {
   Check,
   Copy,
   DownloadSimple,
-  NotePencil,
   X,
 } from '@phosphor-icons/react';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { InfoTip } from '@/components/header/InfoTip';
+import { FallbackBadge } from '@/components/ui/FallbackBadge';
+import { useCopyFeedback } from '@/components/ui/useCopyFeedback';
+import { useDialogLightDismiss } from '@/components/ui/useDialogLightDismiss';
 import type { BriefExport } from '@/lib/contracts';
 
 export interface BriefExportDrawerProps {
@@ -22,11 +24,9 @@ export function BriefExportDrawer({
   onClose,
   exportData,
 }: BriefExportDrawerProps) {
-  const [copied, setCopied] = useState(false);
+  const { copied, copyError, copy, reset: resetCopy } = useCopyFeedback(2000);
   const [downloaded, setDownloaded] = useState(false);
-  const [copyError, setCopyError] = useState(false);
   const dialogRef = useRef<HTMLDialogElement | null>(null);
-  const copyTimerRef = useRef<number | null>(null);
   const downloadTimerRef = useRef<number | null>(null);
 
   const formattedJson = useMemo(() => {
@@ -42,76 +42,23 @@ export function BriefExportDrawer({
       dialog.showModal();
     } else if (!open && dialog.open) {
       dialog.close();
-      setCopied(false);
+      resetCopy();
       setDownloaded(false);
-      setCopyError(false);
     }
-  }, [open]);
+  }, [open, resetCopy]);
 
-  // Light-dismiss fallback for engines without `<dialog closedby="any">`
-  useEffect(() => {
-    if (!open) return;
-    const dialog = dialogRef.current;
-    if (!dialog) return;
-    if ('closedBy' in HTMLDialogElement.prototype) return;
-
-    const isOutside = (event: PointerEvent) => {
-      const rect = dialog.getBoundingClientRect();
-      return (
-        event.clientX < rect.left ||
-        event.clientX > rect.right ||
-        event.clientY < rect.top ||
-        event.clientY > rect.bottom
-      );
-    };
-
-    let pressedOutside = false;
-    const handlePointerDown = (event: PointerEvent) => {
-      pressedOutside = isOutside(event);
-    };
-    const handlePointerUp = (event: PointerEvent) => {
-      if (pressedOutside && isOutside(event)) {
-        onClose();
-      }
-      pressedOutside = false;
-    };
-
-    dialog.addEventListener('pointerdown', handlePointerDown);
-    dialog.addEventListener('pointerup', handlePointerUp);
-    return () => {
-      dialog.removeEventListener('pointerdown', handlePointerDown);
-      dialog.removeEventListener('pointerup', handlePointerUp);
-    };
-  }, [open, onClose]);
+  useDialogLightDismiss(dialogRef, open, onClose);
 
   useEffect(() => {
     return () => {
-      if (copyTimerRef.current !== null) {
-        window.clearTimeout(copyTimerRef.current);
-      }
       if (downloadTimerRef.current !== null) {
         window.clearTimeout(downloadTimerRef.current);
       }
     };
   }, []);
 
-  async function handleCopy() {
-    if (!formattedJson) return;
-    setCopyError(false);
-
-    try {
-      await navigator.clipboard.writeText(formattedJson);
-      setCopied(true);
-      if (copyTimerRef.current !== null) {
-        window.clearTimeout(copyTimerRef.current);
-      }
-      copyTimerRef.current = window.setTimeout(() => {
-        setCopied(false);
-      }, 2000);
-    } catch {
-      setCopyError(true);
-      setCopied(false);
-    }
+  function handleCopy() {
+    void copy(formattedJson);
   }
 
   function handleDownload() {
@@ -155,26 +102,15 @@ export function BriefExportDrawer({
         {/* Clean single-row header matching the workspace h-14 ribbon */}
         <div className="flex h-14 shrink-0 items-center justify-between gap-3 border-b border-line px-5">
           <div className="flex min-w-0 items-center gap-2">
-            <h1
+            <h2
               id="brief-export-drawer-title"
               className="truncate font-display text-base font-medium tracking-[-0.02em] text-ink"
             >
               Export brief.json
-            </h1>
+            </h2>
             <InfoTip label="About brief.json export" content={infoContent} />
             {exportData?.source === 'fallback' && (
-              <span
-                title="Manual brief or fallback workspace — not live LLM output"
-                className="inline-flex shrink-0 items-center gap-1 whitespace-nowrap rounded-full border border-badge-fallback-border bg-badge-fallback-bg px-2 py-0.5 text-[11px] font-medium leading-tight text-badge-fallback-fg"
-              >
-                <NotePencil
-                  size={11}
-                  weight="bold"
-                  aria-hidden="true"
-                  className="shrink-0"
-                />
-                <span>Fallback</span>
-              </span>
+              <FallbackBadge label="Fallback" />
             )}
           </div>
 

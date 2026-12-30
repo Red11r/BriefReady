@@ -28,7 +28,6 @@ export interface PetRenderState {
   readonly reducedMotion?: boolean;
   readonly scale?: number;
   readonly theme: PetTheme;
-  readonly showFloorGuide?: boolean;
 }
 
 let offscreenCanvas: HTMLCanvasElement | null = null;
@@ -158,18 +157,6 @@ export function renderPetCanvas(
   const hasHop =
     hopRaw != null && Number.isFinite(hopRaw) && hopRaw > 0 && hopRaw < 1;
   const hopP = hasHop ? clamp(hopRaw, 0, 1) : 0;
-
-  if (state.showFloorGuide) {
-    ctx.save();
-    ctx.fillStyle =
-      theme === 'dark'
-        ? 'rgba(147, 214, 186, 0.55)'
-        : 'rgba(20, 108, 78, 0.45)';
-    for (let fx = 0; fx < logicalW; fx += 2) {
-      ctx.fillRect(fx, floorY, 1, 1);
-    }
-    ctx.restore();
-  }
 
   let liftY = 0;
   let scaleX = 1;

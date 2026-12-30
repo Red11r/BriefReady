@@ -1,6 +1,10 @@
 import { describe, expect, it } from 'vitest';
 import type { BriefAnalysis } from '@/lib/contracts';
-import { computeReadiness, hasUnresolvedGaps } from '@/lib/readiness';
+import {
+  computeReadiness,
+  getReadinessTone,
+  hasUnresolvedGaps,
+} from '@/lib/readiness';
 import { getSampleById } from '@/lib/samples';
 import {
   clearSessionState,
@@ -266,6 +270,42 @@ describe('computeReadiness', () => {
     // f-unv + orphan unverified span = 2 (sp-unv-linked is NOT double-counted)
     expect(result.unverifiedCount).toBe(2);
   });
+
+  it('drops unverifiedCount when confirming a downgraded item linked to an unverified span (LIB-1)', () => {
+    const sample = mustGetSample('hinglish-whatsapp');
+    const before = computeReadiness(sample.response.analysis);
+    expect(before.unverifiedCount).toBe(1);
+
+    const state = workspaceReducer(
+      workspaceReducer(createInitialWorkspaceState(), {
+        type: 'LOAD_ANALYSIS',
+        payload: {
+          rawText: sample.rawText,
+          analysis: sample.response.analysis,
+          verificationMeta: sample.response.verificationMeta,
+          source: sample.response.source,
+          phaseBStatus: sample.response.phaseBStatus,
+          activeSampleId: sample.id,
+        },
+      }),
+      {
+        type: 'OVERRIDE_STATUS',
+        payload: { target: 'checklist', id: 'hw-chk-ig' },
+      },
+    );
+
+    const after = computeReadiness(state.analysis!);
+    expect(after.unverifiedCount).toBe(0);
+  });
+
+  it('maps readiness scores to threshold tones', () => {
+    expect(getReadinessTone(100)).toBe('verified');
+    expect(getReadinessTone(75)).toBe('verified');
+    expect(getReadinessTone(74)).toBe('unverified');
+    expect(getReadinessTone(40)).toBe('unverified');
+    expect(getReadinessTone(39)).toBe('clash');
+    expect(getReadinessTone(0)).toBe('clash');
+  });
 });
 
 describe('workspaceReducer & session-storage', () => {
@@ -475,6 +515,19 @@ describe('workspaceReducer & session-storage', () => {
     expect(state.maskUrls).toBe(true);
     expect(state.maskNames).toBe(true);
     expect(state.showMasked).toBe(true);
+
+    // LOAD_ANALYSIS resets showMasked back to false (LIB-7)
+    state = workspaceReducer(state, {
+      type: 'LOAD_ANALYSIS',
+      payload: {
+        rawText: sample.rawText,
+        analysis: sample.response.analysis,
+        verificationMeta: sample.response.verificationMeta,
+        source: sample.response.source,
+        phaseBStatus: 'ok',
+      },
+    });
+    expect(state.showMasked).toBe(false);
 
     // MERGE_PHASE_B updates unresolved question and deduplicates incoming IDs (keeps first)
     const targetQId = state.analysis!.questions[0].id;

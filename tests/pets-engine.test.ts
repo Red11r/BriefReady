@@ -73,8 +73,11 @@ describe('resolveMood', () => {
     ]);
   });
 
-  it('maps idle >= 12s to sleep, analyzing stages to curious, and done to idle', () => {
+  it('maps idle >= 12s to sleep, idle >= 60s reason, analyzing stages to curious, done to idle, and handles invalid numbers', () => {
     expect(resolveMood({ idleSeconds: 12, conflictCount: 1 }).mood).toBe('sleep');
+    expect(resolveMood({ idleSeconds: 12 }).reason).toBe('Idle >= 12s (quiet zzz)');
+    expect(resolveMood({ idleSeconds: 60 }).reason).toBe('Idle >= 60s (rAF paused)');
+    expect(resolveMood({ idleSeconds: -5, conflictCount: Number.NaN, unverifiedCount: Number.NaN }).mood).toBe('idle');
     expect(resolveMood({ isAnalyzing: true, loaderStage: 'extracting' }).mood).toBe('curious');
     expect(resolveMood({ isAnalyzing: true, loaderStage: 'verifying' }).mood).toBe('curious');
     expect(resolveMood({ isAnalyzing: true, loaderStage: 'questions' }).mood).toBe('curious');
@@ -139,7 +142,7 @@ describe('resolvePoseAndOverlay', () => {
         suppressBadge: false,
         tiltDeg: 0,
         shake: false,
-        showSweat: true,
+        showSweat: false,
       });
       expect(resolvePoseAndOverlay(id, 'curious', { isHopping: true })).toEqual({
         poseKey: 'alt',
@@ -150,6 +153,45 @@ describe('resolvePoseAndOverlay', () => {
         showSweat: false,
       });
     }
+  });
+
+  it('handles glide/alt precedence, non-hopFlashesAlt pets, and overlayOnly hop mode', () => {
+    expect(resolvePoseAndOverlay('mochi', 'alert', { isGliding: true, isAltTrick: true })).toEqual({
+      poseKey: 'glide',
+      overlay: null,
+      suppressBadge: true,
+      tiltDeg: 0,
+      shake: false,
+      showSweat: false,
+    });
+    expect(resolvePoseAndOverlay('pip', 'curious', { isAltTrick: true })).toEqual({
+      poseKey: 'alt',
+      overlay: null,
+      suppressBadge: true,
+      tiltDeg: 0,
+      shake: false,
+      showSweat: false,
+    });
+    for (const id of ['mochi', 'pip', 'kuro'] as const) {
+      expect(resolvePoseAndOverlay(id, 'alert', { isHopping: true })).toEqual({
+        poseKey: 'idle',
+        overlay: 'alert',
+        suppressBadge: false,
+        tiltDeg: 0,
+        shake: true,
+        showSweat: true,
+      });
+    }
+    expect(
+      resolvePoseAndOverlay('miso', 'idle', { isHopping: true, altCompareMode: 'overlayOnly' })
+    ).toEqual({
+      poseKey: 'idle',
+      overlay: null,
+      suppressBadge: false,
+      tiltDeg: 0,
+      shake: false,
+      showSweat: false,
+    });
   });
 });
 
@@ -194,6 +236,17 @@ describe('applyWallContact', () => {
     applyWallContact(narrow, 20, 10, false);
     expect(narrow.x).toBe(15);
     expect(narrow.vx).toBe(0);
+
+    // Squash applies only on hard airborne wall contact
+    const airborneBounce = createPetBody({ x: 790, y: 200, vx: 500 });
+    applyWallContact(airborneBounce, 20, 780, true);
+    expect(airborneBounce.squashX).toBe(0.94);
+    expect(airborneBounce.squashY).toBe(1.05);
+
+    const groundedBounce = createPetBody({ x: 790, y: 200, vx: 500 });
+    applyWallContact(groundedBounce, 20, 780, false);
+    expect(groundedBounce.squashX).toBe(1);
+    expect(groundedBounce.squashY).toBe(1);
   });
 });
 
@@ -253,6 +306,25 @@ describe('physics & peakY glide promotion', () => {
     expect(miss.tier).toBe('high');
     expect(rMiss.glideSec).toBeGreaterThanOrEqual(1.8);
   });
+
+  it('handles dt <= 0 / NaN, ceiling bounce, and removed perch while grounded', () => {
+    const idle = createPetBody({ x: 200, y: 300, vx: 100, vy: 50 });
+    stepPetBody(idle, 0, BOUNDS, []);
+    stepPetBody(idle, -0.02, BOUNDS, []);
+    stepPetBody(idle, Number.NaN, BOUNDS, []);
+    expect(idle.x).toBe(200);
+    expect(idle.y).toBe(300);
+
+    const ceil = createPetBody({ x: 200, y: 66, vy: -400 });
+    stepPetBody(ceil, 0.016, BOUNDS, []);
+    expect(ceil.y).toBe(BOUNDS.top + ceil.height);
+    expect(ceil.vy).toBeGreaterThan(0);
+
+    const orphaned = createPetBody({ x: 200, y: 200, grounded: true, perchId: 'missing' });
+    stepPetBody(orphaned, 0.016, BOUNDS, []);
+    expect(orphaned.grounded).toBe(false);
+    expect(orphaned.perchId).toBeNull();
+  });
 });
 
 describe('surfaces & geometry helpers', () => {
@@ -285,28 +357,61 @@ describe('surfaces & geometry helpers', () => {
     // findSurfaceYBelow ignores unsupported rounded nose
     expect(findSurfaceYBelow(114, 100, [pill], 520, 8)).toBe(520);
     expect(findSurfaceYBelow(168, 100, [pill], 520, 8)).toBe(200);
+
+    // Null / zero-width / out-of-bounds / zero-radius / radius clamping
+    expect(samplePerchAt(null, 50)).toEqual({ y: 0, supported: false, onCurve: false });
+    expect(samplePerchAt(undefined, 50)).toEqual({ y: 0, supported: false, onCurve: false });
+    const zeroW: PetPerch = { id: 'z', x1: 100, y1: 50, x2: 100, y2: 50 };
+    expect(samplePerchAt(zeroW, 100)).toEqual({ y: 50, supported: false, onCurve: false });
+    expect(samplePerchAt(pill, 90)).toEqual({ y: 200, supported: false, onCurve: false });
+    expect(samplePerchAt(pill, 250)).toEqual({ y: 200, supported: false, onCurve: false });
+
+    const flat: PetPerch = { id: 'flat', x1: 10, y1: 40, x2: 50, y2: 40, radius: 0 };
+    expect(samplePerchAt(flat, 10)).toEqual({ y: 40, supported: true, onCurve: false });
+    expect(samplePerchAt(flat, 50)).toEqual({ y: 40, supported: true, onCurve: false });
+
+    const tinyR: PetPerch = { id: 'tinyR', x1: 0, y1: 100, x2: 40, y2: 100, radius: 999 };
+    // Clamped r = (40 - 12) / 2 = 14 -> flat span is [14, 26]
+    expect(samplePerchAt(tinyR, 14)).toEqual({ y: 100, supported: true, onCurve: false });
+    expect(samplePerchAt(tinyR, 26)).toEqual({ y: 100, supported: true, onCurve: false });
+    expect(samplePerchAt(tinyR, 1)).toEqual({ y: 100, supported: false, onCurve: false });
   });
 
   it('parses CSS rotate & transform matrices, clips rects, and filters perch candidates', () => {
     expect(parseMatrixAngleDeg('none')).toBe(0);
     expect(parseMatrixAngleDeg('')).toBe(0);
+    expect(parseMatrixAngleDeg('rotate(45deg)')).toBe(0);
+    expect(parseMatrixAngleDeg('matrix(bad, values)')).toBe(0);
     const rad = (-1.4 * Math.PI) / 180;
     expect(parseMatrixAngleDeg(`matrix(${Math.cos(rad)}, ${Math.sin(rad)}, ${-Math.sin(rad)}, ${Math.cos(rad)}, 0, 0)`)).toBeCloseTo(-1.4, 3);
+    expect(parseMatrixAngleDeg(`matrix3d(${Math.cos(rad)}, ${Math.sin(rad)}, 0, 0, ${-Math.sin(rad)}, ${Math.cos(rad)}, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1)`)).toBeCloseTo(-1.4, 3);
     expect(parseCssAngleDeg('-1.4deg', 'none')).toBeCloseTo(-1.4, 3);
     expect(parseCssAngleDeg('0.02rad', 'none')).toBeCloseTo((0.02 * 180) / Math.PI, 3);
     expect(parseCssAngleDeg('0.25turn', 'none')).toBeCloseTo(90, 3);
+    expect(parseCssAngleDeg('100grad', 'none')).toBeCloseTo(90, 3);
+    expect(parseCssAngleDeg('1e1deg', 'none')).toBeCloseTo(10, 3);
+    expect(parseCssAngleDeg('invalid', `matrix(${Math.cos(rad)}, ${Math.sin(rad)}, ${-Math.sin(rad)}, ${Math.cos(rad)}, 0, 0)`)).toBeCloseTo(-1.4, 3);
     expect(parseCssAngleDeg('none', `matrix(${Math.cos(rad)}, ${Math.sin(rad)}, ${-Math.sin(rad)}, ${Math.cos(rad)}, 0, 0)`)).toBeCloseTo(-1.4, 3);
 
     expect(
+      clipRectToAncestors({ left: 10, top: 20, right: 200, bottom: 80 }, [])
+    ).toEqual({ left: 10, top: 20, right: 200, bottom: 80 });
+    expect(
       clipRectToAncestors(
         { left: 10, top: 20, right: 200, bottom: 80 },
-        [{ left: 50, top: 0, right: 150, bottom: 100 }]
+        [{ left: 50, top: 30, right: 150, bottom: 70 }]
       )
-    ).toEqual({ left: 50, top: 20, right: 150, bottom: 80 });
+    ).toEqual({ left: 50, top: 30, right: 150, bottom: 70 });
     expect(
       clipRectToAncestors(
         { left: 10, top: 20, right: 55, bottom: 80 },
         [{ left: 50, top: 0, right: 150, bottom: 100 }]
+      )
+    ).toBeNull();
+    expect(
+      clipRectToAncestors(
+        { left: 10, top: 20, right: 200, bottom: 20.5 },
+        []
       )
     ).toBeNull();
 

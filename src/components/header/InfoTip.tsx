@@ -274,7 +274,7 @@ export function InfoTip({ label, content }: InfoTipProps) {
         type="button"
         aria-label={label}
         aria-expanded={open}
-        aria-describedby={open ? tipId : undefined}
+        aria-controls={open ? tipId : undefined}
         onPointerEnter={(event) => {
           if (event.pointerType === 'mouse') scheduleOpen();
         }}
@@ -300,7 +300,8 @@ export function InfoTip({ label, content }: InfoTipProps) {
       <div
         ref={tipRef}
         id={tipId}
-        role="tooltip"
+        role="region"
+        aria-label={label}
         data-open="false"
         {...({ popover: 'manual' } as Record<string, string>)}
         onPointerEnter={(event) => {

@@ -3,7 +3,9 @@
  *
  * Server-only: never import from client components.
  */
+import OpenAI from 'openai';
 import type { z } from 'zod';
+import { toStrictJsonSchema } from '../contracts';
 import { LlmProviderError, type LlmProvider } from './env';
 
 export interface LinkedController {
@@ -161,4 +163,177 @@ export function parseStructuredJson<T>(
   }
 
   return validated.data;
+}
+
+export interface OpenAiStructuredOptions<T> {
+  provider: Exclude<LlmProvider, 'gemini'>;
+  providerLabel: string;
+  baseURL: string;
+  schemaName: string;
+  schema: z.ZodType<T>;
+  systemPrompt: string;
+  userMessage: string;
+  model: string;
+  reasoningEffort: 'low' | 'none';
+  maxTokens?: number;
+  maxCompletionTokens?: number;
+  timeoutMs: number;
+  signal?: AbortSignal;
+  apiKey?: string | null;
+}
+
+/**
+ * Map errors thrown by the OpenAI SDK (`openai@7.x`) to normalized LlmProviderError values.
+ */
+export function mapOpenAiError(
+  provider: Exclude<LlmProvider, 'gemini'>,
+  providerLabel: string,
+  err: unknown,
+  timedOut: boolean,
+  externalAborted: boolean,
+): LlmProviderError {
+  if (err instanceof LlmProviderError) {
+    return err;
+  }
+
+  if (timedOut || externalAborted || err instanceof OpenAI.APIConnectionTimeoutError) {
+    return new LlmProviderError({
+      provider,
+      kind: 'timeout',
+      retryable: true,
+      status: null,
+      message: `${providerLabel} request timed out.`,
+    });
+  }
+
+  if (err instanceof OpenAI.APIUserAbortError) {
+    return new LlmProviderError({
+      provider,
+      kind: 'timeout',
+      retryable: true,
+      status: null,
+      message: `${providerLabel} request was aborted.`,
+    });
+  }
+
+  if (err instanceof OpenAI.APIError) {
+    const status = typeof err.status === 'number' ? err.status : null;
+    return mapHttpStatusError(provider, providerLabel, status);
+  }
+
+  if (err instanceof Error && err.name === 'AbortError') {
+    return new LlmProviderError({
+      provider,
+      kind: 'timeout',
+      retryable: true,
+      status: null,
+      message: `${providerLabel} request timed out.`,
+    });
+  }
+
+  return new LlmProviderError({
+    provider,
+    kind: 'server_error',
+    retryable: true,
+    status: null,
+    message: `${providerLabel} provider request failed.`,
+  });
+}
+
+/**
+ * Execute a strict JSON Schema chat completion against an OpenAI-compatible provider.
+ * Zero internal retries (`maxRetries: 0`) so the pipeline owns timeout budgets.
+ * Never sets `reasoning_format: 'raw'` with `response_format` (Groq HTTP 400).
+ */
+export async function runOpenAiStructured<T>(
+  options: OpenAiStructuredOptions<T>,
+): Promise<T> {
+  const apiKey = options.apiKey?.trim() ?? '';
+  if (!apiKey) {
+    throw new LlmProviderError({
+      provider: options.provider,
+      kind: 'missing_key',
+      retryable: false,
+      status: null,
+      message: `${options.providerLabel} API key is not configured.`,
+    });
+  }
+
+  const safeTimeoutMs = Math.max(1, Math.floor(options.timeoutMs));
+  const client = new OpenAI({
+    apiKey,
+    baseURL: options.baseURL,
+    maxRetries: 0,
+    timeout: safeTimeoutMs,
+  });
+
+  const { controller, didTimeout, cleanup } = createLinkedController(
+    safeTimeoutMs,
+    options.signal,
+  );
+
+  try {
+    const completion = await client.chat.completions.create(
+      {
+        model: options.model,
+        reasoning_effort: options.reasoningEffort,
+        ...(options.maxTokens !== undefined
+          ? { max_tokens: options.maxTokens }
+          : {}),
+        ...(options.maxCompletionTokens !== undefined
+          ? { max_completion_tokens: options.maxCompletionTokens }
+          : {}),
+        messages: [
+          { role: 'system', content: options.systemPrompt },
+          { role: 'user', content: options.userMessage },
+        ],
+        response_format: {
+          type: 'json_schema',
+          json_schema: {
+            name: options.schemaName,
+            strict: true,
+            schema: toStrictJsonSchema(options.schema),
+          },
+        },
+      },
+      { signal: controller.signal, timeout: safeTimeoutMs },
+    );
+
+    const choice = completion.choices[0];
+    if (choice?.message?.refusal) {
+      throw new LlmProviderError({
+        provider: options.provider,
+        kind: 'bad_output',
+        retryable: true,
+        status: null,
+        message: `${options.providerLabel} refused the request.`,
+      });
+    }
+    if (choice?.finish_reason === 'length') {
+      throw new LlmProviderError({
+        provider: options.provider,
+        kind: 'bad_output',
+        retryable: true,
+        status: null,
+        message: `${options.providerLabel} response was truncated.`,
+      });
+    }
+
+    return parseStructuredJson(
+      options.provider,
+      options.providerLabel,
+      choice?.message?.content,
+      options.schema,
+    );
+  } catch (err) {
+    throw mapOpenAiError(
+      options.provider,
+      options.providerLabel,
+      err,
+      didTimeout(),
+      Boolean(options.signal?.aborted),
+    );
+  } finally {
+    cleanup();
+  }
 }

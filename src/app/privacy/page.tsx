@@ -125,7 +125,7 @@ const PROVIDERS = [
 export default function PrivacyPage() {
   return (
     <div className="relative flex-1 bg-void text-ink">
-      <div className="px-6 pb-16 pt-12 sm:px-10 sm:pb-20 sm:pt-16">
+      <main className="px-6 pb-16 pt-12 sm:px-10 sm:pb-20 sm:pt-16">
         <div className="mx-auto w-full max-w-[1440px]">
         {/* Full-width editorial hero with clean 3-layer trust schematic */}
         <header className="grid gap-10 border-b border-line pb-14 lg:grid-cols-[minmax(0,1.08fr)_minmax(0,0.92fr)] lg:items-center lg:gap-16 lg:pb-16">
@@ -678,7 +678,7 @@ export default function PrivacyPage() {
           </div>
         </div>
         </div>
-      </div>
+      </main>
 
       {/* Matching closing footer */}
       <footer className="px-6 sm:px-10">

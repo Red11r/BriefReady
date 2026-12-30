@@ -33,11 +33,9 @@ export interface PetPose {
   readonly footOffset: number;
 }
 
-export const PET_MOODS = ['sleep', 'alert', 'curious', 'idle'] as const;
-export type PetMood = (typeof PET_MOODS)[number];
+export type PetMood = 'sleep' | 'alert' | 'curious' | 'idle';
 
-export const PET_OVERLAYS = ['sleep', 'alert', 'curious'] as const;
-export type PetOverlayKind = (typeof PET_OVERLAYS)[number];
+export type PetOverlayKind = 'sleep' | 'alert' | 'curious';
 
 export type PetLoaderStage = 'extracting' | 'verifying' | 'questions' | 'done';
 
@@ -67,18 +65,6 @@ export interface PetBadgeColors {
   readonly sleep: string;
   readonly sweat: string;
   readonly lidDark: string;
-}
-
-export type PetStateKind = 'mood' | 'emote' | 'pose' | 'physics';
-
-export interface PetStateInfo {
-  readonly key: string;
-  readonly kind: PetStateKind;
-  readonly priority: number | null;
-  readonly label: string;
-  readonly shortDesc: string;
-  readonly triggers: readonly string[];
-  readonly notes: string;
 }
 
 export interface PetSignals {
@@ -154,12 +140,10 @@ export interface PetBody {
   tier: PetDropTier;
   fallTime: number;
   peakY: number;
-  dropHeightPx: number;
   isGliding: boolean;
   squashX: number;
   squashY: number;
   tiltDeg: number;
-  facing: 1 | -1;
 }
 
 export interface PetInstance {
@@ -179,10 +163,7 @@ export interface PetDefinition {
   readonly name: string;
   /** Plain creature label only — avoid BriefReady status-badge words in UI. */
   readonly subtitle: string;
-  /** Token-harmonization metadata for picker rings/particles only (not UI status). */
-  readonly accentLabel: string;
   readonly accentHex: PetAccentHex;
-  readonly glideLabel: string;
   readonly blurb: string;
   readonly palette: PetPalette;
   readonly poses: Readonly<Record<PetPoseKey, PetPose>>;
