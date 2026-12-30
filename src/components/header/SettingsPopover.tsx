@@ -237,7 +237,7 @@ export function SettingsPopover({
         </section>
 
         {/* Companion */}
-        <section aria-label="Companion" className="px-4 py-3.5">
+        <section aria-label="Companion" className="p-2">
           <PetPicker />
         </section>
 

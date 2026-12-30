@@ -53,6 +53,7 @@ interface DragSession {
   moved: boolean;
   vx: number;
   vy: number;
+  smoothRot: number;
 }
 
 interface DustPuff {
@@ -339,6 +340,10 @@ export function PetOverlay() {
       }
 
       if (actor) {
+        // Fade gently on reveal while keeping reset/hide instantaneous (zero ghosting).
+        actor.style.transition = reducedMotionRef.current
+          ? 'none'
+          : 'opacity 180ms cubic-bezier(0.22, 1, 0.36, 1)';
         actor.style.opacity = '1';
       }
       return seat.matchedLandmark;
@@ -354,6 +359,7 @@ export function PetOverlay() {
 
     // Never paint at a stale/fallback floor spot while waiting for a new route's landmarks.
     if (awaitingRouteSeatRef.current) {
+      actor.style.transition = 'none';
       actor.style.opacity = '0';
       return;
     }
@@ -453,9 +459,13 @@ export function PetOverlay() {
 
     const drawLeft = body.x - CANVAS_W / 2;
     const drawTop = body.y - (CANVAS_H - PAD_BOTTOM_PX);
-    const rotDeg = dragRef.current
-      ? clamp(dragRef.current.vx * 0.03, -22, 22)
-      : body.tiltDeg;
+    let rotDeg = body.tiltDeg;
+    if (dragRef.current) {
+      const targetRot = clamp(dragRef.current.vx * 0.03, -22, 22);
+      const rotLerp = dtSec > 0 ? 1 - Math.exp(-16 * dtSec) : 0.25;
+      dragRef.current.smoothRot += (targetRot - dragRef.current.smoothRot) * rotLerp;
+      rotDeg = dragRef.current.smoothRot;
+    }
 
     actor.style.opacity = '1';
     actor.style.transform = `translate3d(${drawLeft.toFixed(1)}px, ${drawTop.toFixed(1)}px, 0) rotate(${rotDeg.toFixed(2)}deg) scale(${body.squashX.toFixed(3)}, ${body.squashY.toFixed(3)})`;
@@ -808,6 +818,7 @@ export function PetOverlay() {
       const tapDuration = performance.now() - drag.startT;
       const releaseVx = clamp(drag.vx, -900, 900);
       const releaseVy = clamp(drag.vy, -600, 600);
+      const handoffRot = drag.smoothRot;
       dragRef.current = null;
 
       if (!wasMoved && tapDuration < 250) {
@@ -833,6 +844,7 @@ export function PetOverlay() {
       const dropHeightPx = Math.max(0, Math.round(belowY - inst.body.y));
       inst.body.vx = releaseVx * 0.72;
       inst.body.vy = Math.min(releaseVy * 0.65, 120);
+      inst.body.tiltDeg = handoffRot;
       releasePetBody(inst.body, dropHeightPx);
       startLoop.current();
     };
@@ -952,6 +964,7 @@ export function PetOverlay() {
     awaitingRouteSeatRef.current = true;
     petsRef.current = [];
     if (actor) {
+      actor.style.transition = 'none';
       actor.style.opacity = '0';
     }
     stopLoop.current();
@@ -1048,6 +1061,7 @@ export function PetOverlay() {
       moved: false,
       vx: 0,
       vy: 0,
+      smoothRot: inst.body.tiltDeg,
     };
     inst.body.vx = 0;
     inst.body.vy = 0;
