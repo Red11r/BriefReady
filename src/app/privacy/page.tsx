@@ -160,6 +160,7 @@ export default function PrivacyPage() {
           {/* Technically accurate 2-zone boundary diagram: Browser -> masked on send -> AI */}
           <div
             aria-hidden="true"
+            data-pet-perch="card"
             className="hero-preview-enter relative w-full overflow-hidden rounded-2xl border border-line bg-surface-muted/40 p-5 sm:p-6"
           >
             {/* Subtle dot-grid texture echoing the landing hero */}
