@@ -66,6 +66,7 @@ export function LandingView() {
             >
               <Link
                 href="/workspace"
+                data-pet-perch="cta"
                 className="group inline-flex items-center gap-3 rounded-full bg-accent px-8 py-4 text-base font-semibold text-accent-fg shadow-xl transition-[scale,box-shadow] duration-200 ease-[var(--ease-out)] hover:scale-[1.02] active:scale-[0.97] focus-visible:outline-2 focus-visible:outline-offset-4 focus-visible:outline-ink motion-reduce:transition-none motion-reduce:hover:scale-100 motion-reduce:active:scale-100"
               >
                 <span>Open workspace</span>
@@ -97,6 +98,7 @@ export function LandingView() {
         >
           <a
             href="#pipeline"
+            data-pet-perch="cta"
             aria-label="Scroll to How it works"
             className="group pointer-events-auto inline-flex items-center gap-2 rounded-full px-5 py-3 font-mono text-[10.5px] tracking-[0.04em] text-ink-subtle transition-colors hover:text-ink focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ink"
           >

@@ -186,10 +186,9 @@ export function serializeBriefExport(input: SerializeBriefInput): BriefExport {
           item.origin === 'ai_suggestion',
       )
       .map((item) => item.id),
-    ...ambiguousItems
-      .filter((item) => item.origin === 'needs_review')
-      .map((item) => item.id),
+    ...ambiguousItems.map((item) => item.id),
     ...missingItems.map((item) => item.id),
+    ...conflicts.map((item) => item.id),
   ]);
 
   const openQuestionIds = uniqueIds(

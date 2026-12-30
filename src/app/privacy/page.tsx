@@ -657,6 +657,18 @@ export default function PrivacyPage() {
                     <code className="rounded bg-surface px-1.5 py-0.5 font-mono text-[0.85em] text-ink">
                       sessionStorage
                     </code>
+                    . Only UI preferences (
+                    <code className="rounded bg-surface px-1.5 py-0.5 font-mono text-[0.85em] text-ink">
+                      color-scheme
+                    </code>{' '}
+                    and{' '}
+                    <code className="rounded bg-surface px-1.5 py-0.5 font-mono text-[0.85em] text-ink">
+                      briefready.pet
+                    </code>
+                    ) are saved in{' '}
+                    <code className="rounded bg-surface px-1.5 py-0.5 font-mono text-[0.85em] text-ink">
+                      localStorage
+                    </code>
                     . Built-in sample prompts load directly inside the workspace and
                     never put brief text into URLs.
                   </p>

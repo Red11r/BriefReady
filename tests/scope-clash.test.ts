@@ -160,6 +160,76 @@ describe('detectScopeClashes', () => {
     expect(installment.conflicts).toHaveLength(0);
   });
 
+  it('does not treat explicitly excluded high-complexity scope as requested scope', () => {
+    const negatedClone = detectScopeClashes({
+      analyzedText:
+        'Budget is ₹15,000. No Swiggy clone; just a landing page.',
+      spans: [],
+      fields: [],
+      checklist: [],
+    });
+    const negatedComposite = detectScopeClashes({
+      analyzedText:
+        'Budget is ₹15,000. No admin panel or checkout; just a landing page.',
+      spans: [],
+      fields: [],
+      checklist: [],
+    });
+
+    expect(negatedClone.conflicts).toHaveLength(0);
+    expect(negatedComposite.conflicts).toHaveLength(0);
+  });
+
+  it('does not treat a negated tight deadline as an active timeline constraint', () => {
+    const result = detectScopeClashes({
+      analyzedText:
+        'Build a full Swiggy clone with a ₹2 lakh budget, but we are not launching today; target next month.',
+      spans: [],
+      fields: [],
+      checklist: [],
+    });
+
+    expect(result.conflicts).toHaveLength(0);
+  });
+
+  it('does not falsely negate real platform/scope/deadline clashes after unrelated no/not phrases', () => {
+    expect(
+      detectScopeClashes({
+        analyzedText: 'No coding for iOS app.',
+        spans: [],
+        fields: [],
+        checklist: [],
+      }).conflicts.some((c) => c.type === 'platform_vs_constraint'),
+    ).toBe(true);
+
+    expect(
+      detectScopeClashes({
+        analyzedText: 'No backend for mobile apps.',
+        spans: [],
+        fields: [],
+        checklist: [],
+      }).conflicts.some((c) => c.type === 'platform_vs_constraint'),
+    ).toBe(true);
+
+    expect(
+      detectScopeClashes({
+        analyzedText: 'No problem launch tomorrow, build a Swiggy clone.',
+        spans: [],
+        fields: [],
+        checklist: [],
+      }).conflicts.some((c) => c.type === 'timeline_vs_scope'),
+    ).toBe(true);
+
+    expect(
+      detectScopeClashes({
+        analyzedText: 'Budget ₹15,000. Not sure need Swiggy clone.',
+        spans: [],
+        fields: [],
+        checklist: [],
+      }).conflicts.some((c) => c.type === 'budget_vs_scope'),
+    ).toBe(true);
+  });
+
   it('does not let an unrelated LLM budget_vs_scope conflict suppress Rule 4 internal contradiction', () => {
     const result = detectScopeClashes({
       analyzedText:

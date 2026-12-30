@@ -24,6 +24,7 @@ import {
   type QuestionsRequest,
   type QuestionsResponse,
 } from '@/lib/contracts';
+import { hasUnresolvedGaps } from '@/lib/readiness';
 import { detectScopeClashes } from '@/lib/scope-clash';
 import { verifyExtraction } from '@/lib/verifier';
 import { getServerEnv, LlmProviderError, type LlmProvider, type ServerEnv } from './env';
@@ -151,7 +152,7 @@ function normalizePhaseBQuestions(
   validGapIds: ReadonlySet<string>,
 ): ClarifyingQuestion[] {
   const normalized: ClarifyingQuestion[] = [];
-  const usedQuestionIds = new Set<string>();
+  const usedQuestionIds = new Set(validGapIds);
 
   for (let i = 0; i < rawQuestions.length; i++) {
     const q = rawQuestions[i];
@@ -193,7 +194,12 @@ function normalizePhaseBQuestions(
       })
       .filter((opt): opt is NonNullable<typeof opt> => opt !== null);
 
-    if (options.length === 0) continue;
+    if (
+      options.length !== 3 ||
+      new Set(options.map((option) => option.label)).size !== 3
+    ) {
+      continue;
+    }
 
     const dedupedGapIds: string[] = [];
     const seenGapIds = new Set<string>();
@@ -205,6 +211,7 @@ function normalizePhaseBQuestions(
         dedupedGapIds.push(gapId);
       }
     }
+    if (dedupedGapIds.length === 0) continue;
 
     const rank = Number.isInteger(q.rank) && q.rank > 0 ? q.rank : i + 1;
 
@@ -220,7 +227,7 @@ function normalizePhaseBQuestions(
     });
   }
 
-  return normalized.sort((a, b) => a.rank - b.rank);
+  return normalized.sort((a, b) => a.rank - b.rank).slice(0, 4);
 }
 
 function collectValidGapIds(input: {
@@ -237,18 +244,6 @@ function collectValidGapIds(input: {
   for (const item of input.fields) ids.add(item.id);
   for (const item of input.checklist) ids.add(item.id);
   return ids;
-}
-
-function hasAnyGaps(input: {
-  missingItems: readonly unknown[];
-  ambiguousItems: readonly unknown[];
-  conflicts: readonly unknown[];
-}): boolean {
-  return (
-    input.missingItems.length > 0 ||
-    input.ambiguousItems.length > 0 ||
-    input.conflicts.length > 0
-  );
 }
 
 function makeUniqueId(rawId: string, used: Set<string>): string {
@@ -304,18 +299,17 @@ function normalizePhaseAExtraction(
       linkedItemIds: normalizeIdList(s.linkedItemIds),
     }));
 
-  const usedFieldIds = new Set<string>();
+  const usedEntityIds = new Set<string>();
   const fields = extraction.fields
     .filter((f) => f.id.trim().length > 0 && f.label.trim().length > 0)
     .map((f) => ({
       ...f,
-      id: makeUniqueId(f.id, usedFieldIds),
+      id: makeUniqueId(f.id, usedEntityIds),
       label: f.label.trim(),
       value: f.value !== null && f.value.trim().length === 0 ? null : f.value,
       spanIds: normalizeIdList(f.spanIds),
     }));
 
-  const usedChecklistIds = new Set<string>();
   const checklist = extraction.checklist
     .filter(
       (c) =>
@@ -325,13 +319,12 @@ function normalizePhaseAExtraction(
     )
     .map((c) => ({
       ...c,
-      id: makeUniqueId(c.id, usedChecklistIds),
+      id: makeUniqueId(c.id, usedEntityIds),
       label: c.label.trim(),
       category: c.category.trim(),
       spanIds: normalizeIdList(c.spanIds),
     }));
 
-  const usedMissingIds = new Set<string>();
   const missingItems = extraction.missingItems
     .filter(
       (m) =>
@@ -341,24 +334,22 @@ function normalizePhaseAExtraction(
     )
     .map((m) => ({
       ...m,
-      id: makeUniqueId(m.id, usedMissingIds),
+      id: makeUniqueId(m.id, usedEntityIds),
       field: m.field.trim(),
       label: m.label.trim(),
       reason: m.reason.trim() || 'Not specified in the brief.',
     }));
 
-  const usedAmbiguousIds = new Set<string>();
   const ambiguousItems = extraction.ambiguousItems
     .filter((a) => a.id.trim().length > 0 && a.term.trim().length > 0)
     .map((a) => ({
       ...a,
-      id: makeUniqueId(a.id, usedAmbiguousIds),
+      id: makeUniqueId(a.id, usedEntityIds),
       term: a.term.trim(),
       reason: a.reason.trim() || 'Wording is ambiguous and needs clarification.',
       spanId: normalizeNullableId(a.spanId),
     }));
 
-  const usedConflictIds = new Set<string>();
   const conflicts = extraction.conflicts
     .filter(
       (cf) =>
@@ -368,7 +359,7 @@ function normalizePhaseAExtraction(
     )
     .map((cf) => ({
       ...cf,
-      id: makeUniqueId(cf.id, usedConflictIds),
+      id: makeUniqueId(cf.id, usedEntityIds),
       title: cf.title.trim(),
       summary: cf.summary.trim(),
       rawClaims: cf.rawClaims
@@ -422,7 +413,8 @@ async function runPhaseACandidates(options: {
   } = options;
   const userMessage = buildPhaseAUserMessage(request.rawText, request.projectType);
 
-  const isOverflow = request.rawText.length >= env.overflowChars;
+  const isOverflow =
+    (request.originalTextLength ?? request.rawText.length) >= env.overflowChars;
   const adaptionCandidates: PhaseACandidate[] = env.adaptionApiKey
     ? ['adaption-primary', 'adaption-fallback']
     : [];
@@ -610,7 +602,7 @@ async function runPhaseBCandidates(options: {
     geminiPhaseB,
   } = options;
 
-  if (!hasAnyGaps(payloadInput) || signal?.aborted) {
+  if (!hasUnresolvedGaps(payloadInput) || signal?.aborted) {
     return { questions: [], phaseBStatus: 'skipped' };
   }
 
@@ -767,10 +759,11 @@ export async function runAnalyzePipeline(
 
   // Phase B: clarifying questions from verified gaps ONLY (no rawText, no spans)
   const remainingAfterVerify = totalDeadline - now();
+  const hasGaps = hasUnresolvedGaps(mergedAnalysis);
   if (
     signal?.aborted ||
     !mergedAnalysis.isProjectRequest ||
-    !hasAnyGaps(mergedAnalysis) ||
+    !hasGaps ||
     remainingAfterVerify < PHASE_B_MIN_REMAINING_MS
   ) {
     const skippedParsed = AnalyzeResponseSchema.safeParse({
@@ -802,7 +795,7 @@ export async function runAnalyzePipeline(
       unverifiedQuotes: verificationMeta.unverifiedCount,
       clashCount: mergedAnalysis.conflicts.length,
       isProjectRequest: mergedAnalysis.isProjectRequest,
-      hasGaps: hasAnyGaps(mergedAnalysis),
+      hasGaps,
     },
   });
 

@@ -2,6 +2,7 @@ import { NextResponse } from 'next/server';
 import { QuestionsRequestSchema, type ApiError } from '@/lib/contracts';
 import { runQuestionsPipeline } from '@/lib/server/pipeline';
 import { extractClientIp, questionsRateLimiter } from '@/lib/server/rate-limit';
+import { readBoundedRequestBody } from '@/lib/server/request-body';
 
 const MAX_REQUEST_BODY_BYTES = 128 * 1024;
 export const maxDuration = 60;
@@ -45,8 +46,11 @@ export async function POST(request: Request): Promise<NextResponse> {
 
   let body: unknown;
   try {
-    const rawBody = await request.text();
-    if (Buffer.byteLength(rawBody, 'utf8') > MAX_REQUEST_BODY_BYTES) {
+    const rawBody = await readBoundedRequestBody(
+      request.body,
+      MAX_REQUEST_BODY_BYTES,
+    );
+    if (rawBody === null) {
       return errorResponse(413, {
         error: 'Request payload is too large.',
         code: 'invalid_request',

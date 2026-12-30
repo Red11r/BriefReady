@@ -6,6 +6,7 @@ import {
 } from '@/lib/contracts';
 import { PipelineError, runAnalyzePipeline } from '@/lib/server/pipeline';
 import { analyzeRateLimiter, extractClientIp } from '@/lib/server/rate-limit';
+import { readBoundedRequestBody } from '@/lib/server/request-body';
 
 const MAX_REQUEST_BODY_BYTES = 128 * 1024;
 export const maxDuration = 60;
@@ -49,8 +50,11 @@ export async function POST(request: Request): Promise<Response> {
 
   let body: unknown;
   try {
-    const rawBody = await request.text();
-    if (Buffer.byteLength(rawBody, 'utf8') > MAX_REQUEST_BODY_BYTES) {
+    const rawBody = await readBoundedRequestBody(
+      request.body,
+      MAX_REQUEST_BODY_BYTES,
+    );
+    if (rawBody === null) {
       return errorResponse(413, {
         error: 'Request payload is too large.',
         code: 'invalid_request',
@@ -71,7 +75,7 @@ export async function POST(request: Request): Promise<Response> {
   const parsed = AnalyzeRequestSchema.safeParse(body);
   if (!parsed.success) {
     return errorResponse(400, {
-      error: 'Invalid analyze request. Ensure brief text is 1 to 15,000 characters and piiCount is a non-negative integer.',
+      error: 'Invalid analyze request. Ensure the original brief is 1 to 15,000 characters and masked text expansion is within limits.',
       code: 'invalid_request',
       retryable: false,
       phase: null,

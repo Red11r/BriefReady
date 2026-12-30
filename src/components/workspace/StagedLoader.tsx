@@ -242,6 +242,7 @@ export function StagedLoader({
 
   return (
     <section
+      data-pet-perch="card"
       data-exiting={isExiting ? 'true' : 'false'}
       aria-label={isAllDone ? 'Brief analysis complete' : 'Analyzing brief'}
       aria-busy={!isAllDone}

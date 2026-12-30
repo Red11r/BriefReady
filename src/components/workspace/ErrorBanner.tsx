@@ -25,6 +25,7 @@ export function ErrorBanner({
   return (
     <div
       role="alert"
+      data-pet-perch="card"
       className="rounded-2xl border border-badge-clash-border bg-badge-clash-bg p-4 text-badge-clash-fg"
     >
       <div className="flex items-start justify-between gap-3">

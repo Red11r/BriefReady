@@ -461,6 +461,7 @@ export function ProjectsSidebar({
         <div className="shrink-0 px-2.5 pb-1 pt-3">
           <button
             type="button"
+            data-pet-perch="cta"
             onClick={onCreateProject}
             aria-label={desktopOpen ? undefined : 'New project'}
             title={desktopOpen ? undefined : 'New project'}
@@ -502,7 +503,10 @@ export function ProjectsSidebar({
         </div>
 
         {/* Bottom row: fixed h-14 matches top ribbon & main bottom bar exactly */}
-        <div className="flex h-14 shrink-0 items-center border-t border-line px-2.5">
+        <div
+          data-pet-perch="bar-side"
+          className="flex h-14 shrink-0 items-center border-t border-line px-2.5"
+        >
           <SidebarSettingsButton
             expanded={desktopOpen}
             piiEnabled={piiEnabled}

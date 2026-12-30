@@ -1,4 +1,5 @@
 import Link from 'next/link';
+import { PetSceneMarker } from '@/components/pets/PetSceneMarker';
 
 const ROUTE_RECEIPT = [
   { label: 'Status', value: '404' },
@@ -10,6 +11,7 @@ const ROUTE_RECEIPT = [
 export default function NotFound() {
   return (
     <div className="relative flex flex-1 flex-col overflow-hidden">
+      <PetSceneMarker scene="not-found" />
       <div
         aria-hidden="true"
         className="hero-glow pointer-events-none absolute inset-0"
@@ -77,7 +79,10 @@ export default function NotFound() {
             {/* Opposite-tilted back sheet */}
             <div className="absolute inset-x-3 bottom-2 top-5 rotate-[2.2deg] rounded-2xl border border-line/65 bg-surface-muted/40 transition-transform duration-300 ease-[var(--ease-out)] group-hover/card:rotate-[0.6deg] motion-reduce:transition-none" />
 
-            <div className="relative -rotate-[1.4deg] overflow-hidden rounded-2xl border border-line-strong/85 bg-surface-muted/95 shadow-2xl transition-transform duration-300 ease-[var(--ease-out)] group-hover/card:rotate-0 motion-reduce:transition-none">
+            <div
+              data-pet-perch="card-tilted"
+              className="relative -rotate-[1.4deg] overflow-hidden rounded-2xl border border-line-strong/85 bg-surface-muted/95 shadow-2xl transition-transform duration-300 ease-[var(--ease-out)] group-hover/card:rotate-0 motion-reduce:transition-none"
+            >
               {/* Top broken-path / lost 404 doodle */}
               <div className="relative flex items-center justify-center border-b border-dashed border-line-strong/75 bg-void/45 px-5 py-7">
                 <svg

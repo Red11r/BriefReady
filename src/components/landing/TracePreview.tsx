@@ -390,6 +390,7 @@ export function TracePreview() {
 
   return (
     <div
+      data-pet-perch="card"
       className="overflow-hidden rounded-2xl border border-line bg-surface-muted/70 transition-colors duration-200 hover:border-line-strong"
       onMouseEnter={() => setIsPaused(true)}
       onMouseLeave={() => setIsPaused(false)}

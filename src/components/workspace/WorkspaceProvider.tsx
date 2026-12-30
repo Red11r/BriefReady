@@ -14,6 +14,12 @@ import {
 } from 'react';
 import { BriefExportDrawer } from '@/components/export/BriefExportDrawer';
 import { AppHeader } from '@/components/header/AppHeader';
+import {
+  PetOverlay,
+  PetProvider,
+  usePet,
+  type PetExternalSignals,
+} from '@/components/pets';
 import { ErrorBanner } from '@/components/workspace/ErrorBanner';
 import {
   INITIAL_LOADER_STATE,
@@ -245,6 +251,20 @@ export function useWorkspace(): WorkspaceContextValue {
   return ctx;
 }
 
+function PetHopBridge({ hopNonce }: { hopNonce: number }) {
+  const { triggerHop } = usePet();
+  const prevNonceRef = useRef(0);
+
+  useEffect(() => {
+    if (hopNonce > prevNonceRef.current) {
+      prevNonceRef.current = hopNonce;
+      triggerHop();
+    }
+  }, [hopNonce, triggerHop]);
+
+  return null;
+}
+
 export function WorkspaceProvider({ children }: { children: ReactNode }) {
   const pathname = usePathname();
   const router = useRouter();
@@ -262,14 +282,26 @@ export function WorkspaceProvider({ children }: { children: ReactNode }) {
   const state = activeProject.workspace;
   const draftText = activeProject.draftText;
 
+  const [petHopNonce, setPetHopNonce] = useState(0);
+  const triggerPetHop = useCallback(() => {
+    setPetHopNonce((n) => n + 1);
+  }, []);
+
   const dispatch = useCallback(
     (action: WorkspaceAction) => {
       dispatchProjects({
         type: 'WORKSPACE_ACTION',
         payload: { projectId: activeProject.id, action },
       });
+      if (
+        action.type === 'EDIT_FIELD' ||
+        action.type === 'OVERRIDE_STATUS' ||
+        action.type === 'RESOLVE_QUESTION'
+      ) {
+        triggerPetHop();
+      }
     },
-    [activeProject.id],
+    [activeProject.id, triggerPetHop],
   );
 
   const setDraftText = useCallback(
@@ -303,22 +335,40 @@ export function WorkspaceProvider({ children }: { children: ReactNode }) {
   const [retryError, setRetryError] = useState<string | null>(null);
 
   const abortRef = useRef<AbortController | null>(null);
-  const userCancelledRef = useRef(false);
-  const stageTimersRef = useRef<Array<ReturnType<typeof setTimeout>>>([]);
+  const stageTimersRef = useRef(
+    new Map<ReturnType<typeof setTimeout>, () => void>(),
+  );
   const abortTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const retryAbortRef = useRef<AbortController | null>(null);
+  const retryRequestIdRef = useRef(0);
   const retryTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
   const clearAnalyzeTimers = useCallback(() => {
-    for (const timer of stageTimersRef.current) {
+    for (const [timer, resolve] of stageTimersRef.current) {
       clearTimeout(timer);
+      resolve();
     }
-    stageTimersRef.current = [];
+    stageTimersRef.current.clear();
     if (abortTimerRef.current) {
       clearTimeout(abortTimerRef.current);
       abortTimerRef.current = null;
     }
   }, []);
+
+  const stopRetryRequest = useCallback(() => {
+    retryRequestIdRef.current += 1;
+    retryAbortRef.current?.abort();
+    retryAbortRef.current = null;
+    if (retryTimerRef.current) {
+      clearTimeout(retryTimerRef.current);
+      retryTimerRef.current = null;
+    }
+  }, []);
+
+  const cancelRetryQuestions = useCallback(() => {
+    stopRetryRequest();
+    setIsRetryingQuestions(false);
+  }, [stopRetryRequest]);
 
   // Hydrate persisted projects session strictly on mount inside useEffect (SSR-safe)
   useEffect(() => {
@@ -338,14 +388,13 @@ export function WorkspaceProvider({ children }: { children: ReactNode }) {
   // Clean up timers & pending fetches on unmount
   useEffect(() => {
     return () => {
+      analyzeRunIdRef.current += 1;
       clearAnalyzeTimers();
       abortRef.current?.abort();
-      if (retryTimerRef.current) {
-        clearTimeout(retryTimerRef.current);
-      }
-      retryAbortRef.current?.abort();
+      abortRef.current = null;
+      stopRetryRequest();
     };
-  }, [clearAnalyzeTimers]);
+  }, [clearAnalyzeTimers, stopRetryRequest]);
 
   const effectiveProjectType =
     state.projectTypeOverride ?? state.analysis?.detectedProjectType ?? null;
@@ -379,10 +428,10 @@ export function WorkspaceProvider({ children }: { children: ReactNode }) {
       const targetProjectId = activeProject.id;
       const targetProjectTypeOverride = state.projectTypeOverride;
 
+      const runId = ++analyzeRunIdRef.current;
+      cancelRetryQuestions();
       clearAnalyzeTimers();
       abortRef.current?.abort();
-      userCancelledRef.current = false;
-      const runId = ++analyzeRunIdRef.current;
 
       const controller = new AbortController();
       abortRef.current = controller;
@@ -430,10 +479,9 @@ export function WorkspaceProvider({ children }: { children: ReactNode }) {
       };
       let displayedAt = runStartedAt;
       let extractDurationMs: number | null = null;
-      let playingCompletion = false;
 
       const isStale = () =>
-        runId !== analyzeRunIdRef.current || userCancelledRef.current;
+        runId !== analyzeRunIdRef.current || abortRef.current !== controller;
 
       const sleep = (ms: number) =>
         new Promise<void>((resolve) => {
@@ -441,8 +489,11 @@ export function WorkspaceProvider({ children }: { children: ReactNode }) {
             resolve();
             return;
           }
-          const id = setTimeout(resolve, ms);
-          stageTimersRef.current.push(id);
+          const id = setTimeout(() => {
+            stageTimersRef.current.delete(id);
+            resolve();
+          }, ms);
+          stageTimersRef.current.set(id, resolve);
         });
 
       const advanceStage = async (
@@ -483,9 +534,11 @@ export function WorkspaceProvider({ children }: { children: ReactNode }) {
             rawText: piiResult.maskedText,
             projectType: targetProjectTypeOverride,
             piiCount: piiResult.counts.total,
+            originalTextLength: textToAnalyze.length,
           }),
           signal: controller.signal,
         });
+        if (isStale()) return;
 
         const contentType = response.headers.get('content-type') ?? '';
         let resultData: AnalyzeResponse | null = null;
@@ -493,6 +546,7 @@ export function WorkspaceProvider({ children }: { children: ReactNode }) {
 
         if (!response.ok) {
           const rawJson: unknown = await response.json().catch(() => null);
+          if (isStale()) return;
           const parsedError = ApiErrorSchema.safeParse(rawJson);
           setAnalyzeError({
             message: parsedError.success
@@ -566,6 +620,8 @@ export function WorkspaceProvider({ children }: { children: ReactNode }) {
           resultData = rawJson as AnalyzeResponse | null;
         }
 
+        if (isStale()) return;
+
         if (streamError) {
           const parsedErr = ApiErrorSchema.safeParse(streamError);
           setAnalyzeError({
@@ -631,7 +687,6 @@ export function WorkspaceProvider({ children }: { children: ReactNode }) {
         };
 
         if (!prefersReduced) {
-          playingCompletion = true;
           // Stop the 24s abort timer now that the full result has arrived
           if (abortTimerRef.current) {
             clearTimeout(abortTimerRef.current);
@@ -659,6 +714,10 @@ export function WorkspaceProvider({ children }: { children: ReactNode }) {
           const ok = await advanceStage('done', finalPatch);
           if (!ok) return;
 
+          if (parsed.data.analysis.isProjectRequest) {
+            triggerPetHop();
+          }
+
           const holdMs = parsed.data.analysis.isProjectRequest
             ? DONE_HOLD_MS
             : NON_PROJECT_HOLD_MS;
@@ -668,20 +727,17 @@ export function WorkspaceProvider({ children }: { children: ReactNode }) {
 
           setLoaderState((prev) => ({ ...prev, isExiting: true }));
           await sleep(exitFadeMs);
-          if (isStale()) return;
-
-          clearAnalyzeTimers();
-          setIsAnalyzing(false);
+        } else if (parsed.data.analysis.isProjectRequest) {
+          triggerPetHop();
         }
       } catch (err) {
+        if (isStale()) return;
         if (err instanceof Error && err.name === 'AbortError') {
-          if (!userCancelledRef.current) {
-            setAnalyzeError({
-              message:
-                'Analysis timed out after 24 seconds. Please retry, shorten the brief, or continue manually.',
-              retryable: true,
-            });
-          }
+          setAnalyzeError({
+            message:
+              'Analysis timed out after 24 seconds. Please retry, shorten the brief, or continue manually.',
+            retryable: true,
+          });
           return;
         }
         setAnalyzeError({
@@ -690,7 +746,8 @@ export function WorkspaceProvider({ children }: { children: ReactNode }) {
           retryable: true,
         });
       } finally {
-        if (!playingCompletion) {
+        if (!isStale()) {
+          abortRef.current = null;
           clearAnalyzeTimers();
           setIsAnalyzing(false);
         }
@@ -698,6 +755,7 @@ export function WorkspaceProvider({ children }: { children: ReactNode }) {
     },
     [
       activeProject.id,
+      cancelRetryQuestions,
       clearAnalyzeTimers,
       pathname,
       router,
@@ -705,18 +763,21 @@ export function WorkspaceProvider({ children }: { children: ReactNode }) {
       state.maskUrls,
       state.piiEnabled,
       state.projectTypeOverride,
+      triggerPetHop,
     ],
   );
 
   const handleCancelAnalyze = useCallback(() => {
-    userCancelledRef.current = true;
+    analyzeRunIdRef.current += 1;
     clearAnalyzeTimers();
     abortRef.current?.abort();
+    abortRef.current = null;
     setIsAnalyzing(false);
   }, [clearAnalyzeTimers]);
 
   const createNewProject = useCallback(() => {
     handleCancelAnalyze();
+    cancelRetryQuestions();
     setAnalyzeError(null);
     setRetryError(null);
     setLastSubmittedText('');
@@ -724,11 +785,12 @@ export function WorkspaceProvider({ children }: { children: ReactNode }) {
     if (pathname !== '/workspace') {
       router.push('/workspace');
     }
-  }, [handleCancelAnalyze, pathname, router]);
+  }, [cancelRetryQuestions, handleCancelAnalyze, pathname, router]);
 
   const selectProject = useCallback(
     (projectId: string) => {
       handleCancelAnalyze();
+      cancelRetryQuestions();
       setAnalyzeError(null);
       setRetryError(null);
       setLastSubmittedText('');
@@ -737,7 +799,7 @@ export function WorkspaceProvider({ children }: { children: ReactNode }) {
         router.push('/workspace');
       }
     },
-    [handleCancelAnalyze, pathname, router],
+    [cancelRetryQuestions, handleCancelAnalyze, pathname, router],
   );
 
   const renameProject = useCallback((projectId: string, title: string) => {
@@ -751,13 +813,14 @@ export function WorkspaceProvider({ children }: { children: ReactNode }) {
     (projectId: string) => {
       if (projectId === activeProject.id) {
         handleCancelAnalyze();
+        cancelRetryQuestions();
         setAnalyzeError(null);
         setRetryError(null);
         setLastSubmittedText('');
       }
       dispatchProjects({ type: 'DELETE_PROJECT', payload: { projectId } });
     },
-    [activeProject.id, handleCancelAnalyze],
+    [activeProject.id, cancelRetryQuestions, handleCancelAnalyze],
   );
 
   const handleSelectSample = useCallback(
@@ -766,6 +829,7 @@ export function WorkspaceProvider({ children }: { children: ReactNode }) {
       if (!sample) return;
 
       handleCancelAnalyze();
+      cancelRetryQuestions();
       setAnalyzeError(null);
       setRetryError(null);
 
@@ -812,47 +876,42 @@ export function WorkspaceProvider({ children }: { children: ReactNode }) {
         router.push('/workspace');
       }
     },
-    [activeProject, handleCancelAnalyze, pathname, router, state.analysis],
+    [
+      activeProject,
+      cancelRetryQuestions,
+      handleCancelAnalyze,
+      pathname,
+      router,
+      state.analysis,
+    ],
   );
 
   const handleBackToLanding = useCallback(() => {
-    retryAbortRef.current?.abort();
-    if (retryTimerRef.current) {
-      clearTimeout(retryTimerRef.current);
-      retryTimerRef.current = null;
-    }
+    handleCancelAnalyze();
+    cancelRetryQuestions();
     setExportOpen(false);
     setAnalyzeError(null);
     setRetryError(null);
-    setIsRetryingQuestions(false);
     router.push('/');
-  }, [router]);
+  }, [cancelRetryQuestions, handleCancelAnalyze, router]);
 
   const handleClearSession = useCallback(() => {
     handleCancelAnalyze();
-    retryAbortRef.current?.abort();
-    if (retryTimerRef.current) {
-      clearTimeout(retryTimerRef.current);
-      retryTimerRef.current = null;
-    }
+    cancelRetryQuestions();
     setExportOpen(false);
     setAnalyzeError(null);
     setRetryError(null);
     setLastSubmittedText('');
     setActiveMaskedCount(0);
-    setIsRetryingQuestions(false);
     clearProjectsState();
     dispatchProjects({ type: 'CLEAR_ALL' });
-  }, [handleCancelAnalyze]);
+    triggerPetHop();
+  }, [cancelRetryQuestions, handleCancelAnalyze, triggerPetHop]);
 
   const handleRetryQuestions = useCallback(async () => {
-    if (!state.analysis || isRetryingQuestions) return;
+    if (!state.analysis || retryAbortRef.current) return;
     const targetProjectId = activeProject.id;
-
-    retryAbortRef.current?.abort();
-    if (retryTimerRef.current) {
-      clearTimeout(retryTimerRef.current);
-    }
+    const requestId = ++retryRequestIdRef.current;
 
     const controller = new AbortController();
     retryAbortRef.current = controller;
@@ -883,6 +942,7 @@ export function WorkspaceProvider({ children }: { children: ReactNode }) {
       });
 
       const rawJson: unknown = await response.json().catch(() => null);
+      if (requestId !== retryRequestIdRef.current) return;
       if (!response.ok) {
         const parsedError = ApiErrorSchema.safeParse(rawJson);
         setRetryError(
@@ -934,22 +994,25 @@ export function WorkspaceProvider({ children }: { children: ReactNode }) {
         },
       });
     } catch (err) {
+      if (requestId !== retryRequestIdRef.current) return;
       if (err instanceof Error && err.name === 'AbortError') {
         setRetryError('Questions retry timed out. Please try again.');
       } else {
         setRetryError('Network error while retrying questions.');
       }
     } finally {
-      if (retryTimerRef.current) {
-        clearTimeout(retryTimerRef.current);
-        retryTimerRef.current = null;
+      if (requestId === retryRequestIdRef.current) {
+        if (retryTimerRef.current) {
+          clearTimeout(retryTimerRef.current);
+          retryTimerRef.current = null;
+        }
+        retryAbortRef.current = null;
+        setIsRetryingQuestions(false);
       }
-      setIsRetryingQuestions(false);
     }
   }, [
     activeProject.id,
     effectiveProjectType,
-    isRetryingQuestions,
     state.analysis,
     state.maskNames,
     state.maskUrls,
@@ -1056,39 +1119,76 @@ export function WorkspaceProvider({ children }: { children: ReactNode }) {
     ],
   );
 
+  const petSignals = useMemo<PetExternalSignals>(() => {
+    // Only reflect active project state inside /workspace so a "not a brief"
+    // or error project never leaks its mood onto /, /privacy, or /404.
+    if (!isWorkspaceRoute) {
+      return {
+        isOverCap: false,
+        hasError: false,
+        isAnalyzing: false,
+        loaderStage: null,
+        isProjectRequest: null,
+        conflictCount: 0,
+        unverifiedCount: 0,
+      };
+    }
+    return {
+      isOverCap: draftText.length > MAX_BRIEF_CHARS,
+      hasError: analyzeError !== null,
+      isAnalyzing,
+      loaderStage: isAnalyzing ? loaderState.stage : null,
+      isProjectRequest: state.analysis ? state.analysis.isProjectRequest : null,
+      conflictCount: state.analysis?.conflicts.length ?? 0,
+      unverifiedCount: state.verificationMeta?.unverifiedCount ?? 0,
+    };
+  }, [
+    isWorkspaceRoute,
+    draftText.length,
+    analyzeError,
+    isAnalyzing,
+    loaderState.stage,
+    state.analysis,
+    state.verificationMeta?.unverifiedCount,
+  ]);
+
   return (
     <WorkspaceContext.Provider value={contextValue}>
-      <div
-        className={`flex min-h-screen flex-col bg-void text-ink ${
-          pathname !== '/' && !isWorkspaceRoute ? 'pt-16' : ''
-        } ${
-          isWorkspaceScrollLocked
-            ? 'lg:h-dvh lg:min-h-0 lg:overflow-clip'
-            : ''
-        }`.trim()}
-      >
-        {!isWorkspaceRoute && (
-          <AppHeader
-            piiEnabled={state.piiEnabled}
-            onTogglePii={(enabled) =>
-              dispatch({ type: 'SET_PII_ENABLED', payload: { enabled } })
-            }
-            maskUrls={state.maskUrls}
-            onToggleMaskUrls={(enabled) =>
-              dispatch({ type: 'SET_MASK_URLS', payload: { enabled } })
-            }
-            onClearSession={hasAnySavedContent ? handleClearSession : undefined}
+      <PetProvider signals={petSignals} modalOpen={exportOpen}>
+        <PetHopBridge hopNonce={petHopNonce} />
+        <div
+          className={`flex min-h-screen flex-col bg-void text-ink ${
+            pathname !== '/' && !isWorkspaceRoute ? 'pt-16' : ''
+          } ${
+            isWorkspaceScrollLocked
+              ? 'lg:h-dvh lg:min-h-0 lg:overflow-clip'
+              : ''
+          }`.trim()}
+        >
+          {!isWorkspaceRoute && (
+            <AppHeader
+              piiEnabled={state.piiEnabled}
+              onTogglePii={(enabled) =>
+                dispatch({ type: 'SET_PII_ENABLED', payload: { enabled } })
+              }
+              maskUrls={state.maskUrls}
+              onToggleMaskUrls={(enabled) =>
+                dispatch({ type: 'SET_MASK_URLS', payload: { enabled } })
+              }
+              onClearSession={hasAnySavedContent ? handleClearSession : undefined}
+            />
+          )}
+
+          {children}
+
+          <BriefExportDrawer
+            open={exportOpen}
+            onClose={() => setExportOpen(false)}
+            exportData={exportData}
           />
-        )}
-
-        {children}
-
-        <BriefExportDrawer
-          open={exportOpen}
-          onClose={() => setExportOpen(false)}
-          exportData={exportData}
-        />
-      </div>
+        </div>
+        <PetOverlay />
+      </PetProvider>
     </WorkspaceContext.Provider>
   );
 }

@@ -1,0 +1,335 @@
+'use client';
+
+import {
+  clipRectToAncestors,
+  computeRotatedTopEdge,
+  isPerchElementCandidate,
+  parseCssAngleDeg,
+  type PetPerch,
+  type PetRect,
+} from '@/lib/pets';
+
+const LANDMARK_SELECTOR = '[data-pet-perch]';
+const FALLBACK_SELECTOR = 'button, a[href], [role="tablist"]';
+const MAX_PERCHES = 32;
+const ENTRANCE_ANIMATION_NAMES = new Set([
+  'heroPreviewEnter',
+  'heroRise',
+  'pageEnter',
+]);
+
+function getRunningEntranceAnimations(): Animation[] {
+  if (typeof document === 'undefined' || typeof document.getAnimations !== 'function') {
+    return [];
+  }
+  const active: Animation[] = [];
+  for (const anim of document.getAnimations()) {
+    const cssAnim = anim as CSSAnimation;
+    if (
+      typeof cssAnim.animationName === 'string' &&
+      ENTRANCE_ANIMATION_NAMES.has(cssAnim.animationName) &&
+      cssAnim.playState === 'running'
+    ) {
+      active.push(anim);
+    }
+  }
+  return active;
+}
+
+/**
+ * Returns any currently running page/hero entrance CSS animations so
+ * PetOverlay can wait for final settled coordinates before spawning.
+ */
+export function getActiveEntranceAnimations(): Animation[] {
+  return getRunningEntranceAnimations();
+}
+
+function hasRunningEntranceAncestor(el: HTMLElement): boolean {
+  let node: HTMLElement | null = el;
+  while (node && node !== document.body && node !== document.documentElement) {
+    if (typeof node.getAnimations === 'function') {
+      for (const anim of node.getAnimations({ subtree: false })) {
+        const cssAnim = anim as CSSAnimation;
+        if (
+          typeof cssAnim.animationName === 'string' &&
+          ENTRANCE_ANIMATION_NAMES.has(cssAnim.animationName) &&
+          cssAnim.playState === 'running'
+        ) {
+          return true;
+        }
+      }
+    }
+    node = node.parentElement;
+  }
+  return false;
+}
+
+function toPetRect(r: DOMRectReadOnly): PetRect {
+  return {
+    left: r.left,
+    top: r.top,
+    right: r.right,
+    bottom: r.bottom,
+  };
+}
+
+function getElementVisibility(el: HTMLElement, allowEntranceOpacity: boolean): boolean {
+  const anyEl = el as HTMLElement & {
+    checkVisibility?: (opts?: {
+      checkOpacity?: boolean;
+      checkVisibilityCSS?: boolean;
+    }) => boolean;
+  };
+  if (typeof anyEl.checkVisibility === 'function') {
+    try {
+      return anyEl.checkVisibility({
+        checkOpacity: !allowEntranceOpacity,
+        checkVisibilityCSS: true,
+      });
+    } catch {
+      // Fall through to computed style check.
+    }
+  }
+  const cs = getComputedStyle(el);
+  if (
+    cs.display === 'none' ||
+    cs.visibility === 'hidden' ||
+    cs.visibility === 'collapse' ||
+    (!allowEntranceOpacity && parseFloat(cs.opacity || '1') <= 0.01)
+  ) {
+    return false;
+  }
+  return true;
+}
+
+function isInsideOpenTopLayer(el: HTMLElement): boolean {
+  let node: HTMLElement | null = el;
+  while (node) {
+    if (node.tagName === 'DIALOG' && (node as HTMLDialogElement).open) {
+      return true;
+    }
+    if (node.hasAttribute('popover')) {
+      try {
+        if (node.matches(':popover-open')) return true;
+      } catch {
+        // Ignore older selector support gaps.
+      }
+    }
+    node = node.parentElement;
+  }
+  return false;
+}
+
+function getAncestorClipRects(el: HTMLElement): PetRect[] {
+  const clips: PetRect[] = [];
+  let node: HTMLElement | null = el.parentElement;
+  while (node && node !== document.body && node !== document.documentElement) {
+    const cs = getComputedStyle(node);
+    const clipsX = cs.overflowX !== 'visible';
+    const clipsY = cs.overflowY !== 'visible';
+    if (clipsX || clipsY) {
+      const r = node.getBoundingClientRect();
+      clips.push({
+        left: clipsX ? r.left : -Infinity,
+        top: clipsY ? r.top : -Infinity,
+        right: clipsX ? r.right : Infinity,
+        bottom: clipsY ? r.bottom : Infinity,
+      });
+    }
+    node = node.parentElement;
+  }
+  return clips;
+}
+
+function readTopCornerRadius(el: HTMLElement): number {
+  const cs = getComputedStyle(el);
+  const tl = parseFloat(cs.borderTopLeftRadius) || 0;
+  const tr = parseFloat(cs.borderTopRightRadius) || 0;
+  const avg = (tl + tr) / 2;
+  const maxR = Math.max(0, el.offsetHeight / 2);
+  return Math.min(Math.max(0, avg), maxR);
+}
+
+function isCandidateAllowed(el: HTMLElement, isExplicitLandmark: boolean): boolean {
+  const disabled =
+    (el as HTMLButtonElement).disabled === true ||
+    el.getAttribute('aria-disabled') === 'true';
+  // Explicit data-pet-perch landmarks (e.g. tilted 404 / NonProjectState cards)
+  // are often wrapped in decorative aria-hidden="true" containers.
+  const ariaHidden = isExplicitLandmark
+    ? false
+    : el.closest('[aria-hidden="true"]') !== null;
+  const inert = el.closest('[inert]') !== null;
+  const exiting = el.closest('[data-exiting="true"]') !== null;
+  const insideOpenTopLayer = isInsideOpenTopLayer(el);
+  // Explicit landmarks inside running entrance animations (e.g. heroPreviewEnter)
+  // temporarily start at opacity: 0 — allow them so we don't drop to the wrong perch.
+  const allowEntranceOpacity =
+    isExplicitLandmark && hasRunningEntranceAncestor(el);
+  const visible = getElementVisibility(el, allowEntranceOpacity);
+
+  return isPerchElementCandidate({
+    disabled,
+    ariaHidden,
+    inert,
+    exiting,
+    visible,
+    insideOpenTopLayer,
+  });
+}
+
+function pushPerchForElement(
+  el: HTMLElement,
+  kind: string,
+  index: number,
+  vw: number,
+  vh: number,
+  out: PetPerch[],
+  isExplicitLandmark: boolean,
+): void {
+  if (out.length >= MAX_PERCHES) return;
+  if (!isCandidateAllowed(el, isExplicitLandmark)) return;
+
+  const viewportClip: PetRect = { left: 0, top: 0, right: vw, bottom: vh };
+  const clips = [viewportClip, ...getAncestorClipRects(el)];
+  const rawRect = el.getBoundingClientRect();
+
+  if (rawRect.width < 12 || rawRect.height < 1) return;
+
+  // Tilted cards (-1.4deg -> 0deg on hover over 300ms): Tailwind v4 emits the
+  // standalone CSS `rotate` property (with `transform: none`), so check both.
+  if (kind === 'card-tilted') {
+    const cs = getComputedStyle(el);
+    const angleDeg = parseCssAngleDeg(cs.rotate, cs.transform);
+    const cx = rawRect.left + rawRect.width / 2;
+    const cy = rawRect.top + rawRect.height / 2;
+    const width = el.offsetWidth || rawRect.width;
+    const height = el.offsetHeight || rawRect.height;
+    const radius = readTopCornerRadius(el);
+    const edge = computeRotatedTopEdge({
+      cx,
+      cy,
+      width,
+      height,
+      angleDeg,
+      radius,
+    });
+    if (edge.x2 < 0 || edge.x1 > vw || Math.max(edge.y1, edge.y2) < 20 || Math.min(edge.y1, edge.y2) > vh - 12) {
+      return;
+    }
+    out.push({
+      id: `perch-${kind}-${index}`,
+      x1: edge.x1,
+      y1: edge.y1,
+      x2: edge.x2,
+      y2: edge.y2,
+      tiltDeg: edge.tiltDeg,
+      radius: edge.radius,
+      kind,
+      label: kind,
+    });
+    return;
+  }
+
+  const clipped = clipRectToAncestors(toPetRect(rawRect), clips);
+  if (!clipped) return;
+
+  // Bottom rim landmark (e.g., #brief-paste-input) avoids covering line 1 of text.
+  if (kind === 'rim-bottom') {
+    const y = clipped.bottom;
+    if (y < 24 || y > vh - 12 || clipped.right - clipped.left < 32) return;
+    out.push({
+      id: `perch-${kind}-${index}`,
+      x1: clipped.left,
+      y1: y,
+      x2: clipped.right,
+      y2: y,
+      tiltDeg: 0,
+      radius: 0,
+      kind,
+      label: 'bottom rim',
+    });
+    return;
+  }
+
+  const y = clipped.top;
+  // Require headroom above the surface so the pet doesn't sit off the top edge.
+  if (y < 24 || y > vh - 12) return;
+  if (clipped.right - clipped.left < 24) return;
+
+  const isHorizontalClipped =
+    clipped.left > rawRect.left + 1 || clipped.right < rawRect.right - 1;
+  const radius = isHorizontalClipped ? 0 : readTopCornerRadius(el);
+
+  out.push({
+    id: `perch-${kind}-${index}`,
+    x1: clipped.left,
+    y1: y,
+    x2: clipped.right,
+    y2: y,
+    tiltDeg: 0,
+    radius,
+    kind,
+    label: kind,
+  });
+}
+
+/**
+ * Collects live visible perch edges from the DOM (call on route change, resize,
+ * debounced capture scroll, or idle sync — never inside requestAnimationFrame).
+ */
+export function collectPerches(): { perches: PetPerch[]; hasTiltedCard: boolean } {
+  if (typeof document === 'undefined' || typeof window === 'undefined') {
+    return { perches: [], hasTiltedCard: false };
+  }
+
+  const vw = window.innerWidth;
+  const vh = window.innerHeight;
+  const perches: PetPerch[] = [];
+  const seen = new Set<HTMLElement>();
+  let hasTiltedCard = false;
+
+  const landmarks = document.querySelectorAll<HTMLElement>(LANDMARK_SELECTOR);
+  landmarks.forEach((el, idx) => {
+    seen.add(el);
+    const kind = el.getAttribute('data-pet-perch') ?? 'landmark';
+    if (kind === 'card-tilted') hasTiltedCard = true;
+    pushPerchForElement(el, kind, idx, vw, vh, perches, true);
+  });
+
+  // Auto-scan fallback when sparse (keeps / and /privacy rich without clutter).
+  if (perches.length < 10) {
+    const fallback = document.querySelectorAll<HTMLElement>(FALLBACK_SELECTOR);
+    let fbIdx = 0;
+    fallback.forEach((el) => {
+      if (perches.length >= MAX_PERCHES || seen.has(el)) return;
+      // Skip items inside borderless blur-fading site-header except explicit landmarks.
+      if (el.closest('.site-header')) return;
+      pushPerchForElement(el, 'auto', 1000 + fbIdx, vw, vh, perches, false);
+      fbIdx += 1;
+    });
+  }
+
+  // Seamlessly join the desktop sidebar bottom row (`bar-side`) with the main
+  // workspace bottom bar (`bar`) when collinear so pets never drop at the seam.
+  const barIdx = perches.findIndex((p) => p.kind === 'bar');
+  const sideIdx = perches.findIndex((p) => p.kind === 'bar-side');
+  if (barIdx !== -1 && sideIdx !== -1) {
+    const bar = perches[barIdx]!;
+    const side = perches[sideIdx]!;
+    const sameRow = Math.abs(bar.y1 - side.y1) <= 2;
+    const touching = Math.abs(side.x2 - bar.x1) <= 3 || Math.abs(bar.x2 - side.x1) <= 3;
+    if (sameRow && touching) {
+      perches[barIdx] = {
+        ...bar,
+        x1: Math.min(bar.x1, side.x1),
+        x2: Math.max(bar.x2, side.x2),
+        y1: Math.min(bar.y1, side.y1),
+        y2: Math.min(bar.y2, side.y2),
+      };
+      perches.splice(sideIdx, 1);
+    }
+  }
+
+  return { perches, hasTiltedCard };
+}

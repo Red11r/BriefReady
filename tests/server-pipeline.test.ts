@@ -11,6 +11,7 @@ import {
 import { LlmProviderError, type ServerEnv } from '@/lib/server/env';
 import type { AdaptionCallInput } from '@/lib/server/llm-adaption';
 import type { GroqPhaseAInput } from '@/lib/server/llm-groq';
+import { maskPii } from '@/lib/pii';
 import { PipelineError, runAnalyzePipeline, runQuestionsPipeline } from '@/lib/server/pipeline';
 import {
   buildPhaseAUserMessage,
@@ -102,7 +103,7 @@ function makePhaseBQuestions(
         rank: 1,
         prompt: 'What budget range is available?',
         whyItMatters: 'Determines storefront complexity.',
-        linkedGapIds: ['miss-budget', 'ghost-gap-id'],
+        linkedGapIds: ['miss-budget', 'miss-1', 'ghost-gap-id'],
         options: [
           {
             id: 'q-1-a',
@@ -431,6 +432,35 @@ describe('runAnalyzePipeline', () => {
     expect(callGeminiPhaseANoKey).not.toHaveBeenCalled();
     expect(callGroqPhaseANoKey).toHaveBeenCalledTimes(1);
     expect(callGroqPhaseBNoKey).toHaveBeenCalledTimes(1);
+  });
+
+  it('uses original brief length for overflow routing when PII placeholders expand the payload', async () => {
+    const rawText = `${'a@b.co '.repeat(1_100)}${'x'.repeat(299)}`;
+    const masked = maskPii(rawText);
+    expect(rawText.length).toBe(7_999);
+    expect(masked.maskedText.length).toBeGreaterThan(OVERFLOW_CHARS_DEFAULT);
+
+    const callGroqPhaseA = vi.fn(async () => makePhaseAExtraction());
+    const callGeminiPhaseA = vi.fn(async () => makePhaseAExtraction());
+    const callGeminiPhaseB = vi.fn(async () => makePhaseBQuestions());
+
+    await runAnalyzePipeline(
+      {
+        rawText: masked.maskedText,
+        projectType: null,
+        piiCount: masked.counts.total,
+        originalTextLength: rawText.length,
+      },
+      {
+        env: makeTestEnv(),
+        callGroqPhaseA,
+        callGeminiPhaseA,
+        callGeminiPhaseB,
+      },
+    );
+
+    expect(callGroqPhaseA).toHaveBeenCalledTimes(1);
+    expect(callGeminiPhaseA).not.toHaveBeenCalled();
   });
 
   it('returns partial success when all Phase B providers fail', async () => {
@@ -885,8 +915,8 @@ describe('runAnalyzePipeline', () => {
           { id: 'fld-1', key: 'platform', label: 'Platform', value: 'Web', origin: 'quote', spanIds: ['sp-dup'] },
         ],
         missingItems: [
-          { id: 'm-1', field: 'budget', label: 'Budget', reason: '   ', severity: 'blocker' },
-          { id: 'm-1', field: '', label: 'Dropped', reason: 'No field', severity: 'warning' },
+          { id: 'fld-1', field: 'budget', label: 'Budget', reason: '   ', severity: 'blocker' },
+          { id: 'fld-1', field: '', label: 'Dropped', reason: 'No field', severity: 'warning' },
         ],
         conflicts: [
           {
@@ -916,6 +946,7 @@ describe('runAnalyzePipeline', () => {
     expect(res.analysis.fields[0].value).toBeNull();
     expect(res.analysis.fields[0].origin).toBe('needs_review');
     expect(res.analysis.missingItems).toHaveLength(1);
+    expect(res.analysis.missingItems[0].id).toBe('fld-1-3');
     expect(res.analysis.missingItems[0].reason).toBe('Not specified in the brief.');
     expect(res.analysis.conflicts[0].rawClaims).toEqual([
       { claim: 'Razorpay checkout', spanId: null },
@@ -1028,7 +1059,52 @@ describe('runQuestionsPipeline', () => {
     conflicts: [],
   };
 
-  it('prefers Adaption, deduplicates question/option IDs, and falls back to Gemini/Groq', async () => {
+  it('generates questions for unresolved fields and checklist items without missing rows', async () => {
+    const request = {
+      ...baseRequest,
+      fields: [
+        {
+          id: 'field-gap',
+          key: 'goal' as const,
+          label: 'Goal',
+          value: null,
+          origin: 'needs_review' as const,
+          spanIds: [],
+        },
+      ],
+      checklist: [
+        {
+          id: 'check-gap',
+          label: 'Order tracking',
+          category: 'Core',
+          origin: 'ai_suggestion' as const,
+          spanIds: [],
+          status: 'tbc' as const,
+        },
+      ],
+      missingItems: [],
+    };
+    const questions = makePhaseBQuestions().questions.map((question) => ({
+      ...question,
+      linkedGapIds: ['field-gap', 'check-gap'],
+    }));
+    const callAdaptionPhaseB = vi.fn(async () => ({ questions }));
+
+    const response = await runQuestionsPipeline(request, {
+      env: makeTestEnv({ adaptionApiKey: 'adaption-key', geminiApiKey: null }),
+      callAdaptionPhaseB,
+    });
+
+    expect(callAdaptionPhaseB).toHaveBeenCalledOnce();
+    expect(response.phaseBStatus).toBe('ok');
+    expect(response.questions).toHaveLength(1);
+    expect(response.questions[0].linkedGapIds).toEqual([
+      'field-gap',
+      'check-gap',
+    ]);
+  });
+
+  it('prefers Adaption, deduplicates question/option IDs, and prevents gap ID collisions', async () => {
     const callAdaptionPhaseB = vi.fn(async () => ({
       questions: [
         {
@@ -1040,6 +1116,7 @@ describe('runQuestionsPipeline', () => {
           options: [
             { id: 'opt', label: 'A' as const, text: 'Yes', impact: 'Good' },
             { id: 'opt', label: 'B' as const, text: 'No', impact: 'Also ok' },
+            { id: 'opt-c', label: 'C' as const, text: 'Later', impact: 'Delay' },
           ],
         },
         {
@@ -1048,7 +1125,23 @@ describe('runQuestionsPipeline', () => {
           prompt: 'First?',
           whyItMatters: 'Matters',
           linkedGapIds: ['miss-1'],
-          options: [{ id: 'opt-1', label: 'A' as const, text: 'A', impact: 'I' }],
+          options: [
+            { id: 'opt-1', label: 'A' as const, text: 'A', impact: 'I' },
+            { id: 'opt-2', label: 'B' as const, text: 'B', impact: 'I' },
+            { id: 'opt-3', label: 'C' as const, text: 'C', impact: 'I' },
+          ],
+        },
+        {
+          id: 'miss-1',
+          rank: 3,
+          prompt: 'Third?',
+          whyItMatters: 'Matters',
+          linkedGapIds: ['miss-1'],
+          options: [
+            { id: 'opt-4', label: 'A' as const, text: 'A', impact: 'I' },
+            { id: 'opt-5', label: 'B' as const, text: 'B', impact: 'I' },
+            { id: 'opt-6', label: 'C' as const, text: 'C', impact: 'I' },
+          ],
         },
       ],
     }));
@@ -1058,9 +1151,103 @@ describe('runQuestionsPipeline', () => {
       callAdaptionPhaseB,
     });
     expect(res.phaseBStatus).toBe('ok');
-    expect(res.questions.map((q) => q.id)).toEqual(['q-dup-2', 'q-dup']);
-    expect(res.questions[1].options.map((o) => o.id)).toEqual(['opt', 'opt-2']);
+    expect(res.questions.map((q) => q.id)).toEqual([
+      'q-dup-2',
+      'q-dup',
+      'miss-1-2',
+    ]);
+    expect(res.questions[1].options.map((o) => o.id)).toEqual([
+      'opt',
+      'opt-2',
+      'opt-c',
+    ]);
     expect(res.questions[1].linkedGapIds).toEqual(['miss-1']);
+  });
+
+  it('rotates providers when all Phase B questions fail option or gap-link validation', async () => {
+    const callAdaptionPhaseB = vi.fn(async () => ({
+      questions: [
+        {
+          id: 'q-invalid-opts',
+          rank: 1,
+          prompt: 'Choose a budget?',
+          whyItMatters: 'Shapes scope.',
+          linkedGapIds: ['miss-1'],
+          options: [{ id: 'opt-a', label: 'A' as const, text: 'Lean', impact: 'Less scope' }],
+        },
+        {
+          id: 'q-duplicate-labels',
+          rank: 2,
+          prompt: 'Choose a timeline?',
+          whyItMatters: 'Shapes delivery.',
+          linkedGapIds: ['miss-1'],
+          options: [
+            { id: 'opt-1', label: 'A' as const, text: 'Short', impact: 'Less scope' },
+            { id: 'opt-2', label: 'A' as const, text: 'Medium', impact: 'Balanced' },
+            { id: 'opt-3', label: 'C' as const, text: 'Long', impact: 'More scope' },
+          ],
+        },
+        {
+          id: 'q-ghost-gap',
+          rank: 3,
+          prompt: 'Ghost gap?',
+          whyItMatters: 'No valid gap link.',
+          linkedGapIds: ['ghost-gap'],
+          options: [
+            { id: 'opt-x', label: 'A' as const, text: 'One', impact: 'Impact one' },
+            { id: 'opt-y', label: 'B' as const, text: 'Two', impact: 'Impact two' },
+            { id: 'opt-z', label: 'C' as const, text: 'Three', impact: 'Impact three' },
+          ],
+        },
+      ],
+    }));
+    const callGroqPhaseB = vi.fn(async () => makePhaseBQuestions());
+
+    const res = await runQuestionsPipeline(baseRequest, {
+      env: makeTestEnv({ adaptionApiKey: 'adaption-key', geminiApiKey: null }),
+      callAdaptionPhaseB,
+      callGroqPhaseB,
+    });
+
+    expect(callAdaptionPhaseB).toHaveBeenCalledOnce();
+    expect(callGroqPhaseB).toHaveBeenCalledOnce();
+    expect(res.phaseBStatus).toBe('ok');
+    expect(res.questions[0].options.map((option) => option.label)).toEqual([
+      'A',
+      'B',
+      'C',
+    ]);
+  });
+
+  it('keeps a valid partial set of 1–2 questions instead of dropping them', async () => {
+    const callAdaptionPhaseB = vi.fn(async () => ({
+      questions: [
+        {
+          id: 'q-valid',
+          rank: 1,
+          prompt: 'What is the target budget?',
+          whyItMatters: 'Determines scope.',
+          linkedGapIds: ['miss-1'],
+          options: [
+            { id: 'q-valid-a', label: 'A' as const, text: 'Lean', impact: 'Smaller MVP' },
+            { id: 'q-valid-b', label: 'B' as const, text: 'Mid', impact: 'Balanced' },
+            { id: 'q-valid-c', label: 'C' as const, text: 'Full', impact: 'More features' },
+          ],
+        },
+      ],
+    }));
+    const callGroqPhaseB = vi.fn(async () => makePhaseBQuestions());
+
+    const res = await runQuestionsPipeline(baseRequest, {
+      env: makeTestEnv({ adaptionApiKey: 'adaption-key', geminiApiKey: null }),
+      callAdaptionPhaseB,
+      callGroqPhaseB,
+    });
+
+    expect(callAdaptionPhaseB).toHaveBeenCalledOnce();
+    expect(callGroqPhaseB).not.toHaveBeenCalled();
+    expect(res.phaseBStatus).toBe('ok');
+    expect(res.questions).toHaveLength(1);
   });
 
   it('returns skipped when no API keys exist or no gaps exist', async () => {

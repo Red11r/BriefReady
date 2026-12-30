@@ -26,7 +26,7 @@ Client brief clarity workspace (Team Unstable — NSUT, Round 2). Canonical scop
 
 - Keep pure deterministic modules (`pii`, `verifier`, `scope-clash`, `readiness`, `graph`, `copy-templates`) free of React/LLM calls.
 - Keep LLM calls inside thin server Route Handlers (`src/app/api/*`); never expose API keys to client components; no LangChain.
-- Hard input cap: **15,000 chars** (UI + Zod) with per-IP rate limiting and 128 KB body guards on API routes.
+- Hard original-brief cap: **15,000 chars** (UI + Zod); allow only bounded PII-placeholder expansion on the analysis wire payload, with per-IP rate limiting and 128 KB body guards on API routes.
 - Never commit `.env*`; only blank `.env.example`.
 - `docs/` holds active concise docs only: [docs/plan.md](docs/plan.md) and [docs/tasks.md](docs/tasks.md). Stay strictly in Round 2 scope and update docs in place instead of appending walls of text.
 

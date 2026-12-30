@@ -197,6 +197,7 @@ export function WorkspaceRouteView() {
           <textarea
             ref={textareaRef}
             id="brief-paste-input"
+            data-pet-perch="rim-bottom"
             value={draftText}
             onChange={(e) => setDraftText(e.target.value)}
             onKeyDown={handleTextareaKeyDown}
@@ -214,7 +215,10 @@ export function WorkspaceRouteView() {
           ) : null}
 
           {/* Unified h-14 bottom bar mirroring the top ribbon & sidebar Settings row */}
-          <div className="flex min-h-14 shrink-0 flex-wrap items-center justify-between gap-3 border-t border-line bg-surface-muted/45 px-4 py-2 sm:px-6 lg:h-14 lg:flex-nowrap lg:py-0">
+          <div
+            data-pet-perch="bar"
+            className="flex min-h-14 shrink-0 flex-wrap items-center justify-between gap-3 border-t border-line bg-surface-muted/45 px-4 py-2 sm:px-6 lg:h-14 lg:flex-nowrap lg:py-0"
+          >
             <div className="flex min-w-0 flex-wrap items-center gap-x-5 gap-y-2">
               {charCount === 0 ? (
                 <>
@@ -369,7 +373,10 @@ export function WorkspaceRouteView() {
 
       <div className="flex min-h-0 min-w-0 flex-1 flex-col bg-void">
         {/* Permanent stationary h-14 top ribbon — border-b stays locked at exact y=56px across every project state */}
-        <header className="flex h-14 shrink-0 items-center justify-between gap-3 border-b border-line bg-surface-muted/45 px-4 sm:px-6">
+        <header
+          data-pet-perch="ribbon"
+          className="flex h-14 shrink-0 items-center justify-between gap-3 border-b border-line bg-surface-muted/45 px-4 sm:px-6"
+        >
           <div className="flex min-w-0 flex-1 items-center gap-2 sm:gap-2.5">
             <button
               type="button"

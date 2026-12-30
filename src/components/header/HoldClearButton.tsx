@@ -16,6 +16,7 @@ const CLEARED_FEEDBACK_MS = 2000;
 export interface HoldClearButtonProps {
   disabled?: boolean;
   onConfirm: () => void;
+  onHoldChange?: (holding: boolean) => void;
 }
 
 type ButtonPhase = 'active' | 'cleared' | 'empty';
@@ -23,6 +24,7 @@ type ButtonPhase = 'active' | 'cleared' | 'empty';
 export function HoldClearButton({
   disabled = false,
   onConfirm,
+  onHoldChange,
 }: HoldClearButtonProps) {
   const [holding, setHolding] = useState(false);
   const [justCleared, setJustCleared] = useState(false);
@@ -39,14 +41,23 @@ export function HoldClearButton({
       : 'active';
   const isInteractive = phase === 'active';
 
+  const onHoldChangeRef = useRef(onHoldChange);
+  useEffect(() => {
+    onHoldChangeRef.current = onHoldChange;
+  }, [onHoldChange]);
+
   const cancelHold = useCallback(() => {
     if (timerRef.current) {
       clearTimeout(timerRef.current);
       timerRef.current = null;
     }
     activePointerIdRef.current = null;
+    const wasHolding = isHoldingRef.current;
     isHoldingRef.current = false;
     setHolding(false);
+    if (wasHolding) {
+      onHoldChangeRef.current?.(false);
+    }
   }, []);
 
   const startHold = useCallback(() => {
@@ -57,11 +68,13 @@ export function HoldClearButton({
     }
     isHoldingRef.current = true;
     setHolding(true);
+    onHoldChangeRef.current?.(true);
     timerRef.current = setTimeout(() => {
       timerRef.current = null;
       activePointerIdRef.current = null;
       isHoldingRef.current = false;
       setHolding(false);
+      onHoldChangeRef.current?.(false);
       setJustCleared(true);
       onConfirm();
 
@@ -77,6 +90,10 @@ export function HoldClearButton({
     return () => {
       if (timerRef.current) clearTimeout(timerRef.current);
       if (clearedTimerRef.current) clearTimeout(clearedTimerRef.current);
+      if (isHoldingRef.current) {
+        isHoldingRef.current = false;
+        onHoldChangeRef.current?.(false);
+      }
     };
   }, []);
 

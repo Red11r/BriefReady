@@ -58,6 +58,28 @@ function hasNonEmptyValue(value: string | null): value is string {
   return value !== null && value.trim().length > 0;
 }
 
+export function hasUnresolvedGaps(analysis: {
+  readonly fields: readonly BriefAnalysis['fields'][number][];
+  readonly checklist: readonly BriefAnalysis['checklist'][number][];
+  readonly missingItems: readonly BriefAnalysis['missingItems'][number][];
+  readonly ambiguousItems: readonly BriefAnalysis['ambiguousItems'][number][];
+  readonly conflicts: readonly BriefAnalysis['conflicts'][number][];
+}): boolean {
+  return (
+    analysis.missingItems.length > 0 ||
+    analysis.ambiguousItems.length > 0 ||
+    analysis.conflicts.length > 0 ||
+    analysis.fields.some(
+      (field) =>
+        !isConfirmedOrigin(field.origin) || !hasNonEmptyValue(field.value),
+    ) ||
+    analysis.checklist.some(
+      (item) =>
+        !isConfirmedOrigin(item.origin) || item.status !== 'confirmed',
+    )
+  );
+}
+
 /**
  * Compute deterministic Readiness % and breakdown from a `BriefAnalysis`.
  */

@@ -11,6 +11,7 @@ import {
   toStrictJsonSchema,
 } from '@/lib/contracts';
 import { SAMPLES } from '@/lib/samples';
+import { maskPii } from '@/lib/pii';
 
 const FORBIDDEN_TYPES = new Set(['date', 'map', 'set']);
 
@@ -186,6 +187,22 @@ describe('AnalyzeRequestSchema', () => {
         piiCount: 1.5,
       }).success,
     ).toBe(false);
+  });
+
+  it('accepts a capped original brief when reversible PII placeholders expand its wire text', () => {
+    const originalText = 'a@b.co '.repeat(2_100);
+    const masked = maskPii(originalText);
+    expect(originalText.length).toBeLessThanOrEqual(MAX_BRIEF_CHARS);
+    expect(masked.maskedText.length).toBeGreaterThan(MAX_BRIEF_CHARS);
+
+    expect(
+      AnalyzeRequestSchema.safeParse({
+        rawText: masked.maskedText,
+        projectType: null,
+        piiCount: masked.counts.total,
+        originalTextLength: originalText.length,
+      }).success,
+    ).toBe(true);
   });
 });
 

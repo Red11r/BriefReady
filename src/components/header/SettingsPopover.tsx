@@ -6,10 +6,12 @@ import {
   Sun,
 } from '@phosphor-icons/react';
 import Link from 'next/link';
-import { useCallback, useEffect, useState, type RefObject } from 'react';
+import { useCallback, useEffect, useId, useState, type RefObject } from 'react';
 import { HoldClearButton } from '@/components/header/HoldClearButton';
 import { InfoTip } from '@/components/header/InfoTip';
 import { ToggleSwitch } from '@/components/header/ToggleSwitch';
+import { useOptionalPet } from '@/components/pets/PetContext';
+import { PetPicker } from '@/components/pets/PetPicker';
 
 export type StoredScheme = 'light' | 'dark' | null;
 
@@ -63,8 +65,13 @@ export function SettingsPopover({
   onOpenChange,
   placement = 'header',
 }: SettingsPopoverProps) {
+  const baseId = useId().replace(/:/g, '');
+  const themeToggleId = `${baseId}-theme`;
+  const piiToggleId = `${baseId}-pii`;
+  const linksToggleId = `${baseId}-links`;
   const [storedScheme, setStoredScheme] = useState<StoredScheme>(null);
   const [systemScheme, setSystemScheme] = useState<'light' | 'dark'>('dark');
+  const petCtx = useOptionalPet();
 
   useEffect(() => {
     const syncScheme = () => {
@@ -159,14 +166,14 @@ export function SettingsPopover({
         <section aria-label="Appearance" className="px-4 py-3.5">
           <div className="flex items-center justify-between gap-4">
             <label
-              htmlFor="settings-theme-toggle"
+              htmlFor={themeToggleId}
               className="text-trim cursor-pointer text-sm font-medium text-ink"
             >
               {isDark ? 'Dark mode' : 'Light mode'}
             </label>
 
             <ToggleSwitch
-              id="settings-theme-toggle"
+              id={themeToggleId}
               checked={isDark}
               label={isDark ? 'Switch to light mode' : 'Switch to dark mode'}
               checkedIcon={<Moon size={12} weight="fill" />}
@@ -182,7 +189,7 @@ export function SettingsPopover({
           <div className="flex items-center justify-between gap-4">
             <div className="flex min-w-0 items-center gap-1.5">
               <label
-                htmlFor="settings-pii-toggle"
+                htmlFor={piiToggleId}
                 className="text-trim cursor-pointer text-sm font-medium text-ink"
               >
                 PII masking
@@ -194,7 +201,7 @@ export function SettingsPopover({
             </div>
 
             <ToggleSwitch
-              id="settings-pii-toggle"
+              id={piiToggleId}
               checked={piiEnabled}
               label="Toggle PII masking"
               onChange={onTogglePii}
@@ -204,7 +211,7 @@ export function SettingsPopover({
           <div className="flex items-center justify-between gap-4">
             <div className="flex min-w-0 items-center gap-1.5">
               <label
-                htmlFor="settings-links-toggle"
+                htmlFor={linksToggleId}
                 className={`text-trim text-sm font-medium ${
                   piiEnabled
                     ? 'cursor-pointer text-ink'
@@ -220,13 +227,18 @@ export function SettingsPopover({
             </div>
 
             <ToggleSwitch
-              id="settings-links-toggle"
+              id={linksToggleId}
               checked={piiEnabled && maskUrls}
               disabled={!piiEnabled}
               label="Toggle link masking"
               onChange={onToggleMaskUrls}
             />
           </div>
+        </section>
+
+        {/* Companion */}
+        <section aria-label="Companion" className="px-4 py-3.5">
+          <PetPicker />
         </section>
 
         {/* Reference */}
@@ -250,6 +262,7 @@ export function SettingsPopover({
         <section aria-label="Session" className="p-2">
           <HoldClearButton
             disabled={!onClearSession}
+            onHoldChange={petCtx?.setHoldingClear}
             onConfirm={() => {
               onClearSession?.();
             }}

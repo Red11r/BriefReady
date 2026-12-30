@@ -37,6 +37,7 @@ export function AppHeader({
       <div className="flex h-16 w-full items-center justify-between gap-4 px-5 sm:px-7">
         <Link
           href="/"
+          data-pet-perch="cta"
           className="inline-flex shrink-0 items-center gap-2 rounded-full py-1 transition-transform duration-150 ease-[var(--ease-out)] active:scale-[0.98] focus-visible:outline-2 focus-visible:outline-offset-4 focus-visible:outline-ink"
         >
           <img
@@ -57,6 +58,7 @@ export function AppHeader({
             aria-expanded={settingsOpen}
             aria-controls={popoverId}
             popoverTarget={popoverId}
+            data-pet-perch="cta"
             className="inline-flex h-8 shrink-0 items-center gap-1.5 whitespace-nowrap rounded-full border border-line bg-surface/85 pl-[7px] pr-[9px] text-[13px] font-medium text-ink transition-[background-color,border-color,transform] duration-150 ease-[var(--ease-out)] hover:border-line-strong hover:bg-surface active:scale-[0.97] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ink"
           >
             <GearSix

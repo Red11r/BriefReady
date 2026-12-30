@@ -261,6 +261,13 @@ describe('serializeBriefExport', () => {
             spanId: 'sp-unv',
             origin: 'needs_review',
           },
+          {
+            id: 'amb-quote',
+            term: 'classic',
+            reason: 'Needs clarification',
+            spanId: null,
+            origin: 'quote',
+          },
         ],
         missingItems: [],
         fields: [
@@ -316,7 +323,7 @@ describe('serializeBriefExport', () => {
     expect(exported.conflicts[0].rawClaims[0].spanId).toBeNull();
     expect(exported.confirmedFieldIds).toEqual([]);
     expect(exported.unresolvedItemIds).toEqual(
-      expect.arrayContaining(['f-q', 'c-q', 'amb-unv']),
+      expect.arrayContaining(['f-q', 'c-q', 'amb-unv', 'amb-quote', 'cf-1']),
     );
   });
 });

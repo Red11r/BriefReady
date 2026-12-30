@@ -13,7 +13,7 @@
 | Three R3 improvements | 15 | R2 baseline now → substantial R3 engine upgrades |
 | Usability | 10 | One-click samples, <30s smoke loop, color+icon+label badges, responsive tabs |
 
-- **Shipped Must-Haves:** Dedicated landing + 4 sample chips (`hinglish-whatsapp`, `contradictory-email`, `one-liner`, `rich-brief`); 3-pane workspace (Source highlights + Missing/TBC tray · Editable Brief + Readiness % + Scope-Clash · Blocker A/B/C Q&A + WA/Email copy); project type override; client PII masking (default ON, URL opt-in, reversible toggle); `user_override` vs `quote`/`ai_suggestion`/`needs_review` badges; synchronized highlight + auto-scroll; flat valid `brief.json` drawer; `sessionStorage` + **Clear session**; 15k-char cap; `Demo fallback` cache & retryable errors.
+- **Shipped Must-Haves:** Dedicated landing + 4 sample chips (`hinglish-whatsapp`, `contradictory-email`, `one-liner`, `rich-brief`); 3-pane workspace (Source highlights + Missing/TBC tray · Editable Brief + Readiness % + Scope-Clash · Blocker A/B/C Q&A + WA/Email copy); project type override; client PII masking (default ON, URL opt-in, reversible toggle); `user_override` vs `quote`/`ai_suggestion`/`needs_review` badges; synchronized highlight + auto-scroll; flat valid `brief.json` drawer; `sessionStorage` + **Clear session**; 15k-char original-brief cap with bounded masked-placeholder expansion; `Demo fallback` cache & retryable errors.
 - **Lean (optional):** Single raw reply-paste matcher (`<3h`, never auto-confirms); desktop active-item SVG Bezier connectors (`<2h`).
 - **Deferred → R3:** `@xyflow/react@13.1.0` DAG, multi-turn diff/approval UI, semantic clash + 25-brief eval, Markdown/GitHub exports, auth/DB, share URLs.
 

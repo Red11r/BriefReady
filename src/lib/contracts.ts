@@ -8,7 +8,14 @@
  * on every object node via `toStrictJsonSchema()`.
  */
 import { z } from 'zod';
-import { MAX_BRIEF_CHARS, ORIGINS, PROJECT_TYPES } from './constants';
+import {
+  MAX_BRIEF_CHARS,
+  MAX_MASKED_BRIEF_CHARS,
+  MAX_PII_COUNT,
+  MAX_PII_PLACEHOLDER_EXPANSION,
+  ORIGINS,
+  PROJECT_TYPES,
+} from './constants';
 
 // ---------------------------------------------------------------------------
 // Core Enums
@@ -274,11 +281,73 @@ export type PhaseBQuestions = z.infer<typeof PhaseBQuestionsSchema>;
 // API Request / Response / Export / Sample Fixture Schemas
 // ---------------------------------------------------------------------------
 
-export const AnalyzeRequestSchema = z.object({
-  rawText: z.string().max(MAX_BRIEF_CHARS).trim().min(1),
-  projectType: ProjectTypeSchema.nullable(),
-  piiCount: z.number().int().nonnegative(),
-});
+export const AnalyzeRequestSchema = z
+  .object({
+    rawText: z.string().max(MAX_MASKED_BRIEF_CHARS),
+    projectType: ProjectTypeSchema.nullable(),
+    piiCount: z.number().int().nonnegative().max(MAX_PII_COUNT),
+    originalTextLength: z
+      .number()
+      .int()
+      .positive()
+      .max(MAX_BRIEF_CHARS)
+      .optional(),
+  })
+  .superRefine((request, ctx) => {
+    const sourceLength = request.originalTextLength ?? request.rawText.length;
+    if (request.rawText.trim().length === 0) {
+      ctx.addIssue({
+        code: 'custom',
+        path: ['rawText'],
+        message: 'Brief text must not be empty.',
+      });
+    }
+    if (
+      request.originalTextLength === undefined &&
+      request.rawText.length > MAX_BRIEF_CHARS
+    ) {
+      ctx.addIssue({
+        code: 'custom',
+        path: ['originalTextLength'],
+        message: 'Original brief length is required for expanded masked text.',
+      });
+    }
+    if (request.piiCount > Math.floor(sourceLength / 5)) {
+      ctx.addIssue({
+        code: 'custom',
+        path: ['piiCount'],
+        message: 'PII count is inconsistent with the original brief length.',
+      });
+    }
+    if (
+      request.rawText.length >
+      sourceLength + request.piiCount * MAX_PII_PLACEHOLDER_EXPANSION
+    ) {
+      ctx.addIssue({
+        code: 'custom',
+        path: ['rawText'],
+        message: 'Masked text exceeds the allowed placeholder expansion.',
+      });
+    }
+    if (request.rawText.length > MAX_BRIEF_CHARS) {
+      const placeholderCount =
+        request.rawText.match(/\[(?:EMAIL|PHONE|URL|NAME)_\d+\]/g)?.length ?? 0;
+      if (
+        request.originalTextLength === undefined ||
+        placeholderCount < request.piiCount
+      ) {
+        ctx.addIssue({
+          code: 'custom',
+          path: ['rawText'],
+          message: 'Expanded text must contain the reported PII placeholders.',
+        });
+      }
+    }
+  })
+  .transform((request) => ({
+    ...request,
+    rawText: request.rawText.trim(),
+  }));
 export type AnalyzeRequest = z.infer<typeof AnalyzeRequestSchema>;
 
 export const VerificationMetaSchema = z.object({

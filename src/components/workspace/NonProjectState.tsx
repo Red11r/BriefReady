@@ -68,7 +68,10 @@ export function NonProjectState({ onBackToEditor }: NonProjectStateProps) {
           <div className="absolute inset-x-3 bottom-2 top-5 rotate-[2.2deg] rounded-2xl border border-line/65 bg-surface-muted/40 transition-transform duration-300 ease-[var(--ease-out)] group-hover/card:rotate-[0.6deg] motion-reduce:transition-none" />
 
           {/* Main slightly tilted receipt card */}
-          <div className="relative -rotate-[1.4deg] overflow-hidden rounded-2xl border border-line-strong/85 bg-surface-muted/95 shadow-2xl transition-transform duration-300 ease-[var(--ease-out)] group-hover/card:rotate-0 motion-reduce:transition-none">
+          <div
+            data-pet-perch="card-tilted"
+            className="relative -rotate-[1.4deg] overflow-hidden rounded-2xl border border-line-strong/85 bg-surface-muted/95 shadow-2xl transition-transform duration-300 ease-[var(--ease-out)] group-hover/card:rotate-0 motion-reduce:transition-none"
+          >
             {/* Playful top inspection scene */}
             <div className="relative flex flex-col items-center justify-center border-b border-dashed border-line-strong/75 bg-void/45 px-5 py-7">
               {/* Minimalist squinting paper + magnifying glass doodle */}

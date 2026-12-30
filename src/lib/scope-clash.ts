@@ -91,7 +91,8 @@ const INSTALLMENT_PREFIX_PATTERN =
 const INSTALLMENT_SUFFIX_PATTERN =
   /^\s*(?:deposit|advance|milestone|down\s+payment|installment|booking)\b/i;
 
-const NEGATION_PREFIX_PATTERN = /(?:^|[\s,;(])(?:no|not|without|skip|exclude|excluding|never)(?:\s+a|\s+an|\s+the)?\s+$/i;
+const NEGATION_PREFIX_PATTERN =
+  /(?:^|[\s,;(])(?:no|not|without|skip|exclude|excluding|never)(?:\s+(?:a|an|the|launching|going|live|due|shipping|delivering|building|adding|including|needing|targeting|planning|swiggy|zomato|uber|airbnb|food|gps|mobile|native)){0,2}\s+$/i;
 
 function normalizeForCompare(text: string): string {
   return text
@@ -203,11 +204,11 @@ function isInstallmentBudget(text: string, budget: ParsedBudget): boolean {
 }
 
 function findHighScopeClaim(text: string): TextMatch | null {
-  const direct = findFirstMatch(text, HIGH_SCOPE_PATTERNS);
+  const direct = findFirstMatch(text, HIGH_SCOPE_PATTERNS, true);
   if (direct) return direct;
 
   // Composite high-scope check: admin panel + (payment OR both iOS & Android)
-  const adminMatch = /\badmin\s+panel\b/i.exec(text);
+  const adminMatch = findFirstMatch(text, [/\badmin\s+panel\b/gi], true);
   if (adminMatch) {
     const hasPayment = hasNonNegatedMatch(
       text,
@@ -217,11 +218,7 @@ function findHighScopeClaim(text: string): TextMatch | null {
       hasNonNegatedMatch(text, /\bios\b/gi) &&
       hasNonNegatedMatch(text, /\bandroid\b/gi);
     if (hasPayment || hasBothMobile) {
-      return {
-        raw: adminMatch[0].trim(),
-        start: adminMatch.index,
-        end: adminMatch.index + adminMatch[0].length,
-      };
+      return adminMatch;
     }
   }
 
@@ -436,7 +433,7 @@ export function detectScopeClashes(input: ScopeClashInput): ScopeClashResult {
 
   // Rule 2: Tight timeline vs high-complexity scope
   if (highScope) {
-    const tightTimeline = findFirstMatch(corpus, TIGHT_TIMELINE_PATTERNS);
+    const tightTimeline = findFirstMatch(corpus, TIGHT_TIMELINE_PATTERNS, true);
     if (tightTimeline) {
       addIfUnique(
         makeConflict(

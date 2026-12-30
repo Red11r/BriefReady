@@ -14,6 +14,7 @@ Open Round 2 items only. Completed Phase 0–4 build tasks are pruned; canonical
   - [ ] Review and refine sidebar project **rename**, **deletion**, and **add project** flows.
   - [ ] Work on the **workspace top bar** layout, states, and polish.
   - [ ] Work on the **result page** layout, hierarchy, and polish.
+- [x] **Interactive pixel pets** *(implemented & verified at 1280px/390px light+dark; default `Mochi`, explicit `'off'` persisted in `briefready.pet`, route-scoped moods, `-1.4°→0°` tilted card tracking, continuous bottom bar + sidebar perches, instant scroll detach/glide, arrival hop)*
 - [ ] **Manual browser & edge-case QA**
   - [x] Walk through P0 scenarios #1–#6 and #8–#10 locally in headless Chromium (including Network PII check on both `/api/analyze` and `/api/questions`) and pass `npm run check`.
   - [ ] Incognito cold-start smoke test on the live Vercel deployment, then re-run `npm run check`.

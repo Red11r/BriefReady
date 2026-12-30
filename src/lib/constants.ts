@@ -4,6 +4,10 @@
 
 // Input & LLM routing caps
 export const MAX_BRIEF_CHARS = 15_000;
+export const MAX_PII_COUNT = Math.floor(MAX_BRIEF_CHARS / 5);
+export const MAX_PII_PLACEHOLDER_EXPANSION = 10;
+export const MAX_MASKED_BRIEF_CHARS =
+  MAX_BRIEF_CHARS + MAX_PII_COUNT * MAX_PII_PLACEHOLDER_EXPANSION;
 export const OVERFLOW_CHARS_DEFAULT = 8_000;
 
 // Timeout & latency budget (ms) — server worst case <= 21s inside 24s client abort

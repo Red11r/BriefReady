@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import type { BriefAnalysis } from '@/lib/contracts';
-import { computeReadiness } from '@/lib/readiness';
+import { computeReadiness, hasUnresolvedGaps } from '@/lib/readiness';
 import { getSampleById } from '@/lib/samples';
 import {
   clearSessionState,
@@ -17,6 +17,46 @@ function mustGetSample(id: string) {
   }
   return sample;
 }
+
+describe('hasUnresolvedGaps', () => {
+  it('includes unresolved fields and checklist items, but ignores fully confirmed items', () => {
+    const sample = mustGetSample('rich-brief').response.analysis;
+    const confirmed = {
+      ...sample,
+      missingItems: [],
+      ambiguousItems: [],
+      conflicts: [],
+      fields: sample.fields.map((field) => ({
+        ...field,
+        value: field.value ?? 'Confirmed by user',
+        origin: 'quote' as const,
+      })),
+      checklist: sample.checklist.map((item) => ({
+        ...item,
+        origin: 'quote' as const,
+        status: 'confirmed' as const,
+      })),
+    };
+
+    expect(hasUnresolvedGaps(confirmed)).toBe(false);
+    expect(
+      hasUnresolvedGaps({
+        ...confirmed,
+        fields: confirmed.fields.map((field, index) =>
+          index === 0 ? { ...field, origin: 'needs_review' as const } : field,
+        ),
+      }),
+    ).toBe(true);
+    expect(
+      hasUnresolvedGaps({
+        ...confirmed,
+        checklist: confirmed.checklist.map((item, index) =>
+          index === 0 ? { ...item, status: 'tbc' as const } : item,
+        ),
+      }),
+    ).toBe(true);
+  });
+});
 
 describe('computeReadiness', () => {
   it('scores one-liner low (~10-25%) with zero invented facts', () => {
