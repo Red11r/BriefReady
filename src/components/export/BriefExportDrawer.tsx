@@ -2,16 +2,13 @@
 
 import {
   Check,
-  CheckCircle,
   Copy,
   DownloadSimple,
-  FileCode,
   NotePencil,
-  Question,
-  WarningCircle,
   X,
 } from '@phosphor-icons/react';
 import { useEffect, useMemo, useRef, useState } from 'react';
+import { InfoTip } from '@/components/header/InfoTip';
 import type { BriefExport } from '@/lib/contracts';
 
 export interface BriefExportDrawerProps {
@@ -26,9 +23,11 @@ export function BriefExportDrawer({
   exportData,
 }: BriefExportDrawerProps) {
   const [copied, setCopied] = useState(false);
+  const [downloaded, setDownloaded] = useState(false);
   const [copyError, setCopyError] = useState(false);
   const dialogRef = useRef<HTMLDialogElement | null>(null);
   const copyTimerRef = useRef<number | null>(null);
+  const downloadTimerRef = useRef<number | null>(null);
 
   const formattedJson = useMemo(() => {
     if (!exportData) return '';
@@ -44,14 +43,54 @@ export function BriefExportDrawer({
     } else if (!open && dialog.open) {
       dialog.close();
       setCopied(false);
+      setDownloaded(false);
       setCopyError(false);
     }
   }, [open]);
+
+  // Light-dismiss fallback for engines without `<dialog closedby="any">`
+  useEffect(() => {
+    if (!open) return;
+    const dialog = dialogRef.current;
+    if (!dialog) return;
+    if ('closedBy' in HTMLDialogElement.prototype) return;
+
+    const isOutside = (event: PointerEvent) => {
+      const rect = dialog.getBoundingClientRect();
+      return (
+        event.clientX < rect.left ||
+        event.clientX > rect.right ||
+        event.clientY < rect.top ||
+        event.clientY > rect.bottom
+      );
+    };
+
+    let pressedOutside = false;
+    const handlePointerDown = (event: PointerEvent) => {
+      pressedOutside = isOutside(event);
+    };
+    const handlePointerUp = (event: PointerEvent) => {
+      if (pressedOutside && isOutside(event)) {
+        onClose();
+      }
+      pressedOutside = false;
+    };
+
+    dialog.addEventListener('pointerdown', handlePointerDown);
+    dialog.addEventListener('pointerup', handlePointerUp);
+    return () => {
+      dialog.removeEventListener('pointerdown', handlePointerDown);
+      dialog.removeEventListener('pointerup', handlePointerUp);
+    };
+  }, [open, onClose]);
 
   useEffect(() => {
     return () => {
       if (copyTimerRef.current !== null) {
         window.clearTimeout(copyTimerRef.current);
+      }
+      if (downloadTimerRef.current !== null) {
+        window.clearTimeout(downloadTimerRef.current);
       }
     };
   }, []);
@@ -86,7 +125,19 @@ export function BriefExportDrawer({
     link.click();
     link.remove();
     URL.revokeObjectURL(url);
+
+    setDownloaded(true);
+    if (downloadTimerRef.current !== null) {
+      window.clearTimeout(downloadTimerRef.current);
+    }
+    downloadTimerRef.current = window.setTimeout(() => {
+      setDownloaded(false);
+    }, 2000);
   }
+
+  const infoContent = exportData
+    ? `Structured JSON (schema v${exportData.schemaVersion}) with explicit IDs linking fields, source quotes, gaps, and clarifying questions.`
+    : 'Structured JSON export linking fields, source quotes, gaps, and clarifying questions by ID.';
 
   return (
     <dialog
@@ -96,161 +147,155 @@ export function BriefExportDrawer({
         event.preventDefault();
         onClose();
       }}
-      onClick={(event) => {
-        if (event.target === dialogRef.current) {
-          onClose();
-        }
-      }}
-      className="my-0 ml-auto mr-0 h-dvh max-h-dvh w-full max-w-2xl border-l border-line-strong bg-surface-muted p-0 text-ink shadow-2xl backdrop:bg-void/70 backdrop:backdrop-blur-xs"
+      onClose={onClose}
+      {...({ closedby: 'any' } as Record<string, string>)}
+      className="export-drawer my-0 ml-auto mr-0 h-dvh max-h-dvh w-full max-w-xl border-l border-line-strong bg-surface p-0 text-ink shadow-2xl"
     >
       <div className="flex h-full w-full flex-col">
-        <div className="flex items-start justify-between gap-3 border-b border-line px-6 py-5">
-          <div className="flex items-start gap-3">
-            <span
-              className="mt-0.5 inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-full border border-line bg-surface text-ink-muted"
-              aria-hidden="true"
+        {/* Clean single-row header matching the workspace h-14 ribbon */}
+        <div className="flex h-14 shrink-0 items-center justify-between gap-3 border-b border-line px-5">
+          <div className="flex min-w-0 items-center gap-2">
+            <h1
+              id="brief-export-drawer-title"
+              className="truncate font-display text-base font-medium tracking-[-0.02em] text-ink"
             >
-              <FileCode size={17} weight="bold" />
-            </span>
-            <div>
-              <div className="flex flex-wrap items-center gap-2">
-                <h2
-                  id="brief-export-drawer-title"
-                  className="font-display text-xl font-medium tracking-[-0.02em] text-ink"
-                >
-                  Export brief.json
-                </h2>
-                {exportData?.source === 'fallback' && (
-                  <span
-                    title="Manual brief or fallback workspace — not live LLM output"
-                    className="inline-flex shrink-0 items-center gap-1 whitespace-nowrap rounded-full border border-badge-fallback-border bg-badge-fallback-bg px-2.5 py-0.5 text-[11px] font-medium leading-tight text-badge-fallback-fg"
-                  >
-                    <NotePencil
-                      size={12}
-                      weight="bold"
-                      aria-hidden="true"
-                      className="shrink-0"
-                    />
-                    <span>Manual / Fallback</span>
-                  </span>
-                )}
-              </div>
-              <p className="mt-1 text-xs text-ink-muted">
-                Flat schema-validated export with explicit ID references.
-                {exportData
-                  ? ` Schema v${exportData.schemaVersion} · Readiness ${exportData.readinessScore}%`
-                  : ''}
-              </p>
-            </div>
+              Export brief.json
+            </h1>
+            <InfoTip label="About brief.json export" content={infoContent} />
+            {exportData?.source === 'fallback' && (
+              <span
+                title="Manual brief or fallback workspace — not live LLM output"
+                className="inline-flex shrink-0 items-center gap-1 whitespace-nowrap rounded-full border border-badge-fallback-border bg-badge-fallback-bg px-2 py-0.5 text-[11px] font-medium leading-tight text-badge-fallback-fg"
+              >
+                <NotePencil
+                  size={11}
+                  weight="bold"
+                  aria-hidden="true"
+                  className="shrink-0"
+                />
+                <span>Fallback</span>
+              </span>
+            )}
           </div>
 
           <button
             type="button"
             onClick={onClose}
+            autoFocus
             aria-label="Close export drawer"
-            className="inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-full border border-line bg-transparent text-ink-muted transition-colors hover:border-line-strong hover:text-ink focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ink"
+            className="inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-lg text-ink-muted transition-colors hover:bg-surface-muted hover:text-ink focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ink"
           >
             <X size={16} weight="bold" aria-hidden="true" />
           </button>
         </div>
 
+        {/* Sleek single action + summary strip */}
         {exportData && (
-          <div className="space-y-3 border-b border-line bg-void/40 px-6 py-4">
-            <div className="flex flex-wrap items-center gap-2">
-              <span className="inline-flex items-center gap-1 rounded-full border border-badge-verified-border bg-badge-verified-bg px-2.5 py-0.5 text-[11px] font-medium tabular-nums text-badge-verified-fg">
-                <CheckCircle
-                  size={12}
-                  weight="fill"
-                  aria-hidden="true"
-                  className="shrink-0"
-                />
-                <span>{exportData.confirmedFieldIds.length} confirmed</span>
-              </span>
-              <span className="inline-flex items-center gap-1 rounded-full border border-badge-unverified-border bg-badge-unverified-bg px-2.5 py-0.5 text-[11px] font-medium tabular-nums text-badge-unverified-fg">
-                <WarningCircle
-                  size={12}
-                  weight="bold"
-                  aria-hidden="true"
-                  className="shrink-0"
-                />
-                <span>{exportData.unresolvedItemIds.length} unresolved</span>
-              </span>
-              <span className="inline-flex items-center gap-1 rounded-full border border-badge-ai-border bg-badge-ai-bg px-2.5 py-0.5 text-[11px] font-medium tabular-nums text-badge-ai-fg">
-                <Question
-                  size={12}
-                  weight="bold"
-                  aria-hidden="true"
-                  className="shrink-0"
-                />
-                <span>{exportData.openQuestionIds.length} open Qs</span>
-              </span>
-              <span className="inline-flex items-center gap-1 rounded-full border border-line bg-surface px-2.5 py-0.5 text-[11px] font-medium tabular-nums text-ink-muted">
-                <CheckCircle
-                  size={12}
-                  weight="fill"
-                  aria-hidden="true"
-                  className="text-badge-verified-fg"
-                />
-                <span>0 dangling refs</span>
-              </span>
+          <div className="flex shrink-0 flex-wrap items-center justify-between gap-3 border-b border-line px-5 py-3">
+            <div className="flex items-center gap-2 text-xs tabular-nums text-ink-subtle">
+              <span>{exportData.confirmedFieldIds.length} confirmed</span>
+              <span aria-hidden="true">·</span>
+              <span>{exportData.unresolvedItemIds.length} unresolved</span>
+              <span aria-hidden="true">·</span>
+              <span>{exportData.openQuestionIds.length} open</span>
             </div>
 
-            <div className="flex flex-wrap items-center gap-2">
+            <div className="flex items-center gap-2">
               <button
                 type="button"
                 onClick={handleCopy}
-                className="inline-flex min-w-[7rem] items-center justify-center gap-1.5 rounded-full border border-line-strong bg-transparent px-3.5 py-1.5 text-xs font-medium text-ink transition-colors hover:bg-surface focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ink"
+                className="inline-flex h-8 items-center justify-center rounded-lg border border-line px-3 text-xs font-medium text-ink transition-[background-color,border-color,transform] duration-150 ease-[var(--ease-out)] hover:border-line-strong hover:bg-surface-muted active:scale-[0.97] motion-reduce:transition-none focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ink"
               >
-                {copied ? (
-                  <>
+                <span className="grid items-center">
+                  <span
+                    aria-hidden={copied}
+                    className={`col-start-1 row-start-1 inline-flex items-center justify-center gap-1.5 whitespace-nowrap transition-[opacity,transform,filter] duration-200 ease-[var(--ease-out)] motion-reduce:transition-opacity motion-reduce:duration-150 ${
+                      copied
+                        ? 'scale-95 opacity-0 blur-[1px] motion-reduce:scale-100 motion-reduce:blur-none'
+                        : 'scale-100 opacity-100 blur-0'
+                    }`}
+                  >
+                    <Copy size={13} aria-hidden="true" />
+                    <span>Copy</span>
+                  </span>
+                  <span
+                    aria-hidden={!copied}
+                    className={`col-start-1 row-start-1 inline-flex items-center justify-center gap-1.5 whitespace-nowrap transition-[opacity,transform,filter] duration-200 ease-[var(--ease-out)] motion-reduce:transition-opacity motion-reduce:duration-150 ${
+                      copied
+                        ? 'scale-100 opacity-100 blur-0'
+                        : 'scale-95 opacity-0 blur-[1px] motion-reduce:scale-100 motion-reduce:blur-none'
+                    }`}
+                  >
                     <Check
-                      size={14}
+                      size={13}
                       weight="bold"
                       aria-hidden="true"
                       className="text-badge-verified-fg"
                     />
-                    <span>Copied!</span>
-                  </>
-                ) : (
-                  <>
-                    <Copy size={14} weight="regular" aria-hidden="true" />
-                    <span>Copy JSON</span>
-                  </>
-                )}
+                    <span>Copied</span>
+                  </span>
+                </span>
               </button>
 
               <button
                 type="button"
                 onClick={handleDownload}
-                className="inline-flex items-center gap-1.5 rounded-full bg-accent px-4 py-1.5 text-xs font-semibold text-accent-fg transition-opacity hover:opacity-90 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ink"
+                className="inline-flex h-8 items-center justify-center rounded-lg bg-accent px-3 text-xs font-semibold text-accent-fg transition-[opacity,transform] duration-150 ease-[var(--ease-out)] hover:opacity-90 active:scale-[0.97] motion-reduce:transition-none focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ink"
               >
-                <DownloadSimple size={14} weight="bold" aria-hidden="true" />
-                <span>Download brief.json</span>
-              </button>
-
-              <span className="sr-only" aria-live="polite">
-                {copied ? 'JSON export copied to clipboard' : ''}
-              </span>
-
-              {copyError && (
-                <span className="text-xs text-badge-clash-fg" role="alert">
-                  Clipboard blocked — use Download instead.
+                <span className="grid items-center">
+                  <span
+                    aria-hidden={downloaded}
+                    className={`col-start-1 row-start-1 inline-flex items-center justify-center gap-1.5 whitespace-nowrap transition-[opacity,transform,filter] duration-200 ease-[var(--ease-out)] motion-reduce:transition-opacity motion-reduce:duration-150 ${
+                      downloaded
+                        ? 'scale-95 opacity-0 blur-[1px] motion-reduce:scale-100 motion-reduce:blur-none'
+                        : 'scale-100 opacity-100 blur-0'
+                    }`}
+                  >
+                    <DownloadSimple size={13} weight="bold" aria-hidden="true" />
+                    <span>Download</span>
+                  </span>
+                  <span
+                    aria-hidden={!downloaded}
+                    className={`col-start-1 row-start-1 inline-flex items-center justify-center gap-1.5 whitespace-nowrap transition-[opacity,transform,filter] duration-200 ease-[var(--ease-out)] motion-reduce:transition-opacity motion-reduce:duration-150 ${
+                      downloaded
+                        ? 'scale-100 opacity-100 blur-0'
+                        : 'scale-95 opacity-0 blur-[1px] motion-reduce:scale-100 motion-reduce:blur-none'
+                    }`}
+                  >
+                    <Check size={13} weight="bold" aria-hidden="true" />
+                    <span>Downloaded</span>
+                  </span>
                 </span>
-              )}
+              </button>
             </div>
+
+            <span className="sr-only" aria-live="polite">
+              {copied
+                ? 'JSON export copied to clipboard'
+                : downloaded
+                  ? 'brief.json downloaded'
+                  : ''}
+            </span>
+
+            {copyError && (
+              <p className="w-full text-xs text-badge-clash-fg" role="alert">
+                Clipboard blocked — use Download instead.
+              </p>
+            )}
           </div>
         )}
 
-        <div className="min-h-0 flex-1 overflow-auto overscroll-contain p-5 sm:p-6">
+        {/* Full-bleed calm code preview */}
+        <div className="min-h-0 flex-1 overflow-auto overscroll-none bg-void">
           {exportData ? (
             <pre
               tabIndex={0}
-              className="overflow-x-auto rounded-2xl bg-void p-5 font-mono text-xs leading-relaxed text-ink/90 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ink"
+              className="min-h-full px-5 py-4 font-mono text-[12px] leading-[1.65] text-ink/90 focus-visible:outline-2 focus-visible:outline-offset-[-2px] focus-visible:outline-ink"
             >
               {formattedJson}
             </pre>
           ) : (
-            <div className="flex h-full items-center justify-center rounded-2xl border border-dashed border-line p-8 text-center">
+            <div className="flex h-full items-center justify-center p-8 text-center">
               <p className="text-sm text-ink-muted">
                 Analyze a brief to preview and export{' '}
                 <code className="rounded bg-surface px-1.5 py-0.5 font-mono text-xs text-ink">

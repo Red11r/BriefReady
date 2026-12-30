@@ -11,7 +11,17 @@ import {
 
 const LANDMARK_SELECTOR = '[data-pet-perch]';
 const FALLBACK_SELECTOR = 'button, a[href], [role="tablist"]';
+const FALLBACK_EXCLUDED_CONTAINER =
+  '.site-header, [data-pet-ignore], aside.desktop-sidebar, nav.projects-nav, [data-pet-perch="ribbon"], [data-pet-perch="bar"], [data-pet-perch="bar-side"], #pane-source, #pane-brief, #pane-questions';
+const MIN_FALLBACK_WIDTH = 48;
 const MAX_PERCHES = 32;
+
+function isFallbackExcluded(el: HTMLElement): boolean {
+  if (el.closest(FALLBACK_EXCLUDED_CONTAINER)) return true;
+  if (el.tagName === 'A' && el.closest('p, dd, blockquote')) return true;
+  if (el.getBoundingClientRect().width < MIN_FALLBACK_WIDTH) return true;
+  return false;
+}
 const ENTRANCE_ANIMATION_NAMES = new Set([
   'heroPreviewEnter',
   'heroRise',
@@ -303,8 +313,7 @@ export function collectPerches(): { perches: PetPerch[]; hasTiltedCard: boolean 
     let fbIdx = 0;
     fallback.forEach((el) => {
       if (perches.length >= MAX_PERCHES || seen.has(el)) return;
-      // Skip items inside borderless blur-fading site-header except explicit landmarks.
-      if (el.closest('.site-header')) return;
+      if (isFallbackExcluded(el)) return;
       pushPerchForElement(el, 'auto', 1000 + fbIdx, vw, vh, perches, false);
       fbIdx += 1;
     });

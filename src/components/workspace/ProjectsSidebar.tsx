@@ -728,6 +728,7 @@ function ProjectItemsList({
     return (
       <li
         key={project.id}
+        data-pet-perch={isActive ? 'card' : undefined}
         className={`group relative rounded-lg transition-colors ${
           isActive
             ? 'bg-surface text-ink'
@@ -1315,6 +1316,7 @@ function ArchivedItemsList({
             return (
               <li
                 key={project.id}
+                data-pet-perch={isActive ? 'card' : undefined}
                 className={`group relative rounded-lg transition-colors ${
                   isActive
                     ? 'bg-surface text-ink'
@@ -1610,12 +1612,13 @@ export function ProjectsSidebar({
                 alt=""
                 width={26}
                 height={26}
-                className="rail-logo shrink-0"
+                draggable={false}
+                className="rail-logo pointer-events-none shrink-0 select-none"
               />
               <SidebarSimple
                 size={18}
                 aria-hidden="true"
-                className="rail-sidebar-icon absolute text-ink"
+                className="rail-sidebar-icon pointer-events-none absolute text-ink"
               />
             </button>
 
@@ -1777,12 +1780,13 @@ export function ProjectsSidebar({
                   alt=""
                   width={26}
                   height={26}
-                  className="rail-logo shrink-0"
+                  draggable={false}
+                  className="rail-logo pointer-events-none shrink-0 select-none"
                 />
                 <SidebarSimple
                   size={18}
                   aria-hidden="true"
-                  className="rail-sidebar-icon absolute text-ink"
+                  className="rail-sidebar-icon pointer-events-none absolute text-ink"
                 />
               </button>
 

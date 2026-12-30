@@ -11,7 +11,7 @@ export interface InfoTipProps {
 const GAP = 8;
 const VIEWPORT_PAD = 12;
 const EXIT_MS = 150;
-const HOVER_OPEN_MS = 120;
+const HOVER_OPEN_MS = 450;
 const HOVER_CLOSE_MS = 140;
 
 /**

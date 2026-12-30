@@ -404,7 +404,7 @@ export function WorkspaceRouteView() {
               maxLength={56}
               placeholder="Untitled brief"
               aria-label="Current project name"
-              className="min-w-0 max-w-md flex-1 truncate rounded-md bg-transparent px-2 py-1 font-display text-[15px] font-medium tracking-[-0.015em] text-ink placeholder:text-ink-subtle transition-colors hover:bg-surface/60 focus:bg-surface focus:outline-none focus:ring-1 focus:ring-line-strong"
+              className="h-8 min-w-0 max-w-md flex-1 truncate rounded-lg border border-transparent bg-transparent px-2.5 py-0 font-display text-[15px] font-medium leading-none tracking-[-0.015em] text-ink placeholder:text-ink-subtle transition-colors hover:bg-ink/[0.04] focus:border-line-strong focus:bg-surface focus:outline-none"
             />
 
             {!isAnalyzing && (!inWorkspace || isResultView) && (
@@ -413,16 +413,11 @@ export function WorkspaceRouteView() {
                   aria-hidden="true"
                   className="hidden h-4 w-px shrink-0 bg-line sm:block"
                 />
-                <label
-                  htmlFor="workspace-project-type"
-                  className="sr-only xl:not-sr-only xl:shrink-0 xl:text-xs xl:font-medium xl:text-ink-subtle"
-                >
-                  Type
-                </label>
                 <div className="hidden shrink-0 sm:block">
                   <ProjectTypeSelect
                     id="workspace-project-type"
                     placement="down"
+                    variant="ghost"
                     value={state.projectTypeOverride}
                     detectedProjectType={
                       isResultView ? state.analysis!.detectedProjectType : null

@@ -28,6 +28,7 @@ export interface ProjectTypeSelectProps {
   onChange: (projectType: ProjectType | null) => void;
   detectedProjectType?: ProjectType | null;
   placement?: 'up' | 'down';
+  variant?: 'default' | 'ghost';
 }
 
 interface OptionMeta {
@@ -48,6 +49,7 @@ export function ProjectTypeSelect({
   onChange,
   detectedProjectType = null,
   placement = 'down',
+  variant = 'default',
 }: ProjectTypeSelectProps) {
   const rawId = useId();
   const safeId = rawId.replace(/:/g, '');
@@ -80,6 +82,16 @@ export function ProjectTypeSelect({
   const selectedOption =
     options.find((opt) => opt.value === value) ?? options[0];
   const SelectedIcon = selectedOption.Icon;
+  const triggerLabel =
+    variant === 'ghost' && value === null
+      ? detectedProjectType
+        ? PROJECT_TYPE_LABELS[detectedProjectType]
+        : 'Auto-detect'
+      : selectedOption.label;
+  const triggerTitle =
+    variant === 'ghost' && value === null && detectedProjectType
+      ? `Auto-detected: ${PROJECT_TYPE_LABELS[detectedProjectType]}`
+      : undefined;
 
   const hideMenu = useCallback(() => {
     const el = popoverRef.current;
@@ -170,24 +182,36 @@ export function ProjectTypeSelect({
         aria-haspopup="listbox"
         aria-expanded={open}
         aria-controls={popoverId}
+        aria-label={variant === 'ghost' ? `Project type: ${triggerLabel}` : undefined}
+        title={triggerTitle}
         style={{ anchorName } as React.CSSProperties}
-        className={`inline-flex h-9 shrink-0 items-center justify-between gap-2.5 whitespace-nowrap rounded-lg border px-2.5 text-xs font-medium text-ink transition-[background-color,border-color] duration-150 ease-[var(--ease-out)] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ink ${
-          open
-            ? 'border-line-strong bg-surface-elevated'
-            : 'border-line bg-surface hover:border-line-strong'
-        }`}
+        className={
+          variant === 'ghost'
+            ? `inline-flex h-8 shrink-0 items-center gap-1.5 whitespace-nowrap rounded-lg px-2.5 text-xs font-medium transition-[background-color,color] duration-150 ease-[var(--ease-out)] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ink ${
+                open
+                  ? 'bg-ink/[0.06] text-ink'
+                  : 'bg-transparent text-ink-muted hover:bg-ink/[0.05] hover:text-ink'
+              }`
+            : `inline-flex h-9 shrink-0 items-center justify-between gap-2.5 whitespace-nowrap rounded-lg border px-2.5 text-xs font-medium text-ink transition-[background-color,border-color] duration-150 ease-[var(--ease-out)] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ink ${
+                open
+                  ? 'border-line-strong bg-surface-elevated'
+                  : 'border-line bg-surface hover:border-line-strong'
+              }`
+        }
       >
         <span className="inline-flex min-w-0 items-center gap-1.5">
           <SelectedIcon
-            size={14}
+            size={variant === 'ghost' ? 13 : 14}
             weight="regular"
             aria-hidden="true"
-            className="shrink-0 text-ink-muted"
+            className="shrink-0 text-ink-subtle"
           />
-          <span className="whitespace-nowrap">{selectedOption.label}</span>
+          <span className="text-trim whitespace-nowrap leading-none">
+            {triggerLabel}
+          </span>
         </span>
         <CaretDown
-          size={13}
+          size={variant === 'ghost' ? 11 : 13}
           weight="bold"
           aria-hidden="true"
           className={`shrink-0 text-ink-subtle transition-[rotate,color] duration-200 ease-[var(--ease-out)] ${
