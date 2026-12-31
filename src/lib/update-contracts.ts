@@ -16,7 +16,7 @@ export const UpdateRequestSchema = z.strictObject({
 });
 export type UpdateRequest = z.infer<typeof UpdateRequestSchema>;
 
-const ChangeSchema = z.strictObject({
+const RawChangeSchema = z.strictObject({
   kind: z.enum(['field', 'include', 'exclude', 'answer', 'tentative', 'missing']),
   field: FieldKeySchema.nullable(),
   value: z.string(),
@@ -24,9 +24,38 @@ const ChangeSchema = z.strictObject({
   targets: z.array(z.string()),
   correction: z.boolean(),
 });
-export const ChangeSetSchema = z.strictObject({ changes: z.array(ChangeSchema) });
+export const ChangeSetSchema = z.strictObject({ changes: z.array(RawChangeSchema) });
 export type ChangeSet = z.infer<typeof ChangeSetSchema>;
-export const UpdateResponseSchema = z.object({
-  changes: z.array(ChangeSchema.extend({ span: SpanSchema })),
+
+export const VerifiedUpdateChangeSchema = z.object({
+  kind: z.enum(['field', 'include', 'exclude', 'answer']),
+  field: FieldKeySchema.nullable(),
+  value: z.string(),
+  quote: z.string(),
+  targets: z.array(z.string()),
+  correction: z.boolean(),
+  span: SpanSchema,
 });
-export type UpdateChange = z.infer<typeof UpdateResponseSchema>['changes'][number];
+export type VerifiedUpdateChange = z.infer<typeof VerifiedUpdateChangeSchema>;
+
+export const NeedsReviewItemSchema = z.object({
+  quote: z.string(),
+  reason: z.string(),
+  span: SpanSchema,
+});
+export type NeedsReviewItem = z.infer<typeof NeedsReviewItemSchema>;
+
+export const NewMissingItemSchema = z.object({
+  field: FieldKeySchema.nullable(),
+  label: z.string(),
+  quote: z.string(),
+  span: SpanSchema,
+});
+export type NewMissingItem = z.infer<typeof NewMissingItemSchema>;
+
+export const UpdateResponseSchema = z.object({
+  changes: z.array(VerifiedUpdateChangeSchema),
+  needsReview: z.array(NeedsReviewItemSchema),
+  newMissing: z.array(NewMissingItemSchema),
+});
+export type UpdateResponse = z.infer<typeof UpdateResponseSchema>;

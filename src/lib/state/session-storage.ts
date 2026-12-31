@@ -48,6 +48,55 @@ function isValidPiiEntry(value: unknown): value is PiiEntry {
   );
 }
 
+function parseAnalysisField(raw: unknown): { ok: true; value: WorkspaceState['analysis'] } | { ok: false } {
+  if (raw === null || raw === undefined) return { ok: true, value: null };
+  // Strip legacy synthetic `review: true` questions BEFORE Zod strips unknown keys.
+  const candidate =
+    isRecord(raw) && Array.isArray(raw.questions)
+      ? {
+          ...raw,
+          questions: raw.questions.filter((q) => !(isRecord(q) && q.review === true)),
+        }
+      : raw;
+  const parsed = BriefAnalysisSchema.safeParse(candidate);
+  return parsed.success ? { ok: true, value: parsed.data } : { ok: false };
+}
+
+function parseUndoSnapshot(raw: unknown): WorkspaceState['undo'] {
+  if (!isRecord(raw)) return undefined;
+  const parsedAnalysis = parseAnalysisField(raw.analysis);
+  if (!parsedAnalysis.ok) return undefined;
+  if (raw.verificationMeta !== null && raw.verificationMeta !== undefined) {
+    if (!VerificationMetaSchema.safeParse(raw.verificationMeta).success) return undefined;
+  }
+  if (!Array.isArray(raw.piiEntries) || !raw.piiEntries.every(isValidPiiEntry)) {
+    return undefined;
+  }
+  const parsedSources = SourcesSchema.safeParse(raw.sources);
+  const parsedDraft = DraftSchema.safeParse(raw.updateDraft);
+  if (!parsedSources.success || !parsedDraft.success) return undefined;
+  let phaseBStatus: WorkspaceState['phaseBStatus'] = null;
+  if (raw.phaseBStatus !== null && raw.phaseBStatus !== undefined) {
+    const parsedStatus = PhaseBStatusSchema.safeParse(raw.phaseBStatus);
+    if (!parsedStatus.success) return undefined;
+    phaseBStatus = parsedStatus.data;
+  }
+  return {
+    analysis: parsedAnalysis.value,
+    verificationMeta:
+      raw.verificationMeta !== null && raw.verificationMeta !== undefined
+        ? VerificationMetaSchema.parse(raw.verificationMeta)
+        : null,
+    sources: parsedSources.data.map((s, i) => ({
+      ...s,
+      label: s.label ?? (i === 0 ? 'Original brief' : `Update ${i}`),
+    })),
+    piiEntries: raw.piiEntries,
+    phaseBStatus,
+    updateDraft: parsedDraft.data,
+  };
+}
+
 export function parseWorkspaceState(raw: unknown): WorkspaceState | null {
   if (!isRecord(raw)) return null;
   if (typeof raw.rawText !== 'string' || raw.rawText.length > MAX_BRIEF_CHARS) {
@@ -72,12 +121,9 @@ export function parseWorkspaceState(raw: unknown): WorkspaceState | null {
     projectTypeOverride = parsedType.data;
   }
 
-  let analysis: WorkspaceState['analysis'] = null;
-  if (raw.analysis !== null && raw.analysis !== undefined) {
-    const parsedAnalysis = BriefAnalysisSchema.safeParse(raw.analysis);
-    if (!parsedAnalysis.success) return null;
-    analysis = parsedAnalysis.data;
-  }
+  const parsedAnalysis = parseAnalysisField(raw.analysis);
+  if (!parsedAnalysis.ok) return null;
+  const analysis = parsedAnalysis.value;
 
   let verificationMeta: WorkspaceState['verificationMeta'] = null;
   if (raw.verificationMeta !== null && raw.verificationMeta !== undefined) {
@@ -110,10 +156,23 @@ export function parseWorkspaceState(raw: unknown): WorkspaceState | null {
       ? (raw.activePane as WorkspacePaneId)
       : 'source';
 
+  const parsedSources = SourcesSchema.safeParse(raw.sources).data;
+  const migratedSources = parsedSources
+    ? parsedSources.map((s, i) => ({
+        ...s,
+        label: s.label ?? (i === 0 ? 'Original brief' : `Update ${i}`),
+      }))
+    : [{ id: 'original', label: 'Original brief', text: raw.rawText }];
+
+  const undo = parseUndoSnapshot(raw.undo);
   return {
-    revision: typeof raw.revision === 'number' && Number.isSafeInteger(raw.revision) ? raw.revision : 0,
+    revision:
+      typeof raw.revision === 'number' && Number.isSafeInteger(raw.revision)
+        ? raw.revision
+        : 0,
     updateDraft: DraftSchema.safeParse(raw.updateDraft).data ?? newDraft(),
-    sources: SourcesSchema.safeParse(raw.sources).data ?? [{ id: 'original', text: raw.rawText }],
+    sources: migratedSources,
+    ...(undo ? { undo } : {}),
     rawText: raw.rawText,
     piiEntries: raw.piiEntries,
     piiEnabled: raw.piiEnabled,
@@ -153,9 +212,17 @@ export function loadSessionState(): WorkspaceState | null {
 export function saveSessionState(state: WorkspaceState): void {
   if (typeof window === 'undefined') return;
   try {
-    window.sessionStorage.setItem(SESSION_STORAGE_KEY, JSON.stringify(state, (key, value) => key === 'undo' ? undefined : value));
+    window.sessionStorage.setItem(SESSION_STORAGE_KEY, JSON.stringify(state));
   } catch {
-    // Ignore storage quota or private-mode security errors
+    // Retry without the undo snapshot if sessionStorage quota is tight.
+    try {
+      window.sessionStorage.setItem(
+        SESSION_STORAGE_KEY,
+        JSON.stringify(state, (key, value) => (key === 'undo' ? undefined : value)),
+      );
+    } catch {
+      // Ignore storage quota or private-mode security errors
+    }
   }
 }
 

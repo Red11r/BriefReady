@@ -17,33 +17,29 @@
 - **Lean (optional):** Desktop active-item SVG Bezier connectors (`<2h`).
 - **Deferred → R3:** Interactive `@xyflow/react@13.1.0` DAG (R2 shows static schematic preview only), multi-turn diff/approval UI + versioned changelog/undo, semantic clash + 25-brief eval, live `PRD.md`/`SPEC.md`/GitHub Issues exports, auth/DB, share URLs.
 
-## Canonical `$0` LLM Routing, Env Vars & Timeout Budget
+## Canonical LLM Routing, Env Vars & Timeout Budget
 
 | Env Variable | Default | Role |
 | --- | --- | --- |
-| `GROQ_API_KEY` | *(blank)* | Normal Phase A primary + fallback |
-| `ADAPTION_API_KEY` | *(blank)* | Optional Phase A overflow/fallback + Phase B primary |
-| `GEMINI_API_KEY` | *(blank)* | Optional Phase A overflow/outage + Phase B backup |
-| `OVERFLOW_CHARS` | `8000` | Routes briefs `≥8,000` chars to overflow order |
-| `GROQ_PRIMARY_MODEL` | `openai/gpt-oss-120b` | `reasoning_effort: 'low'` |
-| `GROQ_FALLBACK_MODEL` | `openai/gpt-oss-20b` | Auto `'low'` for `gpt-oss` (`qwen/qwen3.8-27b` env-swappable, `'none'`; note Groq 1,000 OTPM cap) |
-| `ADAPTION_PHASE_A_MODEL` | `qwen4-35b-a3b` | `reasoning_effort: 'none'`, `max_tokens: 4000` |
-| `ADAPTION_PHASE_A_FALLBACK_MODEL` | `deepseek-v4.1-flash-1017` | `reasoning_effort: 'none'`, `max_tokens: 4000` |
-| `ADAPTION_PHASE_B_MODEL` | `qwen4-35b-a3b` | `reasoning_effort: 'none'`, `max_tokens: 1800` |
-| `GEMINI_MODEL` | `gemini-3.5-flash-lite` | `ThinkingLevel.MINIMAL`, `maxOutputTokens: 4096` |
+| `SARVAM_API_KEY` | *(blank)* | Primary Phase A, `/api/update`, Phase B, and `sarvam-prism` verifier |
+| `ADAPTION_API_KEY` | *(blank)* | Fallback provider (Phase A, `/api/update`, Phase B) |
+| `SARVAM_PRIMARY_MODEL` | `glm5.3-flash` | `reasoning_effort: 'low'`, `temperature: 0`, `max_tokens: 6000` (Phase A) / `3000` (Phase B) |
+| `SARVAM_FALLBACK_MODEL` | `sarvam-105b` | `reasoning_effort: 'none'`, `temperature: 0`, `max_tokens: 2800` (Phase A) / `1800` (Phase B) |
+| `SARVAM_PRISM_MODEL` | `sarvam-prism` | Calibrated System-1 verifier (`/v2/systemone`, `≤1.5s` timeout) |
+| `ADAPTION_MODEL` | `qwen4-35b-a3b` | Single fallback model across Phase A, `/api/update`, and Phase B (`reasoning_effort: 'none'`, `max_tokens: 4000`/`1800`) |
 
 | Stage | Budget | Routing / Input | Privacy Note |
 | --- | --- | --- | --- |
 | **PII Masking** | Sync browser | Raw brief (`email` → strict `phone` → opt-in `URL` / name) | Zero network leak |
-| **Phase A** | `13s` cap | **Normal (`<8k`):** Groq primary → Adaption primary → Adaption fallback → Groq fallback → Gemini. **Overflow (`≥8k`):** Adaption primary → Adaption fallback → Gemini → Groq. Input: PII-masked brief. | Groq: no-training default (≤30d abuse logs). Adaption & Gemini caveats below. |
+| **Phase A** | `22s` cap | `glm5.3-flash` (`10s`, `low`, `temp: 0`) → `sarvam-105b` (`5s`, `none`, `temp: 0`) → `qwen4-35b-a3b` (rem, `temp: 0`). Input: PII-masked brief. No overflow split. | Short-circuits `sarvam-105b` on `401/402/403`. |
 | **Verify & Clash** | `<50ms` | Pure TS exact + `normToOrig` verifier & 4 Scope-Clash rules | Zero network leak |
-| **Phase B** | `7s` cap | Adaption → Gemini → Groq fallback (skipped if non-project, zero gaps, or `<3s` left). Input: **verified structured gaps only** (no raw chat text, spans, raw field values, or raw conflict claims). Retries re-mask outgoing gap text client-side. | If all fail → partial success (`phaseBStatus: 'failed'`) + `/api/questions` retry |
+| **Update + Prism** | `18s` + `≤1.5s` | Same extraction chain → `verifyUpdateChanges()` → `sarvam-prism` (`firm ≥ 0.80`, `corr ≥ 0.80`, `ans ≥ 0.75`) | Fail-safe to deterministic checks if unset/errored |
+| **Phase B** | `8s` cap | `glm5.3-flash` (`4s`) → `qwen4-35b-a3b` (rem). Skipped if non-project, zero gaps, or `<3s` left. Input: **verified structured gaps only**. | If all fail → partial success (`phaseBStatus: 'failed'`) + `/api/questions` retry |
 
-- **Per-candidate caps (`≤21s` server inside `24s` client abort; `maxDuration = 60`):** Phase A caps primary at `7.5s` and intermediate fallbacks at `min(5.5s, max(1.5s, floor(remaining * 0.55)))` (never retries a timeout). Phase B caps intermediate candidates at `min(4s, floor(remaining * 0.65))`. Total Phase A failure returns honest error (`retryable: false` only when all real upstream errors are non-retryable auth/credits errors).
-- **Groq 8K TPM note:** 15k-char brief + schema + output ≈ `6–7K` tokens/call; never pass `reasoning_format: 'raw'` with `response_format` (HTTP `400`).
-- **Privacy caveats (must stay disclosed in `AiDisclosureModal` & README):**
+- **Budget envelope:** `≤30s` server inside a `34s` client abort (`maxDuration = 60`). Total Phase A failure returns honest error (`retryable: false` only when all real upstream errors are non-retryable auth/credits errors).
+- **Privacy caveats (disclosed on `/privacy` & README):**
+  - **Sarvam Token Factory:** India-hosted; standard accounts are opt-in for model training by default unless opted out in workspace settings. Account retention control currently shows a minimum 1-day retention option.
   - **Adaption Labs** *(Feb 24, 2026 Privacy Policy)*: routes AI inputs/outputs through third-party sub-processors (e.g., Google Cloud AI, Fireworks, Together.ai, AWS AI, FriendliAI) with no explicit zero-data-retention or general API non-training clause stated; retention up to 3 months post-account termination.
-  - **Gemini Free Tier:** Google may review or use prompts to improve models. By default only verified structured gaps reach Phase B; oversized/fallback briefs reach Gemini only when earlier providers are absent or fail.
 
 ## Deterministic Core & Changes from R1
 
@@ -156,14 +152,25 @@ Keep interactive/LLM-heavy R3 upgrades out of R2 code, but show **clearly badged
 
 - [ ] **Live Link:** Public Vercel URL, zero login, Incognito cold-start checked; 30-sec smoke test verified.
 - [ ] **Repo & Gate:** `.env.example` only, `npm run check` green, 4-member commit history.
-- [ ] **Updated PDF (real screenshots):** Summary/links/smoke test · Progress vs Plan · R1→R2 deltas · Tech/Verifier/PII/Readiness · 3 R3 upgrades · Transparency & Disclosure (deterministic vs Groq/Adaption/Gemini + both privacy caveats + AI coding assistance).
+- [ ] **Updated PDF (real screenshots):** Summary/links/smoke test · Progress vs Plan · R1→R2 deltas · Tech/Verifier/PII/Readiness · 3 R3 upgrades · Transparency & Disclosure (deterministic vs Sarvam/Adaption + both privacy caveats + AI coding assistance).
 - [ ] **2-line certificate blurbs** *(confirm after final submission)*:
   - **Dev Manchanda:** *Led Round 2 architecture, API reliability, and Vercel deployment. / Built `/api/analyze`, verifier, PII masking, clash rules, and JSON export.*
   - **Agrim Garg:** *Designed the structured-output AI extraction and prompt-safety pipeline. / Built Zod schema prompts, A/B/C generation, injection hardening, and sample fixtures.*
   - **Aarush Pandey:** *Built the zero-setup 3-pane workspace. / Implemented offset-safe highlights, editable brief with overrides, Readiness Meter, traceability, and Copy for Client.*
   - **Sarthak Pal:** *Owned visual hierarchy, accessibility, and Round 2 deliverables. / Created color+icon+label badges, loading/fallback states, responsive layouts, and updated PDF visuals.*
 
+## Sarvam Token Factory integration (`sarvam-105b` + `glm5.3-flash` + `sarvam-prism`)
+
+Implemented as BriefReady's primary provider layer (Groq, Gemini, `@google/genai`, and `OVERFLOW_CHARS` removed) with Adaption Labs as fallback. No Mayura/Bulbul/Saaras APIs used (translation would break verbatim quote verification).
+
+- **Verified live contract (`api.sarvam.ai/v2`):**
+  - Auth: `Authorization: Bearer <key>` (works on both `/v2/chat/completions` and `/v2/systemone`).
+  - `sarvam-105b`: `reasoning_effort: 'none'`, strict `json_schema` (`~4.3s` full schema, `0` reasoning tokens).
+  - `glm5.3-flash`: model ID has no hyphen; requires `reasoning_effort: 'low'` (no `'none'`), higher `max_tokens` (`6000`/`3000`); `~5.0s` full schema (re-tune `PHASE_A_SARVAM_FALLBACK_MS` after testing longer briefs).
+  - `sarvam-prism` (`/v2/systemone`): top-level key is **`answers`** (not `results`); binary type is **`noul`** (`{ type: 'noul', noul: 0..1 }`); `choice` uses **`criteria`** (not `options`). Verified `~183ms` latency, `0` output tokens.
+- **Verification order:** Client PII masking → `sarvam-105b` / `glm5.3-flash` / Adaption extraction → deterministic `verifier.ts` → `sarvam-prism` (`firm ≥ 0.80`, `corr ≥ 0.80`, `ans ≥ 0.75`, fail-safe to deterministic checks; never upgrades unverified quotes) → `pendingConflicts` protects `user_override`.
+
 ## Decisions Status
 
-- **Resolved:** `8,000`-char overflow threshold & 3-provider routing; `GROQ_FALLBACK_MODEL=openai/gpt-oss-20b` default (avoids Groq's 1,000 OTPM cap on `qwen/qwen3.8-27b`; env-swappable); 4 frozen sample fixtures in `src/lib/samples/`; shared results updates replace individual reply boxes; keep `brief.json` `schemaVersion: '1.0'` with additive defaulted fields; R3 placeholders limited to `BriefExportDrawer` (static Knowledge Graph SVG preview graphic with live node/edge counts + disabled `PRD.md` / `SPEC.md` / `GitHub Issues` preview tabs; no diff/eval teasers in main 3 panes; interactive `@xyflow/react@13.1.0` DAG stays R3).
-- **Open:** Check live update extraction before final visual polish and Round 2 PDF screenshots.
+- **Resolved:** Simplified to 2 OpenAI-compatible providers (**Sarvam Token Factory** primary + **Adaption Labs** fallback) + `sarvam-prism` System-1 verifier; removed Groq, Gemini, `@google/genai`, and the `8,000`-char overflow split; 4 frozen sample fixtures in `src/lib/samples/`; shared results updates replace individual reply boxes; keep `brief.json` `schemaVersion: '1.0'` with additive defaulted fields; R3 placeholders limited to `BriefExportDrawer` (static Knowledge Graph SVG preview graphic with live node/edge counts + disabled `PRD.md` / `SPEC.md` / `GitHub Issues` preview tabs; interactive `@xyflow/react@13.1.0` DAG stays R3).
+- **Open:** Tune `PHASE_A_SARVAM_FALLBACK_MS` (`glm5.3-flash`) against 10k–15k char live briefs; verify Sarvam opt-out/retention settings & post-Dec 31, 2026 console pricing; check live update extraction before final visual polish and Round 2 PDF screenshots.

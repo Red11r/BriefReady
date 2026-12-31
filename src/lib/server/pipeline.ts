@@ -8,8 +8,10 @@ import { optionEffects } from '../option-effects';
 import {
   PHASE_A_BUDGET_MS,
   PHASE_A_PRIMARY_MS,
+  PHASE_A_SARVAM_FALLBACK_MS,
   PHASE_B_BUDGET_MS,
   PHASE_B_MIN_REMAINING_MS,
+  PHASE_B_PRIMARY_MS,
   SERVER_BUDGET_MS,
 } from '@/lib/constants';
 import {
@@ -30,8 +32,7 @@ import { detectScopeClashes } from '@/lib/scope-clash';
 import { verifyExtraction } from '@/lib/verifier';
 import { getServerEnv, LlmProviderError, type LlmProvider, type ServerEnv } from './env';
 import { callAdaptionPhaseA, callAdaptionPhaseB } from './llm-adaption';
-import { callGeminiPhaseA, callGeminiPhaseB } from './llm-gemini';
-import { callGroqPhaseA, callGroqPhaseB } from './llm-groq';
+import { callSarvamPhaseA, callSarvamPhaseB } from './llm-sarvam';
 import {
   buildPhaseAUserMessage,
   buildPhaseBPayload,
@@ -41,8 +42,6 @@ import {
 } from './prompts';
 
 const MIN_CANDIDATE_BUDGET_MS = 1_500;
-const PHASE_B_PRIMARY_CAP_MS = 4_000;
-const PHASE_A_INTERMEDIATE_CAP_MS = 5_500;
 
 export class PipelineError extends Error {
   readonly status: number;
@@ -61,21 +60,18 @@ export interface PipelineDeps {
   now?: () => number;
   signal?: AbortSignal;
   onPhase?: (event: AnalyzePhaseEvent) => void;
-  callGroqPhaseA?: typeof callGroqPhaseA;
-  callGroqPhaseB?: typeof callGroqPhaseB;
+  callSarvamPhaseA?: typeof callSarvamPhaseA;
+  callSarvamPhaseB?: typeof callSarvamPhaseB;
   callAdaptionPhaseA?: typeof callAdaptionPhaseA;
   callAdaptionPhaseB?: typeof callAdaptionPhaseB;
-  callGeminiPhaseA?: typeof callGeminiPhaseA;
-  callGeminiPhaseB?: typeof callGeminiPhaseB;
 }
 
-type PhaseACandidate =
-  | 'adaption-primary'
-  | 'adaption-fallback'
-  | 'gemini'
-  | 'groq-primary'
-  | 'groq-fallback';
-type PhaseBCandidate = 'adaption' | 'gemini' | 'groq-fallback';
+type PhaseACandidate = 'sarvam-primary' | 'sarvam-fallback' | 'adaption';
+type PhaseBCandidate = 'sarvam' | 'adaption';
+
+function isAccountLevelAuthOrCreditError(err: LlmProviderError): boolean {
+  return err.status === 401 || err.status === 402 || err.status === 403;
+}
 
 function makeCancelledPhaseAError(): PipelineError {
   return new PipelineError(504, {
@@ -389,44 +385,37 @@ function isEmptyProjectExtraction(extraction: PhaseAExtraction): boolean {
 }
 
 export async function runExtraction<T>(options: {
-  request: AnalyzeRequest;
   env: ServerEnv;
   now: () => number;
   signal?: AbortSignal;
   phaseADeadline: number;
   systemPrompt: string;
   userMessage: string;
-  groqPhaseA: (input: Parameters<typeof callGroqPhaseA>[0]) => Promise<T>;
+  sarvamPhaseA: (input: Parameters<typeof callSarvamPhaseA>[0]) => Promise<T>;
   adaptionPhaseA: (input: Parameters<typeof callAdaptionPhaseA>[0]) => Promise<T>;
-  geminiPhaseA: (input: Parameters<typeof callGeminiPhaseA>[0]) => Promise<T>;
   normalize: (raw: T) => T;
   unusable: (extraction: T) => boolean;
 }): Promise<T> {
   const {
-    request, env, now, signal, phaseADeadline, groqPhaseA, adaptionPhaseA,
-    geminiPhaseA, systemPrompt, userMessage,
+    env,
+    now,
+    signal,
+    phaseADeadline,
+    sarvamPhaseA,
+    adaptionPhaseA,
+    systemPrompt,
+    userMessage,
   } = options;
 
-  const isOverflow =
-    (request.originalTextLength ?? request.rawText.length) >= env.overflowChars;
-  const adaptionCandidates: PhaseACandidate[] = env.adaptionApiKey
-    ? ['adaption-primary', 'adaption-fallback']
-    : [];
-  const groqCandidates: PhaseACandidate[] = env.groqApiKey
-    ? ['groq-primary', 'groq-fallback']
-    : [];
-  const geminiCandidates: PhaseACandidate[] = env.geminiApiKey ? ['gemini'] : [];
-
-  const candidates: PhaseACandidate[] = isOverflow
-    ? [...adaptionCandidates, ...geminiCandidates, ...groqCandidates]
-    : [
-        ...(env.groqApiKey ? (['groq-primary'] as const) : []),
-        ...adaptionCandidates,
-        ...(env.groqApiKey ? (['groq-fallback'] as const) : []),
-        ...geminiCandidates,
-      ];
+  const candidates: PhaseACandidate[] = [
+    ...(env.sarvamApiKey
+      ? (['sarvam-primary', 'sarvam-fallback'] as const)
+      : []),
+    ...(env.adaptionApiKey ? (['adaption'] as const) : []),
+  ];
 
   const errors: LlmProviderError[] = [];
+  let skipSarvamFallback = false;
 
   for (let i = 0; i < candidates.length; i++) {
     if (signal?.aborted) {
@@ -434,12 +423,13 @@ export async function runExtraction<T>(options: {
     }
 
     const candidate = candidates[i];
-    const provider: LlmProvider =
-      candidate === 'gemini'
-        ? 'gemini'
-        : candidate.startsWith('adaption')
-          ? 'adaption'
-          : 'groq';
+    if (candidate === 'sarvam-fallback' && skipSarvamFallback) {
+      continue;
+    }
+
+    const provider: LlmProvider = candidate.startsWith('sarvam')
+      ? 'sarvam'
+      : 'adaption';
     const remainingPhaseA = phaseADeadline - now();
     if (remainingPhaseA < MIN_CANDIDATE_BUDGET_MS) {
       // Only record synthetic timeout when no real upstream error was captured.
@@ -458,57 +448,36 @@ export async function runExtraction<T>(options: {
     }
 
     const hasMore = i < candidates.length - 1;
+    const candidateCap =
+      candidate === 'sarvam-primary'
+        ? PHASE_A_PRIMARY_MS
+        : PHASE_A_SARVAM_FALLBACK_MS;
     const timeoutMs = hasMore
-      ? Math.min(
-          remainingPhaseA,
-          i === 0
-            ? PHASE_A_PRIMARY_MS
-            : Math.min(
-                PHASE_A_INTERMEDIATE_CAP_MS,
-                Math.max(
-                  MIN_CANDIDATE_BUDGET_MS,
-                  Math.floor(remainingPhaseA * 0.55),
-                ),
-              ),
-        )
+      ? Math.min(remainingPhaseA, candidateCap)
       : remainingPhaseA;
 
     try {
       let rawExtraction: T;
-      if (candidate === 'gemini') {
-        rawExtraction = await geminiPhaseA({
-          systemPrompt,
-          userMessage,
-          model: env.geminiModel,
-          timeoutMs,
-          signal,
-          apiKey: env.geminiApiKey,
-        });
-      } else if (
-        candidate === 'adaption-primary' ||
-        candidate === 'adaption-fallback'
-      ) {
-        rawExtraction = await adaptionPhaseA({
+      if (candidate === 'sarvam-primary' || candidate === 'sarvam-fallback') {
+        rawExtraction = await sarvamPhaseA({
           systemPrompt,
           userMessage,
           model:
-            candidate === 'adaption-primary'
-              ? env.adaptionPhaseAModel
-              : env.adaptionPhaseAFallbackModel,
+            candidate === 'sarvam-primary'
+              ? env.sarvamPrimaryModel
+              : env.sarvamFallbackModel,
+          timeoutMs,
+          signal,
+          apiKey: env.sarvamApiKey,
+        });
+      } else {
+        rawExtraction = await adaptionPhaseA({
+          systemPrompt,
+          userMessage,
+          model: env.adaptionModel,
           timeoutMs,
           signal,
           apiKey: env.adaptionApiKey,
-        });
-      } else {
-        const isPrimary = candidate === 'groq-primary';
-        const model = isPrimary ? env.groqPrimaryModel : env.groqFallbackModel;
-        rawExtraction = await groqPhaseA({
-          systemPrompt,
-          userMessage,
-          model,
-          timeoutMs,
-          signal,
-          apiKey: env.groqApiKey,
         });
       }
 
@@ -534,7 +503,15 @@ export async function runExtraction<T>(options: {
         throw makeCancelledPhaseAError();
       }
       // Never retry a timed-out model; always rotate to the next candidate.
-      errors.push(toProviderError(err, provider));
+      const providerErr = toProviderError(err, provider);
+      if (
+        candidate === 'sarvam-primary' &&
+        isAccountLevelAuthOrCreditError(providerErr)
+      ) {
+        // Shared SARVAM_API_KEY: jump straight to Adaption on auth/credits failure.
+        skipSarvamFallback = true;
+      }
+      errors.push(providerErr);
     }
   }
 
@@ -547,9 +524,8 @@ async function runPhaseBCandidates(options: {
   now: () => number;
   signal?: AbortSignal;
   phaseBDeadline: number;
-  groqPhaseB: typeof callGroqPhaseB;
+  sarvamPhaseB: typeof callSarvamPhaseB;
   adaptionPhaseB: typeof callAdaptionPhaseB;
-  geminiPhaseB: typeof callGeminiPhaseB;
 }): Promise<QuestionsResponse> {
   const {
     payloadInput,
@@ -557,9 +533,8 @@ async function runPhaseBCandidates(options: {
     now,
     signal,
     phaseBDeadline,
-    groqPhaseB,
+    sarvamPhaseB,
     adaptionPhaseB,
-    geminiPhaseB,
   } = options;
 
   if (!hasUnresolvedGaps(payloadInput) || signal?.aborted) {
@@ -571,9 +546,8 @@ async function runPhaseBCandidates(options: {
   const validGapIds = collectValidGapIds(payloadInput);
 
   const candidates: PhaseBCandidate[] = [
+    ...(env.sarvamApiKey ? (['sarvam'] as const) : []),
     ...(env.adaptionApiKey ? (['adaption'] as const) : []),
-    ...(env.geminiApiKey ? (['gemini'] as const) : []),
-    ...(env.groqApiKey ? (['groq-fallback'] as const) : []),
   ];
 
   let attempted = false;
@@ -591,46 +565,31 @@ async function runPhaseBCandidates(options: {
 
     const hasMore = i < candidates.length - 1;
     const timeoutMs = hasMore
-      ? Math.min(
-          PHASE_B_PRIMARY_CAP_MS,
-          remainingPhaseB,
-          Math.max(MIN_CANDIDATE_BUDGET_MS, Math.floor(remainingPhaseB * 0.65)),
-        )
+      ? Math.min(PHASE_B_PRIMARY_MS, remainingPhaseB)
       : remainingPhaseB;
 
     try {
       let rawQuestions: readonly PhaseBQuestion[];
-      if (candidate === 'adaption') {
+      if (candidate === 'sarvam') {
         attempted = true;
-        const result = await adaptionPhaseB({
+        const result = await sarvamPhaseB({
           systemPrompt: PHASE_B_SYSTEM_PROMPT,
           userMessage,
-          model: env.adaptionPhaseBModel,
+          model: env.sarvamPrimaryModel,
           timeoutMs,
           signal,
-          apiKey: env.adaptionApiKey,
-        });
-        rawQuestions = result.questions;
-      } else if (candidate === 'gemini') {
-        attempted = true;
-        const result = await geminiPhaseB({
-          systemPrompt: PHASE_B_SYSTEM_PROMPT,
-          userMessage,
-          model: env.geminiModel,
-          timeoutMs,
-          signal,
-          apiKey: env.geminiApiKey,
+          apiKey: env.sarvamApiKey,
         });
         rawQuestions = result.questions;
       } else {
         attempted = true;
-        const result = await groqPhaseB({
+        const result = await adaptionPhaseB({
           systemPrompt: PHASE_B_SYSTEM_PROMPT,
           userMessage,
-          model: env.groqFallbackModel,
+          model: env.adaptionModel,
           timeoutMs,
           signal,
-          apiKey: env.groqApiKey,
+          apiKey: env.adaptionApiKey,
         });
         rawQuestions = result.questions;
       }
@@ -680,7 +639,7 @@ function parseAnalyzeResponseOrThrow(payload: unknown): AnalyzeResponse {
 
 /**
  * Full BriefReady analysis pipeline:
- * Phase A (Groq / Adaption / Gemini overflow) → deterministic Verify + Scope-Clash → Phase B (verified gaps only).
+ * Phase A (Sarvam → Adaption) → deterministic Verify + Scope-Clash → Phase B (Sarvam → Adaption, verified gaps only).
  */
 export async function runAnalyzePipeline(
   request: AnalyzeRequest,
@@ -689,12 +648,10 @@ export async function runAnalyzePipeline(
   const env = deps?.env ?? getServerEnv();
   const now = deps?.now ?? Date.now;
   const signal = deps?.signal;
-  const groqPhaseA = deps?.callGroqPhaseA ?? callGroqPhaseA;
-  const groqPhaseB = deps?.callGroqPhaseB ?? callGroqPhaseB;
+  const sarvamPhaseA = deps?.callSarvamPhaseA ?? callSarvamPhaseA;
+  const sarvamPhaseB = deps?.callSarvamPhaseB ?? callSarvamPhaseB;
   const adaptionPhaseA = deps?.callAdaptionPhaseA ?? callAdaptionPhaseA;
   const adaptionPhaseB = deps?.callAdaptionPhaseB ?? callAdaptionPhaseB;
-  const geminiPhaseA = deps?.callGeminiPhaseA ?? callGeminiPhaseA;
-  const geminiPhaseB = deps?.callGeminiPhaseB ?? callGeminiPhaseB;
 
   const startMs = now();
   const totalDeadline = startMs + SERVER_BUDGET_MS;
@@ -707,14 +664,12 @@ export async function runAnalyzePipeline(
     systemPrompt: PHASE_A_SYSTEM_PROMPT,
     normalize: normalizePhaseAExtraction,
     unusable: isEmptyProjectExtraction,
-    request,
     env,
     now,
     signal,
     phaseADeadline,
-    groqPhaseA,
+    sarvamPhaseA,
     adaptionPhaseA,
-    geminiPhaseA,
   });
 
   // Deterministic quote verification & Scope-Clash rules (<50ms, zero tokens)
@@ -784,9 +739,8 @@ export async function runAnalyzePipeline(
     now,
     signal,
     phaseBDeadline,
-    groqPhaseB,
+    sarvamPhaseB,
     adaptionPhaseB,
-    geminiPhaseB,
   });
 
   return parseAnalyzeResponseOrThrow({
@@ -811,9 +765,8 @@ export async function runQuestionsPipeline(
   const env = deps?.env ?? getServerEnv();
   const now = deps?.now ?? Date.now;
   const signal = deps?.signal;
-  const groqPhaseB = deps?.callGroqPhaseB ?? callGroqPhaseB;
+  const sarvamPhaseB = deps?.callSarvamPhaseB ?? callSarvamPhaseB;
   const adaptionPhaseB = deps?.callAdaptionPhaseB ?? callAdaptionPhaseB;
-  const geminiPhaseB = deps?.callGeminiPhaseB ?? callGeminiPhaseB;
 
   const phaseBDeadline = now() + PHASE_B_BUDGET_MS;
 
@@ -830,9 +783,8 @@ export async function runQuestionsPipeline(
     now,
     signal,
     phaseBDeadline,
-    groqPhaseB,
+    sarvamPhaseB,
     adaptionPhaseB,
-    geminiPhaseB,
   });
 
   const parsed = QuestionsResponseSchema.safeParse(result);

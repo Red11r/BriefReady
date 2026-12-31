@@ -166,7 +166,7 @@ export function parseStructuredJson<T>(
 }
 
 export interface OpenAiStructuredOptions<T> {
-  provider: Exclude<LlmProvider, 'gemini'>;
+  provider: LlmProvider;
   providerLabel: string;
   baseURL: string;
   schemaName: string;
@@ -175,6 +175,7 @@ export interface OpenAiStructuredOptions<T> {
   userMessage: string;
   model: string;
   reasoningEffort: 'low' | 'none';
+  temperature?: number;
   maxTokens?: number;
   maxCompletionTokens?: number;
   timeoutMs: number;
@@ -186,7 +187,7 @@ export interface OpenAiStructuredOptions<T> {
  * Map errors thrown by the OpenAI SDK (`openai@7.x`) to normalized LlmProviderError values.
  */
 export function mapOpenAiError(
-  provider: Exclude<LlmProvider, 'gemini'>,
+  provider: LlmProvider,
   providerLabel: string,
   err: unknown,
   timedOut: boolean,
@@ -243,7 +244,6 @@ export function mapOpenAiError(
 /**
  * Execute a strict JSON Schema chat completion against an OpenAI-compatible provider.
  * Zero internal retries (`maxRetries: 0`) so the pipeline owns timeout budgets.
- * Never sets `reasoning_format: 'raw'` with `response_format` (Groq HTTP 400).
  */
 export async function runOpenAiStructured<T>(
   options: OpenAiStructuredOptions<T>,
@@ -277,6 +277,9 @@ export async function runOpenAiStructured<T>(
       {
         model: options.model,
         reasoning_effort: options.reasoningEffort,
+        ...(options.temperature !== undefined
+          ? { temperature: options.temperature }
+          : {}),
         ...(options.maxTokens !== undefined
           ? { max_tokens: options.maxTokens }
           : {}),

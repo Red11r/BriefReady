@@ -30,6 +30,7 @@ import {
   CLIENT_ABORT_MS,
   MAX_BRIEF_CHARS,
   PII_PLACEHOLDER_PATTERN,
+  SERVER_BUDGET_MS,
 } from '@/lib/constants';
 import {
   AnalyzeResponseSchema,
@@ -49,7 +50,9 @@ import {
   type PiiEntry,
 } from '@/lib/pii';
 import { computeReadiness, hasUnresolvedGaps, remainingSlots, uncoveredGaps } from '@/lib/readiness';
-import { useBriefUpdates } from './useBriefUpdates';
+import { prepareUpdate } from '@/lib/brief-draft';
+import { applyUpdate } from '@/lib/apply-update';
+import { UpdateResponseSchema } from '@/lib/update-contracts';
 import { getSampleById, SAMPLES } from '@/lib/samples';
 import {
   clearProjectsState,
@@ -79,6 +82,8 @@ interface ProjectRunState {
   lastSubmittedText: string;
   isRetryingQuestions: boolean;
   retryError: string | null;
+  isUpdating: boolean;
+  updateError: string | null;
 }
 
 const DEFAULT_PROJECT_RUN_STATE: ProjectRunState = {
@@ -89,6 +94,8 @@ const DEFAULT_PROJECT_RUN_STATE: ProjectRunState = {
   lastSubmittedText: '',
   isRetryingQuestions: false,
   retryError: null,
+  isUpdating: false,
+  updateError: null,
 };
 
 interface ProjectRunHandles {
@@ -99,6 +106,10 @@ interface ProjectRunHandles {
   retryAbortController: AbortController | null;
   retryRequestId: number;
   retryTimer: ReturnType<typeof setTimeout> | null;
+  updateAbortController: AbortController | null;
+  updateRequestId: number;
+  updateTimer: ReturnType<typeof setTimeout> | null;
+  updateRevision: number | null;
 }
 
 function getOrCreateRunHandles(
@@ -115,6 +126,10 @@ function getOrCreateRunHandles(
       retryAbortController: null,
       retryRequestId: 0,
       retryTimer: null,
+      updateAbortController: null,
+      updateRequestId: 0,
+      updateTimer: null,
+      updateRevision: null,
     };
     map.set(projectId, handles);
   }
@@ -272,8 +287,18 @@ function buildPhaseBRetryPayload(
   };
 }
 
+export interface BriefUpdatesController {
+  pending: boolean;
+  error: string | null;
+  submit: (selectionsOnly?: boolean) => Promise<void>;
+  cancel: () => void;
+  clearError: () => void;
+  undo: () => void;
+  resolveConflict: (conflictId: string, choice: 'keep' | 'use_incoming') => void;
+}
+
 export interface WorkspaceContextValue {
-  updates: ReturnType<typeof useBriefUpdates>;
+  updates: BriefUpdatesController;
   state: WorkspaceState;
   dispatch: (action: WorkspaceAction) => void;
   projects: ClientProject[];
@@ -364,7 +389,8 @@ export function WorkspaceProvider({ children }: { children: ReactNode }) {
       if (
         action.type === 'EDIT_FIELD' ||
         action.type === 'OVERRIDE_STATUS' ||
-        action.type === 'RESOLVE_QUESTION'
+        action.type === 'COMMIT_UPDATE' ||
+        action.type === 'RESOLVE_PENDING_CONFLICT'
       ) {
         triggerPetHop();
       }
@@ -450,6 +476,41 @@ export function WorkspaceProvider({ children }: { children: ReactNode }) {
     [stopProjectRetryRequest, updateProjectRun],
   );
 
+  const stopProjectUpdateRequest = useCallback((projectId: string) => {
+    const handles = runHandlesMapRef.current.get(projectId);
+    if (!handles) return;
+    handles.updateRequestId += 1;
+    handles.updateRevision = null;
+    handles.updateAbortController?.abort();
+    handles.updateAbortController = null;
+    if (handles.updateTimer) {
+      clearTimeout(handles.updateTimer);
+      handles.updateTimer = null;
+    }
+  }, []);
+
+  const cancelProjectUpdate = useCallback(
+    (projectId: string) => {
+      stopProjectUpdateRequest(projectId);
+      updateProjectRun(projectId, (prev) =>
+        prev.isUpdating || prev.updateError
+          ? { ...prev, isUpdating: false, updateError: null }
+          : prev,
+      );
+    },
+    [stopProjectUpdateRequest, updateProjectRun],
+  );
+
+  // Abort any in-flight update whose project revision changed due to edits/undo.
+  useEffect(() => {
+    for (const [projectId, handles] of runHandlesMapRef.current) {
+      if (handles.updateAbortController === null || handles.updateRevision === null) continue;
+      const project = projectsState.projects.find((p) => p.id === projectId);
+      if (project?.workspace.revision === handles.updateRevision) continue;
+      cancelProjectUpdate(projectId);
+    }
+  }, [projectsState.projects, cancelProjectUpdate]);
+
   const activeRun = runsByProjectId[activeProject.id] ?? DEFAULT_PROJECT_RUN_STATE;
   const {
     isAnalyzing,
@@ -459,6 +520,8 @@ export function WorkspaceProvider({ children }: { children: ReactNode }) {
     lastSubmittedText,
     isRetryingQuestions,
     retryError,
+    isUpdating,
+    updateError,
   } = activeRun;
 
   const analyzingStageById = useMemo<Record<string, AnalysisStage>>(() => {
@@ -579,6 +642,8 @@ export function WorkspaceProvider({ children }: { children: ReactNode }) {
         lastSubmittedText: textToAnalyze,
         isRetryingQuestions: false,
         retryError: null,
+        isUpdating: false,
+        updateError: null,
       }));
 
       if (pathname !== '/workspace') {
@@ -1000,6 +1065,7 @@ export function WorkspaceProvider({ children }: { children: ReactNode }) {
     (projectId: string) => {
       handleCancelAnalyze(projectId);
       cancelRetryQuestions(projectId);
+      stopProjectUpdateRequest(projectId);
       runHandlesMapRef.current.delete(projectId);
       setRunsByProjectId((prev) => {
         if (!(projectId in prev)) return prev;
@@ -1009,7 +1075,7 @@ export function WorkspaceProvider({ children }: { children: ReactNode }) {
       });
       dispatchProjects({ type: 'DELETE_PROJECT', payload: { projectId } });
     },
-    [cancelRetryQuestions, handleCancelAnalyze],
+    [cancelRetryQuestions, handleCancelAnalyze, stopProjectUpdateRequest],
   );
 
   const handleSelectSample = useCallback(
@@ -1077,6 +1143,7 @@ export function WorkspaceProvider({ children }: { children: ReactNode }) {
     for (const [id] of handlesMap) {
       handleCancelAnalyze(id);
       cancelRetryQuestions(id);
+      stopProjectUpdateRequest(id);
     }
     handlesMap.clear();
     setRunsByProjectId({});
@@ -1084,7 +1151,7 @@ export function WorkspaceProvider({ children }: { children: ReactNode }) {
     clearProjectsState();
     dispatchProjects({ type: 'CLEAR_ALL' });
     triggerPetHop();
-  }, [cancelRetryQuestions, handleCancelAnalyze, triggerPetHop]);
+  }, [cancelRetryQuestions, handleCancelAnalyze, stopProjectUpdateRequest, triggerPetHop]);
 
   const handleRetryQuestions = useCallback(async (
     analysis = state.analysis, revision = state.revision, deadline = Date.now() + CLIENT_ABORT_MS,
@@ -1236,8 +1303,195 @@ export function WorkspaceProvider({ children }: { children: ReactNode }) {
     updateProjectRun,
   ]);
 
-  const updates = useBriefUpdates(activeProject, projectsState.projects, dispatchProjects,
-    handleRetryQuestions, cancelRetryQuestions);
+  const submitUpdate = useCallback(
+    async (selectionsOnly = false) => {
+      const targetProjectId = activeProject.id;
+      const { analysis, revision, updateDraft } = state;
+      if (!analysis) return;
+
+      const handles = getOrCreateRunHandles(runHandlesMapRef.current, targetProjectId);
+      if (handles.updateAbortController) return;
+
+      const text = selectionsOnly ? '' : updateDraft.text.trim();
+      const hasTags = Object.keys(updateDraft.choices).length > 0;
+      if (!text && !hasTags) return;
+
+      if (text && state.sources.at(-1)?.text === text && !hasTags) {
+        updateProjectRun(targetProjectId, (prev) => ({
+          ...prev,
+          isUpdating: false,
+          updateError: 'This message is already in the brief.',
+        }));
+        return;
+      }
+
+      const controller = new AbortController();
+      const deadline = Date.now() + SERVER_BUDGET_MS;
+      const requestId = handles.updateRequestId + 1;
+      handles.updateRequestId = requestId;
+      handles.updateAbortController = controller;
+      handles.updateRevision = revision;
+      handles.updateTimer = setTimeout(() => controller.abort(), CLIENT_ABORT_MS);
+
+      cancelRetryQuestions(targetProjectId);
+      updateProjectRun(targetProjectId, (prev) => ({
+        ...prev,
+        isUpdating: true,
+        updateError: null,
+      }));
+
+      let error: string | null = null;
+      try {
+        let changes: ReturnType<typeof UpdateResponseSchema.parse>['changes'] = [];
+        let needsReview: ReturnType<typeof UpdateResponseSchema.parse>['needsReview'] = [];
+        let newMissing: ReturnType<typeof UpdateResponseSchema.parse>['newMissing'] = [];
+        let entries: PiiEntry[] = [];
+
+        if (text) {
+          const { body, piiEntries, ids } = prepareUpdate(
+            analysis,
+            text,
+            {
+              maskEmails: state.piiEnabled,
+              maskPhones: state.piiEnabled,
+              maskUrls: state.piiEnabled && state.maskUrls,
+              maskNames: state.piiEnabled && state.maskNames,
+              existingEntries: state.piiEntries,
+            },
+            effectiveProjectType,
+          );
+          entries = piiEntries;
+          const response = await fetch('/api/update', {
+            method: 'POST',
+            headers: { 'content-type': 'application/json' },
+            body: JSON.stringify(body),
+            signal: controller.signal,
+          });
+          const data: unknown = await response.json();
+          if (!response.ok) {
+            error = ApiErrorSchema.safeParse(data).data?.error ?? 'Update failed. Please retry.';
+            return;
+          }
+          const parsed = UpdateResponseSchema.parse(data);
+          changes = parsed.changes.map((change) => ({
+            ...change,
+            targets: change.targets.flatMap((ref) => ids.get(ref) ?? []),
+          }));
+          needsReview = parsed.needsReview;
+          newMissing = parsed.newMissing;
+
+          if (!hasTags && !changes.length && !needsReview.length && !newMissing.length) {
+            error = 'No clear update found. Add a little more detail and try again.';
+            return;
+          }
+        }
+
+        if (controller.signal.aborted || handles.updateRequestId !== requestId) return;
+
+        const result = applyUpdate(state, {
+          changes,
+          needsReview,
+          newMissing,
+          entries,
+          selectionsOnly,
+          now: new Date().toISOString(),
+        });
+        if (!result) {
+          error = 'No new decisions found. Your draft is still here.';
+          return;
+        }
+        dispatchProjects({
+          type: 'WORKSPACE_ACTION',
+          payload: {
+            projectId: targetProjectId,
+            action: { type: 'COMMIT_UPDATE', result, revision },
+          },
+        });
+        triggerPetHop();
+        void handleRetryQuestions(result.analysis, revision + 1, deadline);
+      } catch {
+        if (handles.updateRequestId === requestId) {
+          error = controller.signal.aborted
+            ? 'Update timed out. Your draft is saved.'
+            : 'Update failed. Your draft is saved. Try again.';
+        }
+      } finally {
+        if (handles.updateRequestId === requestId) {
+          if (handles.updateTimer) {
+            clearTimeout(handles.updateTimer);
+            handles.updateTimer = null;
+          }
+          handles.updateAbortController = null;
+          handles.updateRevision = null;
+          updateProjectRun(targetProjectId, (prev) => ({
+            ...prev,
+            isUpdating: false,
+            updateError: error,
+          }));
+        }
+      }
+    },
+    [
+      activeProject.id,
+      cancelRetryQuestions,
+      effectiveProjectType,
+      handleRetryQuestions,
+      state,
+      triggerPetHop,
+      updateProjectRun,
+    ],
+  );
+
+  const updates = useMemo<BriefUpdatesController>(
+    () => ({
+      pending: isUpdating,
+      error: updateError,
+      submit: submitUpdate,
+      cancel: () => cancelProjectUpdate(activeProject.id),
+      clearError: () => {
+        if (updateError) {
+          updateProjectRun(activeProject.id, (prev) => ({
+            ...prev,
+            updateError: null,
+          }));
+        }
+      },
+      undo: () => {
+        cancelProjectUpdate(activeProject.id);
+        cancelRetryQuestions(activeProject.id);
+        dispatchProjects({
+          type: 'WORKSPACE_ACTION',
+          payload: {
+            projectId: activeProject.id,
+            action: { type: 'UNDO_UPDATE' },
+          },
+        });
+      },
+      resolveConflict: (conflictId, choice) => {
+        dispatchProjects({
+          type: 'WORKSPACE_ACTION',
+          payload: {
+            projectId: activeProject.id,
+            action: {
+              type: 'RESOLVE_PENDING_CONFLICT',
+              payload: { conflictId, choice },
+            },
+          },
+        });
+        triggerPetHop();
+      },
+    }),
+    [
+      activeProject.id,
+      cancelProjectUpdate,
+      cancelRetryQuestions,
+      isUpdating,
+      submitUpdate,
+      triggerPetHop,
+      updateError,
+      updateProjectRun,
+    ],
+  );
 
   const inWorkspace = state.analysis !== null && state.verificationMeta !== null;
   const hasAnySavedContent = useMemo(

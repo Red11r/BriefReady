@@ -4,22 +4,17 @@
  * Server-only: never import from client components.
  * Reads `process.env` lazily at call time so builds never crash when keys are absent.
  */
-import { MAX_BRIEF_CHARS, OVERFLOW_CHARS_DEFAULT } from '../constants';
 
 export interface ServerEnv {
-  groqApiKey: string | null;
+  sarvamApiKey: string | null;
   adaptionApiKey: string | null;
-  geminiApiKey: string | null;
-  overflowChars: number;
-  groqPrimaryModel: string;
-  groqFallbackModel: string;
-  adaptionPhaseAModel: string;
-  adaptionPhaseAFallbackModel: string;
-  adaptionPhaseBModel: string;
-  geminiModel: string;
+  sarvamPrimaryModel: string;
+  sarvamFallbackModel: string;
+  sarvamPrismModel: string;
+  adaptionModel: string;
 }
 
-export type LlmProvider = 'groq' | 'adaption' | 'gemini';
+export type LlmProvider = 'sarvam' | 'adaption';
 
 export type LlmErrorKind =
   | 'missing_key'
@@ -63,43 +58,18 @@ function readOptionalEnv(name: string): string | null {
   return trimmed.length > 0 ? trimmed : null;
 }
 
-function readPositiveIntClamped(
-  name: string,
-  fallback: number,
-  max: number,
-): number {
-  const raw = readOptionalEnv(name);
-  if (raw === null || !/^\d+$/.test(raw)) return fallback;
-  const parsed = Number.parseInt(raw, 10);
-  if (!Number.isSafeInteger(parsed) || parsed <= 0) return fallback;
-  return Math.min(parsed, max);
-}
-
 /**
  * Read server environment variables lazily.
  * Safe to invoke during build/SSR/tests even when keys are unset or blank.
  */
 export function getServerEnv(): ServerEnv {
   return {
-    groqApiKey: readOptionalEnv('GROQ_API_KEY'),
+    sarvamApiKey: readOptionalEnv('SARVAM_API_KEY'),
     adaptionApiKey: readOptionalEnv('ADAPTION_API_KEY'),
-    geminiApiKey: readOptionalEnv('GEMINI_API_KEY'),
-    overflowChars: readPositiveIntClamped(
-      'OVERFLOW_CHARS',
-      OVERFLOW_CHARS_DEFAULT,
-      MAX_BRIEF_CHARS,
-    ),
-    groqPrimaryModel:
-      readOptionalEnv('GROQ_PRIMARY_MODEL') ?? 'openai/gpt-oss-120b',
-    groqFallbackModel:
-      readOptionalEnv('GROQ_FALLBACK_MODEL') ?? 'openai/gpt-oss-20b',
-    adaptionPhaseAModel:
-      readOptionalEnv('ADAPTION_PHASE_A_MODEL') ?? 'qwen4-35b-a3b',
-    adaptionPhaseAFallbackModel:
-      readOptionalEnv('ADAPTION_PHASE_A_FALLBACK_MODEL') ??
-      'deepseek-v4.1-flash-1017',
-    adaptionPhaseBModel:
-      readOptionalEnv('ADAPTION_PHASE_B_MODEL') ?? 'qwen4-35b-a3b',
-    geminiModel: readOptionalEnv('GEMINI_MODEL') ?? 'gemini-3.5-flash-lite',
+    sarvamPrimaryModel: readOptionalEnv('SARVAM_PRIMARY_MODEL') ?? 'glm5.3-flash',
+    sarvamFallbackModel:
+      readOptionalEnv('SARVAM_FALLBACK_MODEL') ?? 'sarvam-105b',
+    sarvamPrismModel: readOptionalEnv('SARVAM_PRISM_MODEL') ?? 'sarvam-prism',
+    adaptionModel: readOptionalEnv('ADAPTION_MODEL') ?? 'qwen4-35b-a3b',
   };
 }

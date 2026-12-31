@@ -34,6 +34,7 @@ export interface MaskPiiOptions {
   maskPhones?: boolean;
   maskUrls?: boolean;
   maskNames?: boolean;
+  existingEntries?: readonly PiiEntry[];
 }
 
 export interface MaskPiiCounts {
@@ -251,6 +252,7 @@ export function maskPii(
     maskPhones = true,
     maskUrls = false,
     maskNames = false,
+    existingEntries = [],
   } = options;
 
   const accepted: CandidateMatch[] = [];
@@ -351,6 +353,16 @@ export function maskPii(
     url: 0,
     name: 0,
   };
+  const reservedPlaceholders = new Set<string>();
+  for (const existing of existingEntries) {
+    reservedPlaceholders.add(existing.placeholder);
+    const match = existing.placeholder.match(/^\[([A-Z]+)_(\d+)\]$/);
+    if (!match) continue;
+    const seqNum = Number.parseInt(match[2], 10);
+    if (Number.isFinite(seqNum) && match[1] === PLACEHOLDER_PREFIX[existing.kind]) {
+      nextSeqByKind[existing.kind] = Math.max(nextSeqByKind[existing.kind], seqNum);
+    }
+  }
 
   let maskedText = '';
   let origCursor = 0;
@@ -361,10 +373,11 @@ export function maskPii(
     counts.total += 1;
     let seq = nextSeqByKind[item.kind] + 1;
     let placeholder = `[${PLACEHOLDER_PREFIX[item.kind]}_${seq}]`;
-    while (rawText.includes(placeholder)) {
+    while (rawText.includes(placeholder) || reservedPlaceholders.has(placeholder)) {
       seq += 1;
       placeholder = `[${PLACEHOLDER_PREFIX[item.kind]}_${seq}]`;
     }
+    reservedPlaceholders.add(placeholder);
     nextSeqByKind[item.kind] = seq;
 
     maskedText += rawText.slice(origCursor, item.origStart);

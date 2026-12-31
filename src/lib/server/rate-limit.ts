@@ -114,3 +114,8 @@ export const questionsRateLimiter = createRateLimiter({
   maxRequests: 20,
   windowMs: 60_000,
 });
+
+export const updateRateLimiter = createRateLimiter({
+  maxRequests: 24,
+  windowMs: 60_000,
+});

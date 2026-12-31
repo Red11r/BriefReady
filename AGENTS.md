@@ -1,6 +1,6 @@
 # BriefReady — Agent Instructions
 
-Client brief clarity workspace (Team Unstable — NSUT, Round 2). Canonical scope, 3-provider LLM routing, timeout math, privacy caveats, and submission checklist live in [docs/plan.md](docs/plan.md); open work lives in [docs/tasks.md](docs/tasks.md).
+Client brief clarity workspace (Team Unstable — NSUT, Round 2). Canonical scope, 2-provider LLM routing (Sarvam + Adaption), timeout math, privacy caveats, and submission checklist live in [docs/plan.md](docs/plan.md); open work lives in [docs/tasks.md](docs/tasks.md).
 
 ## Non-Negotiable Invariants
 
@@ -15,8 +15,8 @@ Client brief clarity workspace (Team Unstable — NSUT, Round 2). Canonical scop
 ## Stack & Guardrails
 
 - **Pinned baseline:** Next.js `16.5.3` (App Router), React `19`, Tailwind CSS `4.3.5` (`@tailwindcss/postcss`), TS `5`, Zod `4.6.7`, Vitest `5.1.2`.
-- **`$0` LLM guardrails:** Never set `reasoning_format: 'raw'` with `response_format` (Groq HTTP 400); keep `max_tokens` for Adaption vLLM; watch Groq's 8K TPM cap. Full routing order, model defaults, and privacy caveats → [docs/plan.md](docs/plan.md).
-- **Node.js runtime only:** Do **not** set `export const runtime = 'edge'`. Export `maxDuration = 60` on API routes; cap server budget `≤21s` (`13s` Phase A + `<50ms` verify + `7s` Phase B) inside a `24s` client abort.
+- **LLM guardrails:** Keep `reasoning_effort: 'none'` for `sarvam-105b` and `'low'` + higher `max_tokens` for `glm5.3-flash` (does not accept `'none'`); keep `max_tokens` for Adaption vLLM; short-circuit `glm5.3-flash` on `401/402/403` from `sarvam-105b`. Full routing order, model defaults, and privacy caveats → [docs/plan.md](docs/plan.md).
+- **Node.js runtime only:** Do **not** set `export const runtime = 'edge'`. Export `maxDuration = 60` on API routes; cap server budget `≤30s` (`22s` Phase A or `18s` update + `≤1.5s` Prism + `<50ms` verify + `8s` Phase B) inside a `34s` client abort.
 - **Turbopack & Tailwind v4:** No custom `webpack` config. Use `@import "tailwindcss";`, `@theme {}`, and `@layer base` resets in `globals.css` (no `tailwind.config.js`).
 - **Zod v4 strict schemas:** Use native `z.toJSONSchema()` (no `zod-to-json-schema`). Avoid `z.date()`, `z.map()`, `z.set()`. All object fields `required` (`.nullable()`, not `.optional()`) with `additionalProperties: false`.
 - **Next 16 / React 19 / OS hygiene:** Treat `params`/`searchParams` as async. Read `window`/`sessionStorage` inside `useEffect`. Keep `git config core.ignorecase false` for Windows → Linux casing safety.

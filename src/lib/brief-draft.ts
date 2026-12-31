@@ -1,117 +1,103 @@
 import { z } from 'zod';
-import type { BriefAnalysis, ClarifyingQuestion } from './contracts';
+import type { BriefAnalysis } from './contracts';
 import { MAX_BRIEF_CHARS } from './constants';
 import { activeGaps, isQuestionResolved } from './readiness';
-import { maskPii, type MaskPiiOptions } from './pii';
+import { maskPii, type MaskPiiOptions, type PiiEntry } from './pii';
 import type { UpdateRequest } from './update-contracts';
 
-const CopiedQuestionSchema = z.object({
-  id: z.string(),
-  prompt: z.string(),
-  options: z.array(z.object({ id: z.string(), label: z.string(), text: z.string() })),
-});
 export const DraftSchema = z.object({
   text: z.string().max(MAX_BRIEF_CHARS),
+  /** Staged mention tags keyed by `questionId -> optionId`. */
   choices: z.record(z.string(), z.string()),
-  copied: z.array(CopiedQuestionSchema),
-  ambiguousNumbers: z.array(z.number()),
 });
 export type Draft = z.infer<typeof DraftSchema>;
+
 export const newDraft = (): Draft => ({
   text: '',
   choices: {},
-  copied: [],
-  ambiguousNumbers: [],
 });
-export const SourcesSchema = z.array(
-  z.object({ id: z.string(), text: z.string().max(MAX_BRIEF_CHARS) }),
-);
+
+export const SourceEntrySchema = z.object({
+  id: z.string(),
+  label: z.string().optional(),
+  text: z.string().max(MAX_BRIEF_CHARS),
+});
+export type SourceEntry = z.infer<typeof SourceEntrySchema>;
+
+export const SourcesSchema = z.array(SourceEntrySchema);
 export type Sources = z.infer<typeof SourcesSchema>;
 
-export function sourceText(entries: Sources) {
+export interface SourceRange {
+  id: string;
+  label: string;
+  text: string;
+  start: number;
+  end: number;
+}
+
+export function sourceDivider(index: number): string {
+  return index === 0 ? '' : `\n\n— Update ${index} —\n`;
+}
+
+export function sourceText(entries: Sources): string {
   return entries
-    .map(({ text }, i) => (i ? '\n\n— Update ' + i + ' —\n' + text : text))
+    .map(({ text }, i) => sourceDivider(i) + text)
     .join('');
 }
 
-export function snapshotCopy(draft: Draft, questions: ClarifyingQuestion[]): Draft {
-  const copied = questions
-    .filter((q) => !q.dismissed && !q.review && !isQuestionResolved(q))
-    .sort((a, b) => a.rank - b.rank)
-    .map(({ id, prompt, options }) => ({
-      id,
-      prompt,
-      options: options.map(({ id, label, text }) => ({ id, label, text })),
-    }));
-  const ambiguous = new Set(draft.ambiguousNumbers);
-  draft.copied.forEach((previous, index) => {
-    if (JSON.stringify(previous) !== JSON.stringify(copied[index])) ambiguous.add(index + 1);
+/**
+ * Compute exact UTF-16 ranges for each submitted source entry inside `sourceText(entries)`
+ * so the Source Pane can render clean separate sections while keeping span offsets exact.
+ */
+export function buildSourceRanges(entries: Sources): SourceRange[] {
+  const ranges: SourceRange[] = [];
+  let cursor = 0;
+  entries.forEach((entry, i) => {
+    const divider = sourceDivider(i);
+    cursor += divider.length;
+    const start = cursor;
+    const end = start + entry.text.length;
+    ranges.push({
+      id: entry.id,
+      label: entry.label ?? (i === 0 ? 'Original brief' : `Update ${i}`),
+      text: entry.text,
+      start,
+      end,
+    });
+    cursor = end;
   });
-  return { ...draft, copied, ambiguousNumbers: [...ambiguous] };
-}
-
-export function readNumberedAnswers(draft: Draft, analysis: BriefAnalysis) {
-  const choices = new Map(Object.entries(draft.choices));
-  const numbers = new Map<string, { start: number; token: string }>();
-  const invalid: string[] = [];
-  const disputed = new Set<number>();
-  // Restrict matching to a list of option codes. Never parse product codes in prose.
-  const text = draft.text.trim();
-  if (!/^(?:\d{1,2}\s*[.)-]?\s*[abc](?:[\s,;]+|$))+$/i.test(text)) {
-    return { choices, numbers, invalid, text };
-  }
-  for (const match of text.matchAll(/(\d{1,2})\s*[.)-]?\s*([abc])/gi)) {
-    const index = Number(match[1]);
-    const saved = draft.copied[index - 1];
-    const question = saved && analysis.questions.find((q) => q.id === saved.id);
-    const opt = saved?.options.find((o) => o.label === match[2].toUpperCase());
-    if (
-      !question ||
-      question.dismissed ||
-      question.prompt !== saved.prompt ||
-      !opt ||
-      !question.options.some(
-        (o) => o.id === opt.id && o.text === opt.text && o.label === opt.label,
-      ) ||
-      draft.ambiguousNumbers.includes(index) ||
-      disputed.has(index) ||
-      (choices.has(question.id) && choices.get(question.id) !== opt.id) ||
-      (isQuestionResolved(question) && question.selectedOptionId !== opt.id)
-    ) {
-      invalid.push(match[0]);
-      disputed.add(index);
-      if (question && choices.has(question.id)) {
-        if (numbers.has(question.id)) invalid.push(numbers.get(question.id)!.token);
-        choices.delete(question.id);
-        numbers.delete(question.id);
-      }
-      continue;
-    }
-    if (!choices.has(question.id))
-      numbers.set(question.id, { start: match.index, token: match[0] });
-    choices.set(question.id, opt.id);
-  }
-  return { choices, numbers, invalid, text: '' };
+  return ranges;
 }
 
 export function prepareUpdate(
   analysis: BriefAnalysis,
   text: string,
-  privacy: MaskPiiOptions,
+  privacy: MaskPiiOptions & { existingEntries?: readonly PiiEntry[] },
   projectType: UpdateRequest['entry']['projectType'],
 ) {
   const { maskedText, piiEntries } = maskPii(text, privacy);
   const active = activeGaps(analysis);
   const ids = new Map<string, string>();
   const context: UpdateRequest['context'] = [];
+
   function add(kind: UpdateRequest['context'][number]['kind'], id: string, label: string) {
     if (context.length >= 60 || !label.trim()) return;
     const ref = 'r' + context.length;
     ids.set(ref, id);
-    context.push({ ref, kind, label: maskPii(label, privacy).maskedText.slice(0, 400) });
+    context.push({
+      ref,
+      kind,
+      label: maskPii(label, { ...privacy, existingEntries: piiEntries }).maskedText.slice(0, 400),
+    });
   }
+
   for (const q of active.questions) {
-    if (!q.dismissed && !q.review && !isQuestionResolved(q)) add('question', q.id, q.prompt);
+    if (!q.dismissed && !isQuestionResolved(q)) {
+      const optionHint = q.options.length
+        ? ` [Options: ${q.options.map((o) => o.text).join('; ')}]`
+        : '';
+      add('question', q.id, `${q.prompt}${optionHint}`);
+    }
   }
   for (const m of active.missingItems) add('missing', m.id, m.label);
   for (const a of active.ambiguousItems) {
@@ -124,6 +110,7 @@ export function prepareUpdate(
     }
   }
   for (const c of active.checklist) add('checklist', c.id, c.label);
+
   const body: UpdateRequest = {
     entry: {
       rawText: maskedText,

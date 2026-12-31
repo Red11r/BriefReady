@@ -20,10 +20,12 @@ import type {
   VerificationMeta,
 } from '@/lib/contracts';
 import { buildMaskedDisplay, type MaskedDisplay, type PiiEntry } from '@/lib/pii';
+import { buildSourceRanges, type Sources } from '@/lib/brief-draft';
 import { buildRenderRuns, type RenderHighlight } from '@/lib/verifier';
 
 export interface SourcePaneProps {
   rawText: string;
+  sources?: Sources;
   analysis: BriefAnalysis;
   verificationMeta: VerificationMeta;
   piiEntries: readonly PiiEntry[];
@@ -108,6 +110,7 @@ const SEVERITY_CONFIG: Record<
 
 export function SourcePane({
   rawText,
+  sources,
   analysis,
   verificationMeta,
   piiEntries,
@@ -132,6 +135,42 @@ export function SourcePane({
     () => buildRenderRuns(display.text.length, display.spans),
     [display.text.length, display.spans],
   );
+
+  // Separate visual sections when follow-up updates have been appended, preserving exact offsets.
+  const sourceSections = useMemo(() => {
+    if (!sources || sources.length <= 1) return null;
+    const rawRanges = buildSourceRanges(sources);
+    if (!effectiveMasked) {
+      return rawRanges.map((r) => ({ ...r, displayStart: r.start, displayEnd: r.end }));
+    }
+    const validEntries = [...piiEntries]
+      .filter((e) => e.origStart >= 0 && e.origEnd >= e.origStart && e.origEnd <= rawText.length)
+      .sort((a, b) => a.origStart - b.origStart || a.origEnd - b.origEnd);
+    let cursor = 0;
+    const applied: Array<{ origStart: number; origEnd: number; delta: number }> = [];
+    for (const e of validEntries) {
+      if (e.origStart < cursor) continue;
+      applied.push({ origStart: e.origStart, origEnd: e.origEnd, delta: e.placeholder.length - (e.origEnd - e.origStart) });
+      cursor = e.origEnd;
+    }
+    const mapPos = (pos: number) => {
+      let d = 0;
+      for (const a of applied) {
+        if (pos <= a.origStart) break;
+        if (pos >= a.origEnd) {
+          d += a.delta;
+        } else {
+          return a.origStart + d;
+        }
+      }
+      return pos + d;
+    };
+    return rawRanges.map((r) => ({
+      ...r,
+      displayStart: mapPos(r.start),
+      displayEnd: mapPos(r.end),
+    }));
+  }, [sources, effectiveMasked, piiEntries, rawText.length]);
 
   const unverifiedSpans = useMemo(
     () =>
@@ -236,6 +275,52 @@ export function SourcePane({
           <p className="text-xs italic text-ink-muted">
             No source text loaded. Add brief details manually in the Brief pane.
           </p>
+        ) : sourceSections ? (
+          <div className="space-y-4">
+            {sourceSections.map((section, sectionIdx) => (
+              <div
+                key={section.id}
+                className={sectionIdx > 0 ? 'border-t border-line pt-3' : undefined}
+              >
+                <p className="mb-1.5 text-[10.5px] font-semibold uppercase tracking-wider text-ink-subtle">
+                  {section.label}
+                </p>
+                <p className="whitespace-pre-wrap break-words font-sans text-sm leading-7 text-ink/92">
+                  {renderRuns.map((run) => {
+                    const start = Math.max(run.start, section.displayStart);
+                    const end = Math.min(run.end, section.displayEnd);
+                    if (end <= start) return null;
+                    const segment = display.text.slice(start, end);
+                    if (run.highlight === 'none') {
+                      return <span key={`${section.id}-${start}-${end}`}>{segment}</span>;
+                    }
+                    const isActive =
+                      activeItemId !== null &&
+                      (run.spanIds.includes(activeItemId) ||
+                        run.linkedItemIds.includes(activeItemId));
+                    const targetId = run.linkedItemIds[0] ?? run.spanIds[0] ?? null;
+                    return (
+                      <button
+                        key={`${section.id}-${start}-${end}`}
+                        type="button"
+                        data-active-match={isActive ? 'true' : undefined}
+                        onClick={() => onSelectItem(isActive ? null : targetId)}
+                        aria-pressed={isActive}
+                        title={`Linked highlight (${run.highlight}) — click to sync panes`}
+                        className={`inline cursor-pointer rounded-xs px-0.5 text-left transition focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ink ${HIGHLIGHT_CLASSES[run.highlight]} ${
+                          isActive
+                            ? 'ring-2 ring-ink ring-offset-1 ring-offset-surface-muted'
+                            : ''
+                        }`.trim()}
+                      >
+                        <mark className="bg-transparent text-inherit">{segment}</mark>
+                      </button>
+                    );
+                  })}
+                </p>
+              </div>
+            ))}
+          </div>
         ) : (
           <p className="whitespace-pre-wrap break-words font-sans text-sm leading-7 text-ink/92">
             {renderRuns.map((run) => {

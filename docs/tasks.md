@@ -6,9 +6,17 @@ Open Round 2 items only. Completed Phase 0–4 build tasks are pruned; canonical
 
 The [shared update workflow](plan.md#results-workspace-implementation-plan) supersedes the older per-question inputs described below.
 
-- [x] Batch selections, masked message updates, verified automatic answers, review of conflicting values, follow-up refresh, source history, session migration and one-step undo.
+- [x] Mention-tag answer staging (`@Q1 · B`), masked message updates (`/api/update` with single server-side verification & dedicated `updateRateLimiter`), `pendingConflicts` inline resolution (replacing synthetic `review` questions), collision-free PII placeholders across updates, labeled source sections, legacy action cleanup, session migration, and one-step undo.
 - [x] Offline tests and desktop/mobile Chromium checks with simulated provider responses, including project switching, cancellation and recovery.
 - [ ] Check live update extraction on English and Hinglish messages before deployment. Include partial answers, corrections and provider outages.
+
+## Sarvam Token Factory (`sarvam-105b` + `glm5.3-flash` + `sarvam-prism`) *(see [plan.md](plan.md#sarvam-token-factory-integration-sarvam-105b--glm53-flash--sarvam-prism))*
+
+- [x] **Live contract smoke test** — Confirmed Bearer auth, `sarvam-105b` (`reasoning_effort: 'none'`), `glm5.3-flash` (`reasoning_effort: 'low'`), and `sarvam-prism` `/v2/systemone` (`answers` + `noul` + `choice.criteria`).
+- [x] **Adapters, cleanup & pipeline cutover** — Removed Groq, Gemini, `@google/genai`, and `OVERFLOW_CHARS`; added `llm-sarvam.ts` & `sarvam-prism.ts` (`≤1.5s`, fail-safe); wired `sarvam-105b` → `glm5.3-flash` → Adaption (`401/402/403` short-circuit) and `evaluateUpdateWithPrism()` strictly after `verifyUpdateChanges()`.
+- [x] **Tests, docs & privacy page** — Updated `llm-adapters`, `sarvam-prism`, `server-pipeline`, `brief-updates`, `.env.example`, `/privacy`, `README.md`, `AGENTS.md`, `PRODUCT.md`, and `docs/plan.md`.
+- [x] **Glm5.3-flash timeout & temperature tuning** — Benchmarked short/medium/10k briefs: `temperature: 0` cut `glm5.3-flash` reasoning tokens to `0–5` (`3.7–5.1s` across all sizes); bumped Phase A caps to `5.5s` / `5.5s` inside `14s` (`14s + 7s = 21s`).
+- [ ] **Post-cutover check** — Confirm Sarvam opt-out/retention policy text and verify post-Dec 31, 2026 console pricing.
 
 ## Open Polish & Verification
 

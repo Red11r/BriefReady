@@ -69,62 +69,43 @@ const AI_ITEMS = [
 const NORMAL_CHAIN = [
   {
     step: '1',
-    provider: 'Groq',
-    models: ['openai/gpt-oss-120b'],
+    provider: 'Sarvam Token Factory',
+    models: ['glm5.3-flash'],
   },
   {
     step: '2',
-    provider: 'Adaption Labs',
-    models: ['qwen4-35b-a3b', 'deepseek-v4.1-flash-1017'],
+    provider: 'Sarvam Token Factory',
+    models: ['sarvam-105b'],
   },
   {
     step: '3',
-    provider: 'Groq',
-    models: ['openai/gpt-oss-20b'],
-  },
-  {
-    step: '4',
-    provider: 'Gemini',
-    models: ['gemini-3.5-flash-lite'],
+    provider: 'Adaption Labs',
+    models: ['qwen4-35b-a3b'],
   },
 ] as const;
 
-const OVERFLOW_CHAIN = ['Adaption Labs', 'Gemini', 'Groq'] as const;
-
-const PHASE_B_CHAIN = ['Adaption Labs', 'Gemini', 'Groq'] as const;
+const PHASE_B_CHAIN = ['Sarvam Token Factory', 'Adaption Labs'] as const;
 
 const PROVIDERS = [
   {
-    name: 'Groq',
-    badge: 'No-training default',
-    icon: 'check' as const,
-    tone: 'border-badge-verified-border bg-badge-verified-bg text-badge-verified-fg',
-    cardBorder: 'border-line hover:border-line-strong',
-    cardBg: 'bg-surface-muted/45',
-    summary: 'No-training default with abuse logs retained for up to 30 days.',
-    role: 'Primary on normal briefs (< 8,000 chars) and fallback across both phases.',
+    name: 'Sarvam Token Factory',
+    badge: 'India-hosted · Primary',
+    tone: 'border-badge-unverified-border bg-badge-unverified-bg text-badge-unverified-fg',
+    cardBorder: 'border-badge-unverified-border/60 hover:border-badge-unverified-border',
+    cardBg: 'bg-badge-unverified-bg/35',
+    summary:
+      'Runs primary extraction, updates, Phase B, and calibrated System-1 checks (sarvam-prism). Standard accounts are opt-in for model training by default unless opted out in workspace settings; check retention settings (minimum 1-day retention shown on account).',
+    role: 'Primary across Phase A, /api/update, Phase B, and post-verification Prism checks.',
   },
   {
     name: 'Adaption Labs',
     badge: 'Caveat · Feb 2026 policy',
-    icon: 'warning' as const,
     tone: 'border-badge-unverified-border bg-badge-unverified-bg text-badge-unverified-fg',
     cardBorder: 'border-badge-unverified-border/60 hover:border-badge-unverified-border',
     cardBg: 'bg-badge-unverified-bg/35',
     summary:
       'Routes AI inputs and outputs through third-party sub-processors (e.g., Google Cloud AI, Fireworks, Together.ai, AWS AI, FriendliAI) with no explicit zero-data-retention or general API non-training clause stated. Retention up to 3 months post-account termination.',
-    role: 'Secondary on normal briefs, primary on overflow briefs (≥ 8,000 chars) and Phase B.',
-  },
-  {
-    name: 'Gemini Free Tier',
-    badge: 'Caveat · Free tier',
-    icon: 'warning' as const,
-    tone: 'border-badge-unverified-border bg-badge-unverified-bg text-badge-unverified-fg',
-    cardBorder: 'border-badge-unverified-border/60 hover:border-badge-unverified-border',
-    cardBg: 'bg-badge-unverified-bg/35',
-    summary:
-      'Google may review or use prompts to improve models. By default only verified structured gaps reach Phase B.',
-    role: 'Oversized or fallback Phase A briefs reach Gemini only when earlier providers are absent or fail.',
+    role: 'Fallback provider if Sarvam is unavailable, rate-limited, or times out.',
   },
 ] as const;
 
@@ -397,9 +378,9 @@ export default function PrivacyPage() {
                   </h2>
                   <p className="mt-3 max-w-2xl text-sm leading-relaxed text-ink-muted sm:text-base">
                     Requests stay inside a hard server timeout budget of{' '}
-                    <span className="font-mono text-[0.9em] text-ink">≤ 21s</span>{' '}
-                    with automatic fallback across three providers if one rate-limits
-                    or times out.
+                    <span className="font-mono text-[0.9em] text-ink">≤ 30s</span>{' '}
+                    with automatic fallback from Sarvam Token Factory to Adaption
+                    Labs if a model rate-limits or times out.
                   </p>
                 </div>
               </div>
@@ -412,21 +393,19 @@ export default function PrivacyPage() {
                       Phase A — Extraction
                     </h3>
                     <span className="font-mono text-xs tabular-nums text-ink-subtle">
-                      Budget ≤ 13s · Input: PII-masked brief
+                      Budget ≤ 22s · Input: PII-masked brief
                     </span>
                   </div>
 
                   <div className="mt-5 overflow-hidden rounded-xl border border-line bg-void/50">
                     <div className="border-b border-line bg-surface-muted/45 px-4 py-2 font-mono text-[11px] text-ink-subtle">
-                      Normal (&lt; 8,000 chars)
+                      All briefs (up to 15,000 chars)
                     </div>
-                    <ol className="grid sm:grid-cols-2">
+                    <ol className="grid sm:grid-cols-3">
                       {NORMAL_CHAIN.map((node, idx) => {
                         const isPrimary = node.step === '1';
                         const borderClasses = [
-                          idx < 3 ? 'border-b border-line' : '',
-                          idx < 2 ? 'sm:border-b' : 'sm:border-b-0',
-                          idx % 2 === 0 ? 'sm:border-r sm:border-line' : '',
+                          idx < 2 ? 'border-b border-line sm:border-b-0 sm:border-r' : '',
                         ]
                           .filter(Boolean)
                           .join(' ');
@@ -480,25 +459,10 @@ export default function PrivacyPage() {
 
                   <div className="mt-3 flex flex-wrap items-baseline justify-between gap-x-4 gap-y-1.5 rounded-xl border border-line bg-void/50 px-4 py-2.5 text-xs">
                     <span className="font-mono text-[11px] text-ink-subtle">
-                      Overflow (≥ 8,000 chars)
+                      Updates (/api/update)
                     </span>
-                    <span className="inline-flex flex-wrap items-center gap-2">
-                      {OVERFLOW_CHAIN.map((name, idx) => (
-                        <span
-                          key={name}
-                          className="inline-flex items-center gap-2"
-                        >
-                          <span className="font-medium text-ink">{name}</span>
-                          {idx < OVERFLOW_CHAIN.length - 1 && (
-                            <span
-                              aria-hidden="true"
-                              className="text-ink-subtle"
-                            >
-                              →
-                            </span>
-                          )}
-                        </span>
-                      ))}
+                    <span className="font-medium text-ink">
+                      Same chain (18s cap) → quote check → sarvam-prism (≤ 1.5s)
                     </span>
                   </div>
                 </div>
@@ -519,7 +483,7 @@ export default function PrivacyPage() {
                       Phase B — A/B/C Questions
                     </h3>
                     <span className="font-mono text-xs tabular-nums text-ink-subtle">
-                      Budget ≤ 7s · Input: verified gaps only
+                      Budget ≤ 8s · Input: verified gaps only
                     </span>
                   </div>
 
@@ -575,7 +539,7 @@ export default function PrivacyPage() {
                 </div>
               </div>
 
-              <div className="privacy-card-reveal mt-8 grid gap-4 md:grid-cols-3">
+              <div className="privacy-card-reveal mt-8 grid gap-4 md:grid-cols-2">
                 {PROVIDERS.map((provider) => (
                   <article
                     key={provider.name}
@@ -585,46 +549,27 @@ export default function PrivacyPage() {
                       <span
                         className={`inline-flex h-6 items-center gap-1.5 rounded-full border pl-[5px] pr-[8px] text-[11px] font-medium ${provider.tone}`}
                       >
-                        {provider.icon === 'check' ? (
-                          <svg
-                            width="12"
-                            height="12"
-                            viewBox="0 0 256 256"
-                            fill="none"
-                            aria-hidden="true"
-                            className="shrink-0"
-                          >
-                            <path
-                              d="M216 72 104 184l-56-56"
-                              stroke="currentColor"
-                              strokeWidth="26"
-                              strokeLinecap="round"
-                              strokeLinejoin="round"
-                            />
-                          </svg>
-                        ) : (
-                          <svg
-                            width="12"
-                            height="12"
-                            viewBox="0 0 256 256"
-                            fill="none"
-                            aria-hidden="true"
-                            className="shrink-0"
-                          >
-                            <path
-                              d="M128 32 24 212h208L128 32Z"
-                              stroke="currentColor"
-                              strokeWidth="22"
-                              strokeLinejoin="round"
-                            />
-                            <path
-                              d="M128 104v44M128 180h.01"
-                              stroke="currentColor"
-                              strokeWidth="22"
-                              strokeLinecap="round"
-                            />
-                          </svg>
-                        )}
+                        <svg
+                          width="12"
+                          height="12"
+                          viewBox="0 0 256 256"
+                          fill="none"
+                          aria-hidden="true"
+                          className="shrink-0"
+                        >
+                          <path
+                            d="M128 32 24 212h208L128 32Z"
+                            stroke="currentColor"
+                            strokeWidth="22"
+                            strokeLinejoin="round"
+                          />
+                          <path
+                            d="M128 104v44M128 180h.01"
+                            stroke="currentColor"
+                            strokeWidth="22"
+                            strokeLinecap="round"
+                          />
+                        </svg>
                         <span>{provider.badge}</span>
                       </span>
                       <h3 className="mt-4 font-display text-xl font-medium tracking-[-0.02em] text-ink">

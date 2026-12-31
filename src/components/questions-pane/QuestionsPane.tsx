@@ -31,7 +31,7 @@ import {
   type QuestionOption,
 } from '@/lib/contracts';
 import type { PiiEntry } from '@/lib/pii';
-import { hasUnresolvedGaps, isQuestionResolved, remainingSlots, uncoveredGaps, visibleQuestions as relevantQuestions } from '@/lib/readiness';
+import { hasUnresolvedGaps, isQuestionResolved, remainingSlots, uncoveredGaps } from '@/lib/readiness';
 
 export interface QuestionsPaneProps {
   analysis: BriefAnalysis;
@@ -56,7 +56,7 @@ export interface QuestionsPaneProps {
   onToggleDismissQuestion?: (questionId: string, dismissed?: boolean) => void;
   choices: Record<string, string>;
   disabled: boolean;
-  onCopied: (questions: ClarifyingQuestion[]) => void;
+  onResolveConflict?: (conflictId: string, choice: 'keep' | 'use_incoming') => void;
   onRetryQuestions: () => void;
   isRetryingQuestions?: boolean;
   retryError?: string | null;
@@ -123,7 +123,9 @@ export function QuestionsPane({
   onEditQuestion,
   onAddQuestion,
   onToggleDismissQuestion,
-  choices, disabled, onCopied,
+  choices,
+  disabled,
+  onResolveConflict,
   onRetryQuestions,
   isRetryingQuestions = false,
   retryError = null,
@@ -147,12 +149,23 @@ export function QuestionsPane({
 
   const sortedQuestions = useMemo(
     () =>
-      relevantQuestions(analysis)
+      [...analysis.questions]
         .filter((q) => !q.dismissed)
-        .sort((a, b) => Number(isQuestionResolved(a)) - Number(isQuestionResolved(b)) ||
-          Number(Boolean(b.review)) - Number(Boolean(a.review)) || a.rank - b.rank),
-    [analysis],
+        .sort(
+          (a, b) =>
+            Number(isQuestionResolved(a)) - Number(isQuestionResolved(b)) ||
+            a.rank - b.rank,
+        ),
+    [analysis.questions],
   );
+
+  const openTagById = useMemo(() => {
+    const map = new Map<string, string>();
+    sortedQuestions
+      .filter((q) => !isQuestionResolved(q))
+      .forEach((q, i) => map.set(q.id, `Q${i + 1}`));
+    return map;
+  }, [sortedQuestions]);
 
   const dismissedQuestions = useMemo(
     () =>
@@ -220,7 +233,7 @@ export function QuestionsPane({
   }, [activeItemId, sortedQuestions, analysis]);
 
   function handleCopyMessage() {
-    void copy(formattedMessage, true).then(ok => { if (ok) onCopied(sortedQuestions); });
+    void copy(formattedMessage, true);
   }
 
   function startEditQuestion(question: ClarifyingQuestion) {
@@ -464,11 +477,16 @@ export function QuestionsPane({
               );
               const isEditing = editingId === question.id;
               const isResolved = isQuestionResolved(question);
-              const isPendingConfirmation =
-                question.responseStatus === 'needs_confirmation';
               const isUserEdited =
                 question.origin === 'user_override' || Boolean(question.isCustom);
               const staged = Object.hasOwn(choices, question.id) ? choices[question.id] : null;
+              const stagedOption = staged
+                ? question.options.find((opt) => opt.id === staged)
+                : null;
+              const questionTag = openTagById.get(question.id) ?? `Q${idx + 1}`;
+              const relatedConflict = (analysis.pendingConflicts ?? []).find((c) =>
+                c.questionIds.includes(question.id),
+              );
               return (
                 <li
                   key={question.id}
@@ -574,8 +592,8 @@ export function QuestionsPane({
                   ) : (
                     <>
                       <div className="flex items-start gap-2.5">
-                        <span className="tabular-nums inline-flex h-5 min-w-5 shrink-0 items-center justify-center rounded-full bg-surface-elevated px-1.5 text-[11px] font-semibold text-ink">
-                          {idx + 1}
+                        <span className="tabular-nums inline-flex h-5 min-w-7 shrink-0 items-center justify-center rounded-full bg-surface-elevated px-1.5 text-[10.5px] font-semibold text-ink">
+                          {questionTag}
                         </span>
 
                         <div className="min-w-0 flex-1">
@@ -615,19 +633,9 @@ export function QuestionsPane({
                                 </span>
                               )}
 
-                              {question.review && !isResolved && (
-                                <span className="inline-flex items-center gap-1 text-xs font-medium text-badge-clash-fg">
-                                  <WarningCircle size={14} /> Choose one to resolve
-                                </span>
-                              )}
-                              {isPendingConfirmation && (
-                                <span className="inline-flex items-center gap-1 rounded-full border border-badge-unverified-border bg-badge-unverified-bg px-2 py-0.5 text-[10px] font-medium text-badge-unverified-fg">
-                                  <WarningCircle
-                                    size={11}
-                                    weight="bold"
-                                    aria-hidden="true"
-                                  />
-                                  <span>Needs confirmation</span>
+                              {stagedOption && !isResolved && (
+                                <span className="inline-flex items-center gap-1 rounded-full border border-badge-override-border bg-badge-override-bg px-2 py-0.5 text-[10px] font-medium text-badge-override-fg">
+                                  <span>@{questionTag} · {stagedOption.label}</span>
                                 </span>
                               )}
 
@@ -637,7 +645,7 @@ export function QuestionsPane({
                             </div>
 
                             <div className="flex items-center gap-2">
-                              {onEditQuestion && !question.review && !isResolved && (
+                              {onEditQuestion && !isResolved && (
                                 <button
                                   type="button"
                                   onClick={() => startEditQuestion(question)}
@@ -653,7 +661,7 @@ export function QuestionsPane({
                                 </button>
                               )}
 
-                              {onToggleDismissQuestion && !question.review && !isResolved && (
+                              {onToggleDismissQuestion && !isResolved && (
                                 <button
                                   type="button"
                                   onClick={() =>
@@ -689,8 +697,30 @@ export function QuestionsPane({
                         </div>
                       </div>
 
-                      {isPendingConfirmation && question.clientResponse && (
-                        <p className="mt-2 text-xs text-ink-muted">Earlier draft reply: {question.clientResponse}</p>
+                      {relatedConflict && onResolveConflict && (
+                        <div className="mt-2.5 space-y-2 rounded-xl border border-badge-clash-border bg-badge-clash-bg/40 p-2.5 text-xs">
+                          <p className="text-[11px] text-ink-muted">
+                            Conflicting update — Current:{' '}
+                            <strong className="text-ink">{relatedConflict.currentValue}</strong> · New:{' '}
+                            <strong className="text-ink">{relatedConflict.incomingValue}</strong>
+                          </p>
+                          <div className="flex flex-wrap gap-2">
+                            <button
+                              type="button"
+                              onClick={() => onResolveConflict(relatedConflict.id, 'keep')}
+                              className="rounded-full border border-line-strong bg-surface px-2.5 py-1 text-[11px] font-medium text-ink hover:bg-surface-elevated"
+                            >
+                              Keep current
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => onResolveConflict(relatedConflict.id, 'use_incoming')}
+                              className="rounded-full bg-accent px-2.5 py-1 text-[11px] font-medium text-accent-fg hover:opacity-90"
+                            >
+                              Use new
+                            </button>
+                          </div>
+                        </div>
                       )}
                       {isResolved && (
                         <button type="button" className="mt-2 text-left text-sm text-ink hover:underline"
@@ -713,7 +743,7 @@ export function QuestionsPane({
                               />
                               <span className="min-w-0 text-xs leading-relaxed">
                                 <span className="block break-words text-ink"><strong>{option.label}. </strong>{option.text}</span>
-                                {!question.review && <span className="mt-0.5 block text-[11px] text-ink-muted">{option.impact}</span>}
+                                <span className="mt-0.5 block text-[11px] text-ink-muted">{option.impact}</span>
                               </span>
                             </label>
                           ))}
@@ -841,7 +871,7 @@ export function QuestionsPane({
 
           <button
             type="button"
-            disabled={disabled || !sortedQuestions.some(q => !q.review && !isQuestionResolved(q))}
+            disabled={disabled || !sortedQuestions.some(q => !isQuestionResolved(q))}
             onClick={handleCopyMessage}
             className="disabled:opacity-45 inline-flex min-w-[8rem] items-center justify-center gap-1.5 rounded-full bg-accent px-4 py-1.5 text-xs font-semibold text-accent-fg transition-opacity hover:opacity-90 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ink"
           >

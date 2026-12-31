@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { getSampleById } from '@/lib/samples';
+import { getSampleFixtureById as getSampleById } from './fixtures/samples';
 import {
   PROJECTS_STORAGE_KEY,
   SESSION_STORAGE_KEY,

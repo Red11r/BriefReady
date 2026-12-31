@@ -12,7 +12,8 @@ import {
   type CSSProperties,
   type KeyboardEvent,
 } from 'react';
-import { isQuestionResolved, visibleQuestions } from '@/lib/readiness';
+import { isQuestionResolved } from '@/lib/readiness';
+import type { Sources } from '@/lib/brief-draft';
 import { BriefPane } from '@/components/brief-pane/BriefPane';
 import { QuestionsPane } from '@/components/questions-pane/QuestionsPane';
 import { SourcePane } from '@/components/source-pane/SourcePane';
@@ -28,6 +29,7 @@ import type { OverrideTarget, WorkspacePaneId } from '@/lib/state';
 
 export interface WorkspaceShellProps {
   rawText: string;
+  sources: Sources;
   analysis: BriefAnalysis;
   verificationMeta: VerificationMeta;
   phaseBStatus: PhaseBStatus | null;
@@ -57,7 +59,7 @@ export interface WorkspaceShellProps {
   onToggleDismissQuestion?: (questionId: string, dismissed?: boolean) => void;
   choices: Record<string, string>;
   disabled: boolean;
-  onCopied: (questions: BriefAnalysis['questions']) => void;
+  onResolveConflict: (conflictId: string, choice: 'keep' | 'use_incoming') => void;
   onRetryQuestions: () => void;
   isRetryingQuestions?: boolean;
   retryError?: string | null;
@@ -65,6 +67,7 @@ export interface WorkspaceShellProps {
 
 export function WorkspaceShell({
   rawText,
+  sources,
   analysis,
   verificationMeta,
   phaseBStatus,
@@ -82,7 +85,9 @@ export function WorkspaceShell({
   onEditQuestion,
   onAddQuestion,
   onToggleDismissQuestion,
-  choices, disabled, onCopied,
+  choices,
+  disabled,
+  onResolveConflict,
   onRetryQuestions,
   isRetryingQuestions = false,
   retryError = null,
@@ -141,7 +146,7 @@ export function WorkspaceShell({
     {
       id: 'questions',
       label: 'Questions',
-      count: visibleQuestions(analysis).filter(q => !q.dismissed && !isQuestionResolved(q)).length,
+      count: analysis.questions.filter((q) => !q.dismissed && !isQuestionResolved(q)).length,
       Icon: ChatCircleText,
     },
   ];
@@ -240,6 +245,7 @@ export function WorkspaceShell({
         >
           <SourcePane
             rawText={rawText}
+            sources={sources}
             analysis={analysis}
             verificationMeta={verificationMeta}
             piiEntries={piiEntries}
@@ -267,6 +273,7 @@ export function WorkspaceShell({
             onSelectItem={followEvidence}
             onEditField={onEditField}
             onConfirmItem={onConfirmItem}
+            onResolveConflict={onResolveConflict}
           />
         </section>
 
@@ -293,7 +300,7 @@ export function WorkspaceShell({
             onToggleDismissQuestion={onToggleDismissQuestion}
             choices={choices}
             disabled={disabled}
-            onCopied={onCopied}
+            onResolveConflict={onResolveConflict}
             onRetryQuestions={onRetryQuestions}
             isRetryingQuestions={isRetryingQuestions}
             retryError={retryError}

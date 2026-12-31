@@ -1,9 +1,9 @@
 import { describe, expect, it } from 'vitest';
 import { CLASH_RULE_COUNT, detectScopeClashes } from '@/lib/scope-clash';
-import { contradictoryEmailSample } from '@/lib/samples/contradictory-email';
-import { hinglishWhatsappSample } from '@/lib/samples/hinglish-whatsapp';
-import { oneLinerSample } from '@/lib/samples/one-liner';
-import { richBriefSample } from '@/lib/samples/rich-brief';
+import { contradictoryEmailSample } from './fixtures/samples/contradictory-email';
+import { hinglishWhatsappSample } from './fixtures/samples/hinglish-whatsapp';
+import { oneLinerSample } from './fixtures/samples/one-liner';
+import { richBriefSample } from './fixtures/samples/rich-brief';
 
 describe('detectScopeClashes', () => {
   it('detects budget and timeline clashes on contradictory-email and links verified spans', () => {

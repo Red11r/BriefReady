@@ -24,9 +24,7 @@ import {
   formatEmailFollowUp,
   formatWhatsAppFollowUp,
 } from '@/lib/copy-templates';
-import { computeReadiness } from '@/lib/readiness';
-import { SAMPLES } from '@/lib/samples';
-import { hinglishWhatsappSample } from '@/lib/samples/hinglish-whatsapp';
+import type { ClarifyingQuestion } from '@/lib/contracts';
 
 function useRevealOnScroll<T extends HTMLElement>(threshold = 0.05) {
   const ref = useRef<T | null>(null);
@@ -344,57 +342,116 @@ function ReadinessRow({
   );
 }
 
-const SAMPLE_ROW_BAR_COLORS: Record<string, string> = {
-  'one-liner': 'bg-ink-muted',
-  'contradictory-email': 'bg-badge-clash-fg',
-  'hinglish-whatsapp': 'bg-badge-unverified-fg',
-  'rich-brief': 'bg-badge-verified-fg',
-};
+const LANDING_SAMPLE_ROWS = [
+  {
+    id: 'one-liner',
+    label: 'Ultra-Short 1-Liner',
+    tag: 'Zero Assumptions',
+    note: '4 open blockers',
+    score: 18,
+    barColor: 'bg-ink-muted',
+    delayMs: 0,
+    durationMs: 560,
+  },
+  {
+    id: 'contradictory-email',
+    label: 'Contradictory Email',
+    tag: 'Scope-Clash',
+    note: '2 Scope-Clashes',
+    score: 52,
+    barColor: 'bg-badge-clash-fg',
+    delayMs: 70,
+    durationMs: 650,
+  },
+  {
+    id: 'hinglish-whatsapp',
+    label: 'Hinglish WhatsApp',
+    tag: 'Slang + PII Demo',
+    note: '1 unverified claim',
+    score: 55,
+    barColor: 'bg-badge-unverified-fg',
+    delayMs: 140,
+    durationMs: 740,
+  },
+  {
+    id: 'rich-brief',
+    label: 'Rich Website Brief',
+    tag: 'High Readiness',
+    note: 'All key fields verified',
+    score: 98,
+    barColor: 'bg-badge-verified-fg',
+    delayMs: 210,
+    durationMs: 830,
+  },
+] as const;
+
+const PREVIEW_QUESTIONS: readonly ClarifyingQuestion[] = [
+  {
+    id: 'preview-q-1',
+    rank: 1,
+    prompt:
+      'Which ballpark budget bracket fits this sneaker site so we scope the design appropriately?',
+    whyItMatters:
+      'Budget decides whether a lightweight catalog + Razorpay link or a custom storefront makes sense.',
+    linkedGapIds: [],
+    options: [
+      {
+        id: 'preview-q-1-a',
+        label: 'A',
+        text: 'Under ₹25,000 — clean single-page catalog with WhatsApp & Razorpay payment link',
+        impact: 'Keeps cost low and skips cart/account backend.',
+      },
+      {
+        id: 'preview-q-1-b',
+        label: 'B',
+        text: '₹25,000–₹60,000 — multi-page catalog, size filters, and Razorpay checkout',
+        impact: 'Supports full browsing and direct online checkout.',
+      },
+      {
+        id: 'preview-q-1-c',
+        label: 'C',
+        text: '₹60,000+ — custom storefront with inventory admin panel',
+        impact: 'Adds seller dashboard and stock tracking.',
+      },
+    ],
+    selectedOptionId: null,
+    resolvedValue: null,
+  },
+  {
+    id: 'preview-q-2',
+    rank: 2,
+    prompt: 'When do you want the initial design preview and live launch ready?',
+    whyItMatters:
+      'Design-first review needs a clear date so work can be scheduled without drifting.',
+    linkedGapIds: [],
+    options: [
+      {
+        id: 'preview-q-2-a',
+        label: 'A',
+        text: 'Within 2 weeks (fast MVP launch)',
+        impact: 'Prioritizes template speed over bespoke animations.',
+      },
+      {
+        id: 'preview-q-2-b',
+        label: 'B',
+        text: '3–4 weeks (design review in week 1, build in weeks 2–4)',
+        impact: 'Allows a dedicated design approval checkpoint.',
+      },
+      {
+        id: 'preview-q-2-c',
+        label: 'C',
+        text: 'No fixed date yet — schedule design preview first, decide launch later',
+        impact: 'Quotes design sprint separately from development.',
+      },
+    ],
+    selectedOptionId: null,
+    resolvedValue: null,
+  },
+];
 
 export function ReadinessInfographic() {
   const { handleSelectSample } = useWorkspace();
   const { ref, revealed } = useRevealOnScroll<HTMLDivElement>(0.12);
-
-  const sampleRows = useMemo(() => {
-    const orderedIds = [
-      'one-liner',
-      'contradictory-email',
-      'hinglish-whatsapp',
-      'rich-brief',
-    ];
-    const items = orderedIds
-      .map((id) => SAMPLES.find((s) => s.id === id))
-      .filter((s): s is (typeof SAMPLES)[number] => Boolean(s));
-
-    return items.map((sample, idx) => {
-      const readiness = computeReadiness(
-        sample.response.analysis,
-        sample.response.analysis.detectedProjectType,
-      );
-      const clashCount = sample.response.analysis.conflicts.length;
-      const unverifiedCount = sample.response.verificationMeta.unverifiedCount;
-
-      let note = 'All key fields verified';
-      if (clashCount > 0) {
-        note = `${clashCount} Scope-Clash${clashCount > 1 ? 'es' : ''}`;
-      } else if (unverifiedCount > 0) {
-        note = `${unverifiedCount} unverified claim`;
-      } else if (readiness.openBlockers > 0) {
-        note = `${readiness.openBlockers} open blockers`;
-      }
-
-      return {
-        id: sample.id,
-        label: sample.title,
-        tag: sample.tag,
-        note,
-        score: readiness.score,
-        barColor: SAMPLE_ROW_BAR_COLORS[sample.id] ?? 'bg-ink-muted',
-        delayMs: idx * 70,
-        durationMs: 560 + idx * 90,
-      };
-    });
-  }, []);
 
   return (
     <div className="grid gap-10 lg:grid-cols-[minmax(0,0.78fr)_minmax(0,1.22fr)] lg:items-center lg:gap-14">
@@ -414,7 +471,7 @@ export function ReadinessInfographic() {
         data-pet-perch="card"
         className="divide-y divide-line overflow-hidden rounded-2xl border border-line bg-surface-muted/55 transition-colors duration-200 hover:border-line-strong"
       >
-        {sampleRows.map((item) => (
+        {LANDING_SAMPLE_ROWS.map((item) => (
           <ReadinessRow
             key={item.id}
             label={item.label}
@@ -457,18 +514,14 @@ export function OutputPreviewInfographic() {
   }, [format]);
 
   const previewText = useMemo(() => {
-    const topQuestions = hinglishWhatsappSample.response.analysis.questions.slice(
-      0,
-      2,
-    );
     const options = {
       projectTitle: 'sneaker shop site',
-      projectType: hinglishWhatsappSample.response.analysis.detectedProjectType,
+      projectType: 'website' as const,
       piiEntries: [],
     };
     return format === 'whatsapp'
-      ? formatWhatsAppFollowUp(topQuestions, options)
-      : formatEmailFollowUp(topQuestions, options);
+      ? formatWhatsAppFollowUp(PREVIEW_QUESTIONS, options)
+      : formatEmailFollowUp(PREVIEW_QUESTIONS, options);
   }, [format]);
 
   const handleCopy = () => {
@@ -506,7 +559,7 @@ export function OutputPreviewInfographic() {
         </p>
         <button
           type="button"
-          onClick={() => handleSelectSample(hinglishWhatsappSample.id, true)}
+          onClick={() => handleSelectSample('hinglish-whatsapp', true)}
           className="group mt-6 inline-flex items-center gap-1.5 text-sm font-medium text-ink underline decoration-line-strong underline-offset-4 transition-colors hover:decoration-ink focus-visible:outline-2 focus-visible:outline-offset-4 focus-visible:outline-ink"
         >
           <span>Try this sample in workspace</span>

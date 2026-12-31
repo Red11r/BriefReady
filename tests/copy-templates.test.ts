@@ -5,8 +5,8 @@ import {
   formatWhatsAppFollowUp,
 } from '@/lib/copy-templates';
 import { maskPii } from '@/lib/pii';
-import { contradictoryEmailSample } from '@/lib/samples/contradictory-email';
-import { hinglishWhatsappSample } from '@/lib/samples/hinglish-whatsapp';
+import { contradictoryEmailSample } from './fixtures/samples/contradictory-email';
+import { hinglishWhatsappSample } from './fixtures/samples/hinglish-whatsapp';
 
 describe('copy-templates', () => {
   it('formats WhatsApp follow-up sorted by rank with bold markers and A/B/C lines', () => {

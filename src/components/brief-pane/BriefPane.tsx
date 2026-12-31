@@ -25,6 +25,7 @@ export interface BriefPaneProps {
   onSelectItem: (itemId: string | null) => void;
   onEditField: (fieldId: string, value: string | null) => void;
   onConfirmItem: (target: 'field' | 'checklist', id: string) => void;
+  onResolveConflict?: (conflictId: string, choice: 'keep' | 'use_incoming') => void;
 }
 
 const METER_TONE_CLASSES: Record<ReadinessTone, string> = {
@@ -69,6 +70,7 @@ export function BriefPane({
   onSelectItem,
   onEditField,
   onConfirmItem,
+  onResolveConflict,
 }: BriefPaneProps) {
   const paneRef = useRef<HTMLDivElement>(null);
   const editButtonRefs = useRef<Record<string, HTMLButtonElement | null>>({});
@@ -83,9 +85,14 @@ export function BriefPane({
 
   const uncertain = analysis.ambiguousItems.filter(item =>
     item.origin === 'needs_review' && analysis.spans.some(s => s.id === item.spanId && s.sourceId));
-  const decisions = analysis.questions.filter(q =>
-    isQuestionResolved(q) && !q.review && q.resolvedValue &&
-    !analysis.fields.some(f => f.value === q.resolvedValue));
+  const fieldIds = new Set(analysis.fields.filter(f => f.value !== null && f.value.trim().length > 0).map(f => f.id));
+  const decisions = analysis.questions.filter(q => {
+    if (!isQuestionResolved(q) || !q.resolvedValue) return false;
+    const settled = q.settledGapIds ?? q.linkedGapIds;
+    // Hide only when every gap this answer settled is already represented by a displayed field value.
+    return !(settled.length > 0 && settled.every(id => fieldIds.has(id)));
+  });
+  const pendingConflicts = analysis.pendingConflicts ?? [];
   const meterColorClass = METER_TONE_CLASSES[getReadinessTone(readiness.score)];
 
   useEffect(() => {
@@ -268,6 +275,63 @@ export function BriefPane({
                 </li>
               );
             })}
+          </ul>
+        </div>
+      )}
+
+      {pendingConflicts.length > 0 && onResolveConflict && (
+        <div className="space-y-2.5 border-y border-badge-clash-border bg-badge-clash-bg/40 px-3 py-3 rounded-xl">
+          <h3 className="inline-flex items-center gap-1.5 text-xs font-semibold text-badge-clash-fg">
+            <Lightning size={14} weight="fill" aria-hidden="true" />
+            <span>Conflicting update ({pendingConflicts.length})</span>
+          </h3>
+          <ul className="space-y-2.5">
+            {pendingConflicts.map((conflict) => (
+              <li
+                key={conflict.id}
+                data-item-id={conflict.targetId}
+                className="space-y-2 rounded-lg border border-badge-clash-border bg-void/70 p-2.5 text-xs"
+              >
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <span className="font-semibold text-ink">{conflict.label}</span>
+                  {conflict.incomingSpanId && (
+                    <button
+                      type="button"
+                      onClick={() => onSelectItem(conflict.incomingSpanId)}
+                      className="text-[11px] font-medium text-ink-muted underline hover:text-ink"
+                    >
+                      View quote
+                    </button>
+                  )}
+                </div>
+                <p className="text-[11px] text-ink-muted">
+                  Current: <strong className="text-ink">{conflict.currentValue}</strong> · New:{' '}
+                  <strong className="text-ink">
+                    {conflict.incomingAction === 'exclude'
+                      ? `Exclude ${conflict.incomingValue}`
+                      : conflict.incomingAction === 'include'
+                        ? `Include ${conflict.incomingValue}`
+                        : conflict.incomingValue}
+                  </strong>
+                </p>
+                <div className="flex flex-wrap gap-2">
+                  <button
+                    type="button"
+                    onClick={() => onResolveConflict(conflict.id, 'keep')}
+                    className="rounded-full border border-line-strong bg-surface px-2.5 py-1 text-[11px] font-medium text-ink hover:bg-surface-elevated focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ink"
+                  >
+                    Keep current
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => onResolveConflict(conflict.id, 'use_incoming')}
+                    className="rounded-full bg-accent px-2.5 py-1 text-[11px] font-medium text-accent-fg hover:opacity-90 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ink"
+                  >
+                    Use new
+                  </button>
+                </div>
+              </li>
+            ))}
           </ul>
         </div>
       )}

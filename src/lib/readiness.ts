@@ -13,8 +13,10 @@ import type {
   BriefAnalysis,
   ClarifyingQuestion,
   FieldKey,
+  MissingItem,
   ProjectType,
 } from './contracts';
+import { fieldLabels } from './option-effects';
 
 export type ReadinessTone = 'verified' | 'unverified' | 'clash';
 
@@ -22,14 +24,6 @@ export function getReadinessTone(score: number): ReadinessTone {
   if (score >= 75) return 'verified';
   if (score >= 40) return 'unverified';
   return 'clash';
-}
-
-/** While a decision is disputed, show only its review choices. */
-export function visibleQuestions(analysis: BriefAnalysis) {
-  const reviews = analysis.questions.filter(q => q.review && !isQuestionResolved(q));
-  const disputed = new Set(reviews.flatMap(q => q.linkedGapIds));
-  return analysis.questions.filter(q => q.review || q.dismissed || isQuestionResolved(q) ||
-    !q.linkedGapIds.length || !q.linkedGapIds.every(id => disputed.has(id)));
 }
 
 export interface ReadinessBreakdown {
@@ -144,14 +138,59 @@ export function hasUnresolvedGaps(analysis: {
 export function activeGaps(analysis: BriefAnalysis): BriefAnalysis {
   const settled = new Set(analysis.questions.filter(isQuestionResolved)
     .flatMap(q => q.settledGapIds ?? q.linkedGapIds));
-  const confirmed = new Set(analysis.fields
-    .filter(f => hasNonEmptyValue(f.value) && (f.origin === 'user_override' ||
-      (f.origin === 'quote' && analysis.spans.some(s => s.sourceId && f.spanIds.includes(s.id)))))
-    .map(f => String(f.key)));
+  const confirmed = new Set(
+    analysis.fields
+      .filter((f) => hasNonEmptyValue(f.value) && isConfirmedOrigin(f.origin))
+      .map((f) => String(f.key)),
+  );
+  const overriddenSpanIds = new Set(
+    analysis.fields
+      .filter((f) => f.origin === 'user_override' && hasNonEmptyValue(f.value))
+      .flatMap((f) => f.spanIds),
+  );
+  const activeMissing = analysis.missingItems.filter(
+    (m) => !settled.has(m.id) && !confirmed.has(m.field),
+  );
+
+  // Surface any absent core field (counted in the 8-field Readiness denominator)
+  // even if the LLM forgot to emit a `missingItems` row for it.
+  // Use non-blocker severities so Readiness scores on existing samples stay unchanged.
+  const missingFields = new Set(activeMissing.map((m) => m.field));
+  const existingFieldKeys = new Set(analysis.fields.map((f) => String(f.key)));
+  const synthesizedMissing: MissingItem[] = [];
+  if (analysis.isProjectRequest) {
+    for (const key of Object.keys(FIELD_WEIGHTS) as FieldKey[]) {
+      const syntheticId = `missing-core-${key}`;
+      if (
+        confirmed.has(key) ||
+        missingFields.has(key) ||
+        existingFieldKeys.has(key) ||
+        settled.has(syntheticId)
+      ) {
+        continue;
+      }
+      synthesizedMissing.push({
+        id: syntheticId,
+        field: key,
+        label: fieldLabels[key],
+        reason: 'Not specified in the brief yet.',
+        severity:
+          key === 'audience' || key === 'tech_stack' || key === 'constraints'
+            ? 'info'
+            : 'warning',
+      });
+    }
+  }
+
   return {
     ...analysis,
-    missingItems: analysis.missingItems.filter(m => !settled.has(m.id) && !confirmed.has(m.field)),
-    ambiguousItems: analysis.ambiguousItems.filter(a => !settled.has(a.id) && a.origin !== 'user_override'),
+    missingItems: [...activeMissing, ...synthesizedMissing],
+    ambiguousItems: analysis.ambiguousItems.filter(
+      (a) =>
+        !settled.has(a.id) &&
+        a.origin !== 'user_override' &&
+        !(a.spanId !== null && overriddenSpanIds.has(a.spanId)),
+    ),
     conflicts: analysis.conflicts.filter(c => !settled.has(c.id)),
   };
 }
@@ -175,7 +214,7 @@ export function uncoveredGaps(analysis: BriefAnalysis): BriefAnalysis {
 
 export function remainingSlots(analysis: BriefAnalysis) {
   return Math.max(0, 4 - analysis.questions.filter(q =>
-    !q.isCustom && !q.review && !q.dismissed && !isQuestionResolved(q)).length);
+    !q.isCustom && !q.dismissed && !isQuestionResolved(q)).length);
 }
 
 /**

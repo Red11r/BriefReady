@@ -21,7 +21,6 @@ import {
   isConfirmedOrigin,
   isQuestionResolved,
   activeGaps,
-  visibleQuestions,
 } from './readiness';
 
 export interface SerializeBriefInput {
@@ -232,7 +231,7 @@ export function serializeBriefExport(input: SerializeBriefInput): BriefExport {
   ]);
 
   const openQuestionIds = uniqueIds(
-    visibleQuestions(pending)
+    pending.questions
       .filter((question) => !question.dismissed && !isQuestionResolved(question))
       .map((question) => question.id),
   );

@@ -24,6 +24,10 @@ type Targets = {
 };
 
 export function fieldForGap(a: Targets, id: string) {
+  if (id.startsWith('missing-core-')) {
+    const parsed = FieldKeySchema.safeParse(id.slice('missing-core-'.length));
+    if (parsed.success) return parsed.data;
+  }
   const key =
     a.missingItems.find((m) => m.id === id)?.field ?? a.fields.find((f) => f.id === id)?.key;
   return FieldKeySchema.safeParse(key).data;

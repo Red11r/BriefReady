@@ -8,7 +8,6 @@ export const MAX_PII_COUNT = Math.floor(MAX_BRIEF_CHARS / 5);
 export const MAX_PII_PLACEHOLDER_EXPANSION = 10;
 export const MAX_MASKED_BRIEF_CHARS =
   MAX_BRIEF_CHARS + MAX_PII_COUNT * MAX_PII_PLACEHOLDER_EXPANSION;
-export const OVERFLOW_CHARS_DEFAULT = 8_000;
 
 /** Non-global pattern matching masked PII placeholder tokens (`[EMAIL_1]`, etc.). */
 export const PII_PLACEHOLDER_PATTERN = /\[(?:EMAIL|PHONE|URL|NAME)_\d+\]/;
@@ -19,13 +18,17 @@ export function countPiiPlaceholders(text: string): number {
   return text.match(re)?.length ?? 0;
 }
 
-// Timeout & latency budget (ms) — server worst case <= 21s inside 24s client abort
-export const SERVER_BUDGET_MS = 21_000;
-export const PHASE_A_BUDGET_MS = 13_000;
-export const PHASE_A_PRIMARY_MS = 7_500;
-export const PHASE_B_BUDGET_MS = 7_000;
+// Timeout & latency budget (ms) — server worst case <= 30s inside 34s client abort (Vercel maxDuration = 60s)
+export const SERVER_BUDGET_MS = 30_000;
+export const PHASE_A_BUDGET_MS = 22_000;
+export const PHASE_A_PRIMARY_MS = 10_000;
+export const PHASE_A_SARVAM_FALLBACK_MS = 5_000;
+export const UPDATE_EXTRACTION_BUDGET_MS = 18_000;
+export const PRISM_TIMEOUT_MS = 1_500;
+export const PHASE_B_BUDGET_MS = 8_000;
+export const PHASE_B_PRIMARY_MS = 4_000;
 export const PHASE_B_MIN_REMAINING_MS = 3_000;
-export const CLIENT_ABORT_MS = 24_000;
+export const CLIENT_ABORT_MS = 34_000;
 
 // Project classification
 export const PROJECT_TYPES = ['website', 'mobile_app', 'ui_ux_design'] as const;

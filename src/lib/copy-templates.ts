@@ -35,7 +35,7 @@ function getOpenQuestionsSorted(
   questions: readonly ClarifyingQuestion[],
 ): ClarifyingQuestion[] {
   return [...questions]
-    .filter((q) => !q.dismissed && !q.review && !isQuestionResolved(q))
+    .filter((q) => !q.dismissed && !isQuestionResolved(q))
     .sort((a, b) => a.rank - b.rank);
 }
 

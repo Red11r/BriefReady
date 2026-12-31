@@ -502,10 +502,13 @@ export function projectsReducer(
       const isContentMutation =
         wsAction.type === 'LOAD_ANALYSIS' ||
         wsAction.type === 'COMMIT_UPDATE' ||
+        wsAction.type === 'RESOLVE_PENDING_CONFLICT' ||
         wsAction.type === 'UNDO_UPDATE' ||
         wsAction.type === 'EDIT_FIELD' ||
         wsAction.type === 'OVERRIDE_STATUS' ||
-        wsAction.type === 'RESOLVE_QUESTION' ||
+        wsAction.type === 'EDIT_QUESTION' ||
+        wsAction.type === 'ADD_QUESTION' ||
+        wsAction.type === 'TOGGLE_DISMISS_QUESTION' ||
         wsAction.type === 'MERGE_PHASE_B' ||
         wsAction.type === 'RESET_TO_PASTE';
 
@@ -667,9 +670,17 @@ export function loadProjectsState(): ProjectsState | null {
 export function saveProjectsState(state: ProjectsState): void {
   if (typeof window === 'undefined') return;
   try {
-    window.sessionStorage.setItem(PROJECTS_STORAGE_KEY, JSON.stringify(state, (key, value) => key === 'undo' ? undefined : value));
+    window.sessionStorage.setItem(PROJECTS_STORAGE_KEY, JSON.stringify(state));
   } catch {
-    // Ignore storage quota or private-mode security errors
+    // Retry without undo snapshots if sessionStorage quota is tight.
+    try {
+      window.sessionStorage.setItem(
+        PROJECTS_STORAGE_KEY,
+        JSON.stringify(state, (key, value) => (key === 'undo' ? undefined : value)),
+      );
+    } catch {
+      // Ignore storage quota or private-mode security errors
+    }
   }
 }
 

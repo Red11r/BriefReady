@@ -11,6 +11,7 @@ import {
   toStrictJsonSchema,
 } from '@/lib/contracts';
 import { SAMPLES } from '@/lib/samples';
+import { SAMPLE_FIXTURES } from './fixtures/samples';
 import { maskPii } from '@/lib/pii';
 
 const FORBIDDEN_TYPES = new Set(['date', 'map', 'set']);
@@ -255,7 +256,7 @@ describe('Sample fixtures', () => {
   it('contains exactly 4 frozen samples validating against SampleBriefSchema & BriefAnalysisSchema', () => {
     expect(SAMPLES).toHaveLength(4);
 
-    for (const sample of SAMPLES) {
+    for (const sample of SAMPLE_FIXTURES) {
       const sampleResult = SampleBriefSchema.safeParse(sample);
       expect(
         sampleResult.success,
@@ -277,7 +278,7 @@ describe('Sample fixtures', () => {
   });
 
   it('has unique IDs, zero dangling references, exact offsets, and anti-hallucination invariants', () => {
-    for (const sample of SAMPLES) {
+    for (const sample of SAMPLE_FIXTURES) {
       const { analysis, verificationMeta } = sample.response;
 
       const spanIds = new Set<string>();

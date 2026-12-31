@@ -1,8 +1,11 @@
 import { describe, expect, it } from 'vitest';
+import { applyUpdate } from '@/lib/apply-update';
+import { prepareUpdate } from '@/lib/brief-draft';
 import { formatWhatsAppFollowUp } from '@/lib/copy-templates';
 import { computeKnowledgeGraphSummary, serializeBriefExport } from '@/lib/graph';
 import { computeReadiness, isQuestionResolved } from '@/lib/readiness';
-import { getSampleById } from '@/lib/samples';
+import { getSampleFixtureById as getSampleById } from './fixtures/samples';
+import { verifyUpdateChanges } from '@/lib/server/update';
 import { createInitialWorkspaceState, workspaceReducer } from '@/lib/state';
 
 function loadSampleState(id: string) {
@@ -20,7 +23,7 @@ function loadSampleState(id: string) {
   });
 }
 
-describe('Round 2 editable questions & client responses', () => {
+describe('Round 2 editable questions & unified context updates', () => {
   it('supports editing, adding, and soft-dismissing questions without losing them on MERGE_PHASE_B', () => {
     let state = loadSampleState('hinglish-whatsapp');
     const q1 = state.analysis!.questions[0];
@@ -93,72 +96,71 @@ describe('Round 2 editable questions & client responses', () => {
     expect(wa).not.toContain(q2.prompt);
   });
 
-  it('requires explicit confirmation for client replies and preserves custom answers in export & Readiness', () => {
+  it('answers questions via verified text update, updates Readiness, export, copy, and graph summary', () => {
     let state = loadSampleState('hinglish-whatsapp');
     const q1 = state.analysis!.questions[0];
     const baseline = computeReadiness(state.analysis!);
 
-    // Pasting a reply starts in needs_confirmation — MUST NOT boost Readiness
-    state = workspaceReducer(state, {
-      type: 'SET_CLIENT_RESPONSE',
-      payload: {
-        questionId: q1.id,
-        response: '₹40k max, 50% upfront after Figma preview',
-      },
+    const text = 'Budget is ₹40k max';
+    const draft = workspaceReducer(state, { type: 'SET_UPDATE_TEXT', text });
+    const prepared = prepareUpdate(
+      state.analysis!,
+      text,
+      { maskEmails: true, maskPhones: true },
+      null,
+    );
+    const verified = verifyUpdateChanges(prepared.body, {
+      changes: [
+        {
+          kind: 'field',
+          field: 'budget',
+          value: '₹40k max',
+          quote: 'Budget is ₹40k max',
+          targets: ['r0'],
+          correction: false,
+        },
+      ],
     });
-    const pendingQ = state.analysis!.questions.find((q) => q.id === q1.id)!;
-    expect(pendingQ.responseStatus).toBe('needs_confirmation');
-    expect(isQuestionResolved(pendingQ)).toBe(false);
-    expect(computeReadiness(state.analysis!).score).toBe(baseline.score);
+    const result = applyUpdate(draft, {
+      changes: verified.changes.map((c) => ({
+        ...c,
+        targets: c.targets.flatMap((t) => prepared.ids.get(t) ?? []),
+      })),
+      needsReview: verified.needsReview,
+      newMissing: verified.newMissing,
+      entries: prepared.piiEntries,
+      selectionsOnly: false,
+      now: '2026-12-31T10:00:00.000Z',
+    })!;
+    state = workspaceReducer(draft, {
+      type: 'COMMIT_UPDATE',
+      result,
+      revision: draft.revision,
+    });
 
-    // Explicit confirm promotes to answered_custom and reduces blocker penalty
-    state = workspaceReducer(state, {
-      type: 'CONFIRM_CLIENT_RESPONSE',
-      payload: {
-        questionId: q1.id,
-        nowIso: '2026-12-30T14:00:00.000Z',
-      },
-    });
-    const confirmedQ = state.analysis!.questions.find((q) => q.id === q1.id)!;
-    expect(confirmedQ.responseStatus).toBe('answered_custom');
-    expect(isQuestionResolved(confirmedQ)).toBe(true);
+    const answeredQ = state.analysis!.questions.find((q) => q.id === q1.id)!;
+    expect(answeredQ.answerOrigin).toBe('quote');
+    expect(answeredQ.resolvedValue).toBe('₹40k max');
+    expect(isQuestionResolved(answeredQ)).toBe(true);
     expect(computeReadiness(state.analysis!).score).toBeGreaterThan(baseline.score);
 
-    // brief.json preserves custom clientResponse and resolvedValue even with selectedOptionId: null
+    const budgetField = state.analysis!.fields.find((f) => f.key === 'budget');
+    expect(budgetField?.origin).toBe('quote');
+    expect(budgetField?.value).toBe('₹40k max');
+
     const exported = serializeBriefExport({
       analysis: state.analysis!,
       verificationMeta: state.verificationMeta!,
       source: state.source!,
       projectType: 'website',
       readinessScore: computeReadiness(state.analysis!).score,
-      exportedAt: '2026-12-30T14:00:00.000Z',
+      exportedAt: '2026-12-31T10:00:00.000Z',
     });
-    const exportedQ = exported.questions.find((q) => q.id === q1.id)!;
-    expect(exportedQ.selectedOptionId).toBeNull();
-    expect(exportedQ.clientResponse).toBe('₹40k max, 50% upfront after Figma preview');
-    expect(exportedQ.resolvedValue).toBe('₹40k max, 50% upfront after Figma preview');
-    expect(exportedQ.responseStatus).toBe('answered_custom');
     expect(exported.openQuestionIds).not.toContain(q1.id);
 
-    // WA copy omits confirmed custom reply
     const wa = formatWhatsAppFollowUp(state.analysis!.questions);
     expect(wa).not.toContain(q1.prompt);
 
-    // Explicit APPLY_RESPONSE_TO_FIELD creates budget field tagged user_override
-    state = workspaceReducer(state, {
-      type: 'APPLY_RESPONSE_TO_FIELD',
-      payload: {
-        questionId: q1.id,
-        fieldKey: 'budget',
-        fieldLabel: 'Budget',
-        value: '₹40k max, 50% upfront',
-      },
-    });
-    const budgetField = state.analysis!.fields.find((f) => f.key === 'budget');
-    expect(budgetField?.origin).toBe('user_override');
-    expect(budgetField?.value).toBe('₹40k max, 50% upfront');
-
-    // Knowledge graph summary reflects real live node & edge counts
     const summary = computeKnowledgeGraphSummary(state.analysis!);
     expect(summary.totalNodes).toBeGreaterThan(0);
     expect(summary.totalEdges).toBeGreaterThan(0);

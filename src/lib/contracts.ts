@@ -169,13 +169,28 @@ export const ClarifyingQuestionSchema = z.object({
   answerOrigin: z.enum(['quote', 'user_override']).optional(),
   answerSpanIds: z.array(z.string()).optional(),
   settledGapIds: z.array(z.string()).optional(),
-  review: z.boolean().optional(),
   clientResponse: z.string().nullable().optional(),
   responseStatus: QuestionResponseStatusSchema.optional(),
   respondedAt: z.string().nullable().optional(),
   dismissed: z.boolean().optional(),
 });
 export type ClarifyingQuestion = z.infer<typeof ClarifyingQuestionSchema>;
+
+export const PendingConflictSchema = z.object({
+  id: z.string().min(1),
+  targetType: z.enum(['field', 'checklist', 'question']),
+  targetId: z.string().min(1),
+  fieldKey: FieldKeySchema.nullable(),
+  label: z.string().min(1),
+  currentValue: z.string().min(1),
+  incomingValue: z.string().min(1),
+  incomingAction: z.enum(['set', 'include', 'exclude', 'answer']),
+  incomingSpanId: z.string().min(1).nullable(),
+  questionIds: z.array(z.string().min(1)),
+  gapIds: z.array(z.string().min(1)),
+  incomingOrigin: z.enum(['quote', 'user_override']),
+});
+export type PendingConflict = z.infer<typeof PendingConflictSchema>;
 
 export const ConflictClaimSchema = z.object({
   claim: z.string().min(1),
@@ -203,11 +218,12 @@ export const BriefAnalysisSchema = z.object({
   checklist: z.array(ChecklistItemSchema),
   questions: z.array(ClarifyingQuestionSchema),
   conflicts: z.array(ConflictItemSchema),
+  pendingConflicts: z.array(PendingConflictSchema).optional(),
 });
 export type BriefAnalysis = z.infer<typeof BriefAnalysisSchema>;
 
 // ---------------------------------------------------------------------------
-// Strict LLM Output Schemas (OpenAI / Groq `strict: true` & Gemini compatible)
+// Strict LLM Output Schemas (OpenAI-compatible `strict: true` — Sarvam / Adaption)
 // Every field MUST be required (use `.nullable()`, never `.optional()`).
 // LLM may never emit `user_override`.
 // ---------------------------------------------------------------------------
@@ -516,7 +532,6 @@ export const SampleBriefSchema = z.object({
   tag: z.string().min(1),
   description: z.string().min(1),
   rawText: z.string().min(1),
-  response: AnalyzeResponseSchema,
 });
 export type SampleBrief = z.infer<typeof SampleBriefSchema>;
 
@@ -606,7 +621,7 @@ const strictJsonSchemaCache = new WeakMap<z.ZodType, Record<string, unknown>>();
 
 /**
  * Convert a Zod v4 schema into a cross-provider strict JSON Schema compatible
- * with OpenAI / Groq (`strict: true`) and Gemini structured outputs.
+ * with OpenAI-compatible (`strict: true`) structured outputs (Sarvam / Adaption).
  *
  * Recursively enforces `additionalProperties: false` on every object node,
  * ensures every key in `properties` appears in `required`, strips root

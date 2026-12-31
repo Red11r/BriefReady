@@ -1,7 +1,7 @@
 import { describe, expect, it, vi } from 'vitest';
 import { POST as analyzePost } from '@/app/api/analyze/route';
 import { POST as questionsPost } from '@/app/api/questions/route';
-import { MAX_BRIEF_CHARS, OVERFLOW_CHARS_DEFAULT } from '@/lib/constants';
+import { MAX_BRIEF_CHARS } from '@/lib/constants';
 import {
   ApiErrorSchema,
   QuestionsRequestSchema,
@@ -10,8 +10,7 @@ import {
 } from '@/lib/contracts';
 import { LlmProviderError, type ServerEnv } from '@/lib/server/env';
 import type { AdaptionCallInput } from '@/lib/server/llm-adaption';
-import type { GroqPhaseAInput } from '@/lib/server/llm-groq';
-import { maskPii } from '@/lib/pii';
+import type { SarvamCallInput } from '@/lib/server/llm-sarvam';
 import { PipelineError, runAnalyzePipeline, runQuestionsPipeline } from '@/lib/server/pipeline';
 import {
   buildPhaseAUserMessage,
@@ -22,16 +21,12 @@ import { createRateLimiter, extractClientIp } from '@/lib/server/rate-limit';
 
 function makeTestEnv(overrides: Partial<ServerEnv> = {}): ServerEnv {
   return {
-    groqApiKey: 'test-groq-secret-key',
-    adaptionApiKey: null,
-    geminiApiKey: 'test-gemini-secret-key',
-    overflowChars: OVERFLOW_CHARS_DEFAULT,
-    groqPrimaryModel: 'openai/gpt-oss-120b',
-    groqFallbackModel: 'openai/gpt-oss-20b',
-    adaptionPhaseAModel: 'qwen4-35b-a3b',
-    adaptionPhaseAFallbackModel: 'deepseek-v4.1-flash-1017',
-    adaptionPhaseBModel: 'qwen4-35b-a3b',
-    geminiModel: 'gemini-3.5-flash-lite',
+    sarvamApiKey: 'test-sarvam-secret-key',
+    adaptionApiKey: 'test-adaption-secret-key',
+    sarvamPrimaryModel: 'glm5.3-flash',
+    sarvamFallbackModel: 'sarvam-105b',
+    sarvamPrismModel: 'sarvam-prism',
+    adaptionModel: 'qwen4-35b-a3b',
     ...overrides,
   };
 }
@@ -149,9 +144,7 @@ describe('prompts & strict Phase B privacy boundary', () => {
 
     expect(hintIdx).toBeGreaterThanOrEqual(0);
     expect(hintIdx).toBeLessThan(openIdx);
-    expect(openIdx).toBeGreaterThan(hintIdx);
     expect(closeIdx).toBeGreaterThan(openIdx);
-    // Exactly one real opening and one real closing fence tag
     expect(msg.match(/<untrusted_client_brief>/g)).toHaveLength(1);
     expect(msg.match(/<\/untrusted_client_brief>/g)).toHaveLength(1);
   });
@@ -258,16 +251,12 @@ describe('rate-limit', () => {
     expect(r2.allowed).toBe(true);
     expect(r2.remaining).toBe(0);
 
-    // Blocked for 1.1.1.1
     const r3 = limiter.check('1.1.1.1');
     expect(r3.allowed).toBe(false);
     expect(r3.retryAfterSec).toBeGreaterThan(0);
 
-    // Isolated for another IP
-    const other = limiter.check('2.2.2.2');
-    expect(other.allowed).toBe(true);
+    expect(limiter.check('2.2.2.2').allowed).toBe(true);
 
-    // Advance past window expiry
     clock += 11_000;
     const reset = limiter.check('1.1.1.1');
     expect(reset.allowed).toBe(true);
@@ -275,209 +264,174 @@ describe('rate-limit', () => {
   });
 
   it('extractClientIp picks first x-forwarded-for address, then x-real-ip, then unknown', () => {
-    const req1 = new Request('http://localhost/api/analyze', {
-      headers: { 'x-forwarded-for': '203.0.113.10, 10.0.0.1' },
-    });
-    expect(extractClientIp(req1)).toBe('203.0.113.10');
+    expect(
+      extractClientIp(
+        new Request('http://localhost/api/analyze', {
+          headers: { 'x-forwarded-for': '203.0.113.10, 10.0.0.1' },
+        }),
+      ),
+    ).toBe('203.0.113.10');
 
-    const req2 = new Request('http://localhost/api/analyze', {
-      headers: { 'x-real-ip': '198.51.100.7' },
-    });
-    expect(extractClientIp(req2)).toBe('198.51.100.7');
+    expect(
+      extractClientIp(
+        new Request('http://localhost/api/analyze', {
+          headers: { 'x-real-ip': '198.51.100.7' },
+        }),
+      ),
+    ).toBe('198.51.100.7');
 
-    const req3 = new Request('http://localhost/api/analyze');
-    expect(extractClientIp(req3)).toBe('unknown');
+    expect(extractClientIp(new Request('http://localhost/api/analyze'))).toBe(
+      'unknown',
+    );
   });
 });
 
 describe('runAnalyzePipeline', () => {
-  it('happy path: Groq primary Phase A → deterministic verify/clash → Gemini Phase B', async () => {
-    const callGroqPhaseA = vi.fn(
-      async (_input: GroqPhaseAInput) => makePhaseAExtraction(),
+  it('happy path: glm5.3-flash Phase A → deterministic verify/clash → glm5.3-flash Phase B', async () => {
+    const callSarvamPhaseA = vi.fn(
+      async (_input: SarvamCallInput) => makePhaseAExtraction(),
     );
-    const callGeminiPhaseB = vi.fn(async () => makePhaseBQuestions());
-    const callGroqPhaseB = vi.fn(async () => makePhaseBQuestions());
-    const callGeminiPhaseA = vi.fn(async () => makePhaseAExtraction());
+    const callSarvamPhaseB = vi.fn(async () => makePhaseBQuestions());
+    const callAdaptionPhaseA = vi.fn(async () => makePhaseAExtraction());
+    const callAdaptionPhaseB = vi.fn(async () => makePhaseBQuestions());
 
     const response = await runAnalyzePipeline(
       { rawText: SAMPLE_BRIEF, projectType: 'website', piiCount: 0 },
       {
         env: makeTestEnv(),
-        callGroqPhaseA,
-        callGeminiPhaseA,
-        callGeminiPhaseB,
-        callGroqPhaseB,
+        callSarvamPhaseA,
+        callSarvamPhaseB,
+        callAdaptionPhaseA,
+        callAdaptionPhaseB,
       },
     );
 
     expect(response.source).toBe('live');
     expect(response.phaseBStatus).toBe('ok');
-    expect(callGroqPhaseA).toHaveBeenCalledTimes(1);
-    expect(callGroqPhaseA.mock.calls[0][0].model).toBe('openai/gpt-oss-120b');
-    expect(callGeminiPhaseA).not.toHaveBeenCalled();
-    expect(callGeminiPhaseB).toHaveBeenCalledTimes(1);
-    expect(callGroqPhaseB).not.toHaveBeenCalled();
+    expect(callSarvamPhaseA).toHaveBeenCalledTimes(1);
+    expect(callSarvamPhaseA.mock.calls[0][0].model).toBe('glm5.3-flash');
+    expect(callAdaptionPhaseA).not.toHaveBeenCalled();
+    expect(callSarvamPhaseB).toHaveBeenCalledTimes(1);
+    expect(callAdaptionPhaseB).not.toHaveBeenCalled();
 
-    // Exact offset verification succeeded
     const sp1 = response.analysis.spans.find((s) => s.id === 'sp-1')!;
     expect(sp1.verificationStatus).toBe('exact');
     expect(SAMPLE_BRIEF.slice(sp1.start!, sp1.end!)).toBe('sneaker store website');
-    // Invalid gap ID pruned during normalization
     expect(response.analysis.questions[0].linkedGapIds).toEqual(['miss-budget']);
     expect(response.verificationMeta.clashRuleCount).toBe(4);
   });
 
-  it('fast rotates to Groq fallback (openai/gpt-oss-20b) on primary 429', async () => {
-    const callGroqPhaseA = vi
-      .fn()
-      .mockRejectedValueOnce(
-        new LlmProviderError({
-          provider: 'groq',
-          kind: 'rate_limit',
-          retryable: true,
-          status: 429,
-          message: 'Rate limited',
-        }),
-      )
-      .mockResolvedValueOnce(makePhaseAExtraction());
-    const callGeminiPhaseB = vi.fn(async () => makePhaseBQuestions());
+  it('rotates full order (glm5.3-flash → sarvam-105b → qwen4-35b-a3b) with exact timeout caps', async () => {
+    const order: string[] = [];
+    const timeouts: number[] = [];
 
-    const response = await runAnalyzePipeline(
-      { rawText: SAMPLE_BRIEF, projectType: null, piiCount: 0 },
-      {
-        env: makeTestEnv(),
-        callGroqPhaseA,
-        callGeminiPhaseB,
-      },
-    );
-
-    expect(response.source).toBe('live');
-    expect(callGroqPhaseA).toHaveBeenCalledTimes(2);
-    expect(callGroqPhaseA.mock.calls[0][0].model).toBe('openai/gpt-oss-120b');
-    expect(callGroqPhaseA.mock.calls[1][0].model).toBe('openai/gpt-oss-20b');
-  });
-
-  it('does NOT retry Groq primary on timeout; rotates directly to fallback', async () => {
-    const callGroqPhaseA = vi
-      .fn()
-      .mockRejectedValueOnce(
-        new LlmProviderError({
-          provider: 'groq',
-          kind: 'timeout',
-          retryable: true,
-          status: null,
-          message: 'Timed out',
-        }),
-      )
-      .mockResolvedValueOnce(makePhaseAExtraction());
-    const callGeminiPhaseB = vi.fn(async () => makePhaseBQuestions());
-
-    await runAnalyzePipeline(
-      { rawText: SAMPLE_BRIEF, projectType: null, piiCount: 0 },
-      {
-        env: makeTestEnv(),
-        callGroqPhaseA,
-        callGeminiPhaseB,
-      },
-    );
-
-    const primaryCalls = callGroqPhaseA.mock.calls.filter(
-      (c) => c[0].model === 'openai/gpt-oss-120b',
-    );
-    const fallbackCalls = callGroqPhaseA.mock.calls.filter(
-      (c) => c[0].model === 'openai/gpt-oss-20b',
-    );
-    expect(primaryCalls).toHaveLength(1);
-    expect(fallbackCalls).toHaveLength(1);
-  });
-
-  it('routes overflow brief (>= 8,000 chars) to Gemini first when key is set, else Groq', async () => {
-    const longBrief = `${SAMPLE_BRIEF} ${'extra details '.repeat(600)}`.slice(
-      0,
-      8_500,
-    );
-
-    const callGeminiPhaseA = vi.fn(async () => makePhaseAExtraction());
-    const callGroqPhaseA = vi.fn(async () => makePhaseAExtraction());
-    const callGeminiPhaseB = vi.fn(async () => makePhaseBQuestions());
-
-    await runAnalyzePipeline(
-      { rawText: longBrief, projectType: null, piiCount: 0 },
-      {
-        env: makeTestEnv({ geminiApiKey: 'test-gemini-key' }),
-        callGeminiPhaseA,
-        callGroqPhaseA,
-        callGeminiPhaseB,
-      },
-    );
-    expect(callGeminiPhaseA).toHaveBeenCalledTimes(1);
-    expect(callGroqPhaseA).not.toHaveBeenCalled();
-
-    // Without GEMINI_API_KEY, overflow falls back to Groq
-    const callGeminiPhaseANoKey = vi.fn(async () => makePhaseAExtraction());
-    const callGroqPhaseANoKey = vi.fn(async () => makePhaseAExtraction());
-    const callGroqPhaseBNoKey = vi.fn(async () => makePhaseBQuestions());
-
-    await runAnalyzePipeline(
-      { rawText: longBrief, projectType: null, piiCount: 0 },
-      {
-        env: makeTestEnv({ geminiApiKey: null }),
-        callGeminiPhaseA: callGeminiPhaseANoKey,
-        callGroqPhaseA: callGroqPhaseANoKey,
-        callGroqPhaseB: callGroqPhaseBNoKey,
-      },
-    );
-    expect(callGeminiPhaseANoKey).not.toHaveBeenCalled();
-    expect(callGroqPhaseANoKey).toHaveBeenCalledTimes(1);
-    expect(callGroqPhaseBNoKey).toHaveBeenCalledTimes(1);
-  });
-
-  it('uses original brief length for overflow routing when PII placeholders expand the payload', async () => {
-    const rawText = `${'a@b.co '.repeat(1_100)}${'x'.repeat(299)}`;
-    const masked = maskPii(rawText);
-    expect(rawText.length).toBe(7_999);
-    expect(masked.maskedText.length).toBeGreaterThan(OVERFLOW_CHARS_DEFAULT);
-
-    const callGroqPhaseA = vi.fn(async () => makePhaseAExtraction());
-    const callGeminiPhaseA = vi.fn(async () => makePhaseAExtraction());
-    const callGeminiPhaseB = vi.fn(async () => makePhaseBQuestions());
-
-    await runAnalyzePipeline(
-      {
-        rawText: masked.maskedText,
-        projectType: null,
-        piiCount: masked.counts.total,
-        originalTextLength: rawText.length,
-      },
-      {
-        env: makeTestEnv(),
-        callGroqPhaseA,
-        callGeminiPhaseA,
-        callGeminiPhaseB,
-      },
-    );
-
-    expect(callGroqPhaseA).toHaveBeenCalledTimes(1);
-    expect(callGeminiPhaseA).not.toHaveBeenCalled();
-  });
-
-  it('returns partial success when all Phase B providers fail', async () => {
-    const callGroqPhaseA = vi.fn(async () => makePhaseAExtraction());
-    const callGeminiPhaseB = vi.fn(async () => {
+    const callSarvamPhaseA = vi.fn(async (input: SarvamCallInput) => {
+      order.push(`sarvam:${input.model}`);
+      timeouts.push(input.timeoutMs);
       throw new LlmProviderError({
-        provider: 'gemini',
-        kind: 'timeout',
+        provider: 'sarvam',
+        kind: input.model === 'glm5.3-flash' ? 'timeout' : 'rate_limit',
         retryable: true,
-        message: 'Gemini timeout',
+        status: input.model === 'glm5.3-flash' ? null : 429,
+        message: 'failed',
       });
     });
-    const callGroqPhaseB = vi.fn(async () => {
+    const callAdaptionPhaseA = vi.fn(async (input: AdaptionCallInput) => {
+      order.push(`adaption:${input.model}`);
+      timeouts.push(input.timeoutMs);
+      return makePhaseAExtraction();
+    });
+
+    const phaseBOrder: string[] = [];
+    const phaseBTimeouts: number[] = [];
+    const callSarvamPhaseB = vi.fn(async (input: SarvamCallInput) => {
+      phaseBOrder.push(`sarvam:${input.model}`);
+      phaseBTimeouts.push(input.timeoutMs);
       throw new LlmProviderError({
-        provider: 'groq',
+        provider: 'sarvam',
         kind: 'server_error',
         retryable: true,
         status: 503,
-        message: 'Groq error',
+        message: 'down',
+      });
+    });
+    const callAdaptionPhaseB = vi.fn(async (input: AdaptionCallInput) => {
+      phaseBOrder.push(`adaption:${input.model}`);
+      phaseBTimeouts.push(input.timeoutMs);
+      return makePhaseBQuestions();
+    });
+
+    const res = await runAnalyzePipeline(
+      { rawText: SAMPLE_BRIEF, projectType: null, piiCount: 0 },
+      {
+        env: makeTestEnv(),
+        now: () => 0,
+        callSarvamPhaseA,
+        callAdaptionPhaseA,
+        callSarvamPhaseB,
+        callAdaptionPhaseB,
+      },
+    );
+
+    expect(res.phaseBStatus).toBe('ok');
+    expect(order).toEqual([
+      'sarvam:glm5.3-flash',
+      'sarvam:sarvam-105b',
+      'adaption:qwen4-35b-a3b',
+    ]);
+    expect(timeouts).toEqual([10_000, 5_000, 22_000]);
+    expect(phaseBOrder).toEqual([
+      'sarvam:glm5.3-flash',
+      'adaption:qwen4-35b-a3b',
+    ]);
+    expect(phaseBTimeouts).toEqual([4_000, 8_000]);
+  });
+
+  it('short-circuits glm5.3-flash when sarvam-105b returns 401/402/403 and jumps straight to Adaption', async () => {
+    const callSarvamPhaseA = vi.fn(async () => {
+      throw new LlmProviderError({
+        provider: 'sarvam',
+        kind: 'server_error',
+        retryable: false,
+        status: 402,
+        message: 'Sarvam credits exhausted.',
+      });
+    });
+    const callAdaptionPhaseA = vi.fn(async () => makePhaseAExtraction());
+    const callSarvamPhaseB = vi.fn(async () => makePhaseBQuestions());
+
+    const res = await runAnalyzePipeline(
+      { rawText: SAMPLE_BRIEF, projectType: null, piiCount: 0 },
+      {
+        env: makeTestEnv(),
+        callSarvamPhaseA,
+        callAdaptionPhaseA,
+        callSarvamPhaseB,
+      },
+    );
+
+    expect(res.source).toBe('live');
+    expect(callSarvamPhaseA).toHaveBeenCalledTimes(1);
+    expect(callAdaptionPhaseA).toHaveBeenCalledTimes(1);
+  });
+
+  it('returns partial success when all Phase B providers fail', async () => {
+    const callSarvamPhaseA = vi.fn(async () => makePhaseAExtraction());
+    const callSarvamPhaseB = vi.fn(async () => {
+      throw new LlmProviderError({
+        provider: 'sarvam',
+        kind: 'timeout',
+        retryable: true,
+        message: 'Sarvam timeout',
+      });
+    });
+    const callAdaptionPhaseB = vi.fn(async () => {
+      throw new LlmProviderError({
+        provider: 'adaption',
+        kind: 'server_error',
+        retryable: true,
+        status: 503,
+        message: 'Adaption error',
       });
     });
 
@@ -485,9 +439,9 @@ describe('runAnalyzePipeline', () => {
       { rawText: SAMPLE_BRIEF, projectType: null, piiCount: 0 },
       {
         env: makeTestEnv(),
-        callGroqPhaseA,
-        callGeminiPhaseB,
-        callGroqPhaseB,
+        callSarvamPhaseA,
+        callSarvamPhaseB,
+        callAdaptionPhaseB,
       },
     );
 
@@ -500,33 +454,32 @@ describe('runAnalyzePipeline', () => {
 
   it('skips Phase B when remaining server budget is < 3,000ms', async () => {
     let clock = 0;
-    const callGroqPhaseA = vi.fn(async () => {
-      // Simulate Phase A consuming 18.5s so only 2.5s remain in 21s server budget
-      clock = 18_500;
+    const callSarvamPhaseA = vi.fn(async () => {
+      clock = 27_500;
       return makePhaseAExtraction();
     });
-    const callGeminiPhaseB = vi.fn(async () => makePhaseBQuestions());
-    const callGroqPhaseB = vi.fn(async () => makePhaseBQuestions());
+    const callSarvamPhaseB = vi.fn(async () => makePhaseBQuestions());
+    const callAdaptionPhaseB = vi.fn(async () => makePhaseBQuestions());
 
     const response = await runAnalyzePipeline(
       { rawText: SAMPLE_BRIEF, projectType: null, piiCount: 0 },
       {
         env: makeTestEnv(),
         now: () => clock,
-        callGroqPhaseA,
-        callGeminiPhaseB,
-        callGroqPhaseB,
+        callSarvamPhaseA,
+        callSarvamPhaseB,
+        callAdaptionPhaseB,
       },
     );
 
     expect(response.phaseBStatus).toBe('skipped');
     expect(response.analysis.questions).toEqual([]);
-    expect(callGeminiPhaseB).not.toHaveBeenCalled();
-    expect(callGroqPhaseB).not.toHaveBeenCalled();
+    expect(callSarvamPhaseB).not.toHaveBeenCalled();
+    expect(callAdaptionPhaseB).not.toHaveBeenCalled();
   });
 
   it('skips Phase B when isProjectRequest is false', async () => {
-    const callGroqPhaseA = vi.fn(async () =>
+    const callSarvamPhaseA = vi.fn(async () =>
       makePhaseAExtraction({
         isProjectRequest: false,
         detectedProjectType: null,
@@ -538,25 +491,25 @@ describe('runAnalyzePipeline', () => {
         conflicts: [],
       }),
     );
-    const callGeminiPhaseB = vi.fn(async () => makePhaseBQuestions());
+    const callSarvamPhaseB = vi.fn(async () => makePhaseBQuestions());
 
     const response = await runAnalyzePipeline(
       { rawText: 'Happy birthday bro!', projectType: null, piiCount: 0 },
       {
         env: makeTestEnv(),
-        callGroqPhaseA,
-        callGeminiPhaseB,
+        callSarvamPhaseA,
+        callSarvamPhaseB,
       },
     );
 
     expect(response.analysis.isProjectRequest).toBe(false);
     expect(response.phaseBStatus).toBe('skipped');
     expect(response.analysis.questions).toEqual([]);
-    expect(callGeminiPhaseB).not.toHaveBeenCalled();
+    expect(callSarvamPhaseB).not.toHaveBeenCalled();
   });
 
   it('downgrades unverifiable quotes to unverified and backing items to needs_review', async () => {
-    const callGroqPhaseA = vi.fn(async () =>
+    const callSarvamPhaseA = vi.fn(async () =>
       makePhaseAExtraction({
         spans: [
           {
@@ -589,14 +542,14 @@ describe('runAnalyzePipeline', () => {
         ],
       }),
     );
-    const callGeminiPhaseB = vi.fn(async () => makePhaseBQuestions());
+    const callSarvamPhaseB = vi.fn(async () => makePhaseBQuestions());
 
     const response = await runAnalyzePipeline(
       { rawText: SAMPLE_BRIEF, projectType: null, piiCount: 0 },
       {
         env: makeTestEnv(),
-        callGroqPhaseA,
-        callGeminiPhaseB,
+        callSarvamPhaseA,
+        callSarvamPhaseB,
       },
     );
 
@@ -612,21 +565,21 @@ describe('runAnalyzePipeline', () => {
   });
 
   it('throws retryable PipelineError on total Phase A failure without leaking secret strings', async () => {
-    const secretGroqKey = 'gsk_super_secret_should_never_leak';
-    const secretGeminiKey = 'AIza_super_secret_should_never_leak';
+    const secretSarvamKey = 'sk_sarvam_super_secret_never_leak';
+    const secretAdaptionKey = 'ad_adaption_super_secret_never_leak';
 
-    const failGroq = vi.fn(async () => {
+    const failSarvam = vi.fn(async () => {
       throw new LlmProviderError({
-        provider: 'groq',
+        provider: 'sarvam',
         kind: 'server_error',
         retryable: true,
         status: 500,
         message: 'Provider error',
       });
     });
-    const failGemini = vi.fn(async () => {
+    const failAdaption = vi.fn(async () => {
       throw new LlmProviderError({
-        provider: 'gemini',
+        provider: 'adaption',
         kind: 'rate_limit',
         retryable: true,
         status: 429,
@@ -640,11 +593,11 @@ describe('runAnalyzePipeline', () => {
         { rawText: SAMPLE_BRIEF, projectType: null, piiCount: 0 },
         {
           env: makeTestEnv({
-            groqApiKey: secretGroqKey,
-            geminiApiKey: secretGeminiKey,
+            sarvamApiKey: secretSarvamKey,
+            adaptionApiKey: secretAdaptionKey,
           }),
-          callGroqPhaseA: failGroq,
-          callGeminiPhaseA: failGemini,
+          callSarvamPhaseA: failSarvam,
+          callAdaptionPhaseA: failAdaption,
         },
       );
     } catch (err) {
@@ -657,12 +610,12 @@ describe('runAnalyzePipeline', () => {
     expect(pipelineErr.body.phase).toBe('phase_a');
     expect(ApiErrorSchema.safeParse(pipelineErr.body).success).toBe(true);
     const errJson = JSON.stringify(pipelineErr.body);
-    expect(errJson).not.toContain(secretGroqKey);
-    expect(errJson).not.toContain(secretGeminiKey);
+    expect(errJson).not.toContain(secretSarvamKey);
+    expect(errJson).not.toContain(secretAdaptionKey);
   });
 
   it('rotates Phase A candidate when model returns empty arrays for a project request', async () => {
-    const callGroqPhaseA = vi
+    const callSarvamPhaseA = vi
       .fn()
       .mockResolvedValueOnce(
         makePhaseAExtraction({
@@ -676,231 +629,52 @@ describe('runAnalyzePipeline', () => {
         }),
       )
       .mockResolvedValueOnce(makePhaseAExtraction());
-    const callGeminiPhaseB = vi.fn(async () => makePhaseBQuestions());
+    const callSarvamPhaseB = vi.fn(async () => makePhaseBQuestions());
 
     const response = await runAnalyzePipeline(
       { rawText: SAMPLE_BRIEF, projectType: null, piiCount: 0 },
-      { env: makeTestEnv(), callGroqPhaseA, callGeminiPhaseB },
+      { env: makeTestEnv(), callSarvamPhaseA, callSarvamPhaseB },
     );
 
-    expect(callGroqPhaseA).toHaveBeenCalledTimes(2);
-    expect(callGroqPhaseA.mock.calls[0]?.[0].model).toBe('openai/gpt-oss-120b');
-    expect(callGroqPhaseA.mock.calls[1]?.[0].model).toBe('openai/gpt-oss-20b');
+    expect(callSarvamPhaseA).toHaveBeenCalledTimes(2);
+    expect(callSarvamPhaseA.mock.calls[0]?.[0].model).toBe('glm5.3-flash');
+    expect(callSarvamPhaseA.mock.calls[1]?.[0].model).toBe('sarvam-105b');
     expect(response.analysis.fields).toHaveLength(1);
     expect(response.phaseBStatus).toBe('ok');
   });
 
   it('rotates Phase B candidate when primary returns empty questions despite gaps', async () => {
-    const callGroqPhaseA = vi.fn(async () => makePhaseAExtraction());
-    const callGeminiPhaseB = vi.fn(async () => ({ questions: [] }));
-    const callGroqPhaseB = vi.fn(async () => makePhaseBQuestions());
+    const callSarvamPhaseA = vi.fn(async () => makePhaseAExtraction());
+    const callSarvamPhaseB = vi.fn(async () => ({ questions: [] }));
+    const callAdaptionPhaseB = vi.fn(async () => makePhaseBQuestions());
 
     const response = await runAnalyzePipeline(
       { rawText: SAMPLE_BRIEF, projectType: null, piiCount: 0 },
-      { env: makeTestEnv(), callGroqPhaseA, callGeminiPhaseB, callGroqPhaseB },
+      { env: makeTestEnv(), callSarvamPhaseA, callSarvamPhaseB, callAdaptionPhaseB },
     );
 
-    expect(callGeminiPhaseB).toHaveBeenCalledTimes(1);
-    expect(callGroqPhaseB).toHaveBeenCalledTimes(1);
+    expect(callSarvamPhaseB).toHaveBeenCalledTimes(1);
+    expect(callAdaptionPhaseB).toHaveBeenCalledTimes(1);
     expect(response.phaseBStatus).toBe('ok');
     expect(response.analysis.questions.length).toBeGreaterThan(0);
   });
 
   it('marks phaseBStatus as failed when all Phase B providers return empty questions despite gaps', async () => {
-    const callGroqPhaseA = vi.fn(async () => makePhaseAExtraction());
-    const callGeminiPhaseB = vi.fn(async () => ({ questions: [] }));
-    const callGroqPhaseB = vi.fn(async () => ({ questions: [] }));
+    const callSarvamPhaseA = vi.fn(async () => makePhaseAExtraction());
+    const callSarvamPhaseB = vi.fn(async () => ({ questions: [] }));
+    const callAdaptionPhaseB = vi.fn(async () => ({ questions: [] }));
 
     const response = await runAnalyzePipeline(
       { rawText: SAMPLE_BRIEF, projectType: null, piiCount: 0 },
-      { env: makeTestEnv(), callGroqPhaseA, callGeminiPhaseB, callGroqPhaseB },
+      { env: makeTestEnv(), callSarvamPhaseA, callSarvamPhaseB, callAdaptionPhaseB },
     );
 
     expect(response.phaseBStatus).toBe('failed');
     expect(response.analysis.questions).toEqual([]);
   });
 
-  it('routes overflow brief (>= 8,000 chars) to Adaption primary → fallback before Gemini when ADAPTION_API_KEY is set', async () => {
-    const longBrief = `${SAMPLE_BRIEF} ${'extra details '.repeat(600)}`.slice(
-      0,
-      8_500,
-    );
-    const callAdaptionPhaseA = vi
-      .fn()
-      .mockRejectedValueOnce(
-        new LlmProviderError({
-          provider: 'adaption',
-          kind: 'rate_limit',
-          retryable: true,
-          status: 429,
-          message: 'Adaption rate limited',
-        }),
-      )
-      .mockResolvedValueOnce(makePhaseAExtraction());
-    const callAdaptionPhaseB = vi.fn(async (_input: AdaptionCallInput) =>
-      makePhaseBQuestions(),
-    );
-    const callGeminiPhaseA = vi.fn(async () => makePhaseAExtraction());
-    const callGeminiPhaseB = vi.fn(async () => makePhaseBQuestions());
-    const callGroqPhaseA = vi.fn(async () => makePhaseAExtraction());
-
-    const response = await runAnalyzePipeline(
-      { rawText: longBrief, projectType: null, piiCount: 0 },
-      {
-        env: makeTestEnv({ adaptionApiKey: 'test-adaption-secret-key' }),
-        callAdaptionPhaseA,
-        callAdaptionPhaseB,
-        callGeminiPhaseA,
-        callGeminiPhaseB,
-        callGroqPhaseA,
-      },
-    );
-
-    expect(response.source).toBe('live');
-    expect(response.phaseBStatus).toBe('ok');
-    expect(callAdaptionPhaseA).toHaveBeenCalledTimes(2);
-    expect(callAdaptionPhaseA.mock.calls[0]?.[0].model).toBe('qwen4-35b-a3b');
-    expect(callAdaptionPhaseA.mock.calls[1]?.[0].model).toBe(
-      'deepseek-v4.1-flash-1017',
-    );
-    expect(callGeminiPhaseA).not.toHaveBeenCalled();
-    expect(callGroqPhaseA).not.toHaveBeenCalled();
-    expect(callAdaptionPhaseB).toHaveBeenCalledTimes(1);
-    expect(callAdaptionPhaseB.mock.calls[0]?.[0].model).toBe('qwen4-35b-a3b');
-    expect(callGeminiPhaseB).not.toHaveBeenCalled();
-  });
-
-  it('rotates normal brief from Groq primary 429 to Adaption primary and falls back Phase B to Gemini', async () => {
-    const callGroqPhaseA = vi.fn(async () => {
-      throw new LlmProviderError({
-        provider: 'groq',
-        kind: 'rate_limit',
-        retryable: true,
-        status: 429,
-        message: 'Groq rate limited',
-      });
-    });
-    const callAdaptionPhaseA = vi.fn(async (_input: AdaptionCallInput) =>
-      makePhaseAExtraction(),
-    );
-    const callAdaptionPhaseB = vi.fn(async () => {
-      throw new LlmProviderError({
-        provider: 'adaption',
-        kind: 'timeout',
-        retryable: true,
-        message: 'Adaption Phase B timeout',
-      });
-    });
-    const callGeminiPhaseB = vi.fn(async () => makePhaseBQuestions());
-
-    const response = await runAnalyzePipeline(
-      { rawText: SAMPLE_BRIEF, projectType: null, piiCount: 0 },
-      {
-        env: makeTestEnv({ adaptionApiKey: 'test-adaption-secret-key' }),
-        callGroqPhaseA,
-        callAdaptionPhaseA,
-        callAdaptionPhaseB,
-        callGeminiPhaseB,
-      },
-    );
-
-    expect(response.source).toBe('live');
-    expect(response.phaseBStatus).toBe('ok');
-    expect(callGroqPhaseA).toHaveBeenCalledTimes(1);
-    expect(callAdaptionPhaseA).toHaveBeenCalledTimes(1);
-    expect(callAdaptionPhaseA.mock.calls[0]?.[0].model).toBe('qwen4-35b-a3b');
-    expect(callAdaptionPhaseB).toHaveBeenCalledTimes(1);
-    expect(callGeminiPhaseB).toHaveBeenCalledTimes(1);
-  });
-
-  it('rotates full normal-brief order and caps per-candidate timeouts (Phase A & B)', async () => {
-    const order: string[] = [];
-    const timeouts: number[] = [];
-
-    const callGroqPhaseA = vi.fn(async (input: GroqPhaseAInput) => {
-      order.push(`groq:${input.model}`);
-      timeouts.push(input.timeoutMs);
-      throw new LlmProviderError({
-        provider: 'groq',
-        kind: 'rate_limit',
-        retryable: true,
-        status: 429,
-        message: 'rate limited',
-      });
-    });
-    const callAdaptionPhaseA = vi.fn(async (input: AdaptionCallInput) => {
-      order.push(`adaption:${input.model}`);
-      timeouts.push(input.timeoutMs);
-      throw new LlmProviderError({
-        provider: 'adaption',
-        kind: input.model === 'qwen4-35b-a3b' ? 'timeout' : 'rate_limit',
-        retryable: true,
-        status: input.model === 'qwen4-35b-a3b' ? null : 429,
-        message: 'failed',
-      });
-    });
-    const callGeminiPhaseA = vi.fn(async (input: { timeoutMs: number }) => {
-      order.push('gemini');
-      timeouts.push(input.timeoutMs);
-      return makePhaseAExtraction();
-    });
-
-    const phaseBTimeouts: number[] = [];
-    const callAdaptionPhaseB = vi.fn(async (input: AdaptionCallInput) => {
-      phaseBTimeouts.push(input.timeoutMs);
-      throw new LlmProviderError({
-        provider: 'adaption',
-        kind: 'server_error',
-        retryable: true,
-        status: 503,
-        message: 'down',
-      });
-    });
-    const callGeminiPhaseB = vi.fn(async (input: { timeoutMs: number }) => {
-      phaseBTimeouts.push(input.timeoutMs);
-      throw new LlmProviderError({
-        provider: 'gemini',
-        kind: 'server_error',
-        retryable: true,
-        status: 503,
-        message: 'down',
-      });
-    });
-    const callGroqPhaseB = vi.fn(async (input: { timeoutMs: number }) => {
-      phaseBTimeouts.push(input.timeoutMs);
-      return makePhaseBQuestions();
-    });
-
-    const res = await runAnalyzePipeline(
-      { rawText: SAMPLE_BRIEF, projectType: null, piiCount: 0 },
-      {
-        env: makeTestEnv({ adaptionApiKey: 'adaption-key' }),
-        now: () => 0,
-        callGroqPhaseA,
-        callAdaptionPhaseA,
-        callGeminiPhaseA,
-        callAdaptionPhaseB,
-        callGeminiPhaseB,
-        callGroqPhaseB,
-      },
-    );
-
-    expect(res.phaseBStatus).toBe('ok');
-    expect(order).toEqual([
-      'groq:openai/gpt-oss-120b',
-      'adaption:qwen4-35b-a3b',
-      'adaption:deepseek-v4.1-flash-1017',
-      'groq:openai/gpt-oss-20b',
-      'gemini',
-    ]);
-    // Primary capped at 7.5s, intermediates capped at min(5.5s, floor(remaining*0.55)), final gets full 13s
-    expect(timeouts).toEqual([7_500, 5_500, 5_500, 5_500, 13_000]);
-    // Phase B: intermediates capped at 4s (min(4000, floor(7000*0.65))=4000), last gets full 7s
-    expect(phaseBTimeouts).toEqual([4_000, 4_000, 7_000]);
-  });
-
   it('normalizes empty strings and duplicate IDs in Phase A output without crashing', async () => {
-    const callGroqPhaseA = vi.fn(async () =>
+    const callSarvamPhaseA = vi.fn(async () =>
       makePhaseAExtraction({
         spans: [
           { id: '', quote: 'sneaker store website', offsetHint: 0, kind: 'fact', linkedItemIds: [] },
@@ -931,11 +705,11 @@ describe('runAnalyzePipeline', () => {
         ],
       }),
     );
-    const callGeminiPhaseB = vi.fn(async () => makePhaseBQuestions());
+    const callSarvamPhaseB = vi.fn(async () => makePhaseBQuestions());
 
     const res = await runAnalyzePipeline(
       { rawText: SAMPLE_BRIEF, projectType: null, piiCount: 0 },
-      { env: makeTestEnv(), callGroqPhaseA, callGeminiPhaseB },
+      { env: makeTestEnv(), callSarvamPhaseA, callSarvamPhaseB },
     );
 
     expect(res.analysis.spans.map((s) => s.id)).toEqual(['sp-dup', 'sp-dup-2']);
@@ -953,16 +727,16 @@ describe('runAnalyzePipeline', () => {
 
   it('stops rotation immediately when external AbortSignal fires', async () => {
     const controller = new AbortController();
-    const callGroqPhaseA = vi.fn(async () => {
+    const callSarvamPhaseA = vi.fn(async () => {
       controller.abort();
       throw new LlmProviderError({
-        provider: 'groq',
+        provider: 'sarvam',
         kind: 'timeout',
         retryable: true,
         message: 'aborted',
       });
     });
-    const callGeminiPhaseA = vi.fn(async () => makePhaseAExtraction());
+    const callAdaptionPhaseA = vi.fn(async () => makePhaseAExtraction());
 
     await expect(
       runAnalyzePipeline(
@@ -970,8 +744,8 @@ describe('runAnalyzePipeline', () => {
         {
           env: makeTestEnv(),
           signal: controller.signal,
-          callGroqPhaseA,
-          callGeminiPhaseA,
+          callSarvamPhaseA,
+          callAdaptionPhaseA,
         },
       ),
     ).rejects.toSatisfy((err: unknown) => {
@@ -980,7 +754,7 @@ describe('runAnalyzePipeline', () => {
       expect((err as PipelineError).body.code).toBe('timeout');
       return true;
     });
-    expect(callGeminiPhaseA).not.toHaveBeenCalled();
+    expect(callAdaptionPhaseA).not.toHaveBeenCalled();
   });
 
   it('throws 502 bad_output instead of HTTP 200 when all candidates return empty project extractions', async () => {
@@ -993,13 +767,13 @@ describe('runAnalyzePipeline', () => {
       ambiguousItems: [],
       conflicts: [],
     });
-    const callGroqPhaseA = vi.fn(async () => empty);
-    const callGeminiPhaseA = vi.fn(async () => empty);
+    const callSarvamPhaseA = vi.fn(async () => empty);
+    const callAdaptionPhaseA = vi.fn(async () => empty);
 
     await expect(
       runAnalyzePipeline(
         { rawText: SAMPLE_BRIEF, projectType: null, piiCount: 0 },
-        { env: makeTestEnv(), callGroqPhaseA, callGeminiPhaseA },
+        { env: makeTestEnv(), callSarvamPhaseA, callAdaptionPhaseA },
       ),
     ).rejects.toMatchObject({
       status: 502,
@@ -1009,17 +783,17 @@ describe('runAnalyzePipeline', () => {
 
   it('sets retryable: false when all real Phase A errors are non-retryable and does not let budget exhaustion mask them', async () => {
     let clock = 0;
-    const callGroqPhaseA = vi.fn(async () => {
-      clock = 12_500;
+    const callSarvamPhaseA = vi.fn(async () => {
+      clock = 21_500;
       throw new LlmProviderError({
-        provider: 'groq',
+        provider: 'sarvam',
         kind: 'server_error',
         retryable: false,
         status: 402,
         message: 'Credits exhausted',
       });
     });
-    const callGeminiPhaseA = vi.fn(async () => makePhaseAExtraction());
+    const callAdaptionPhaseA = vi.fn(async () => makePhaseAExtraction());
 
     await expect(
       runAnalyzePipeline(
@@ -1027,15 +801,15 @@ describe('runAnalyzePipeline', () => {
         {
           env: makeTestEnv(),
           now: () => clock,
-          callGroqPhaseA,
-          callGeminiPhaseA,
+          callSarvamPhaseA,
+          callAdaptionPhaseA,
         },
       ),
     ).rejects.toMatchObject({
       status: 502,
       body: { code: 'provider_unavailable', retryable: false, phase: 'phase_a' },
     });
-    expect(callGeminiPhaseA).not.toHaveBeenCalled();
+    expect(callAdaptionPhaseA).not.toHaveBeenCalled();
   });
 });
 
@@ -1086,14 +860,14 @@ describe('runQuestionsPipeline', () => {
       ...question,
       linkedGapIds: ['field-gap', 'check-gap'],
     }));
-    const callAdaptionPhaseB = vi.fn(async () => ({ questions }));
+    const callSarvamPhaseB = vi.fn(async () => ({ questions }));
 
     const response = await runQuestionsPipeline(request, {
-      env: makeTestEnv({ adaptionApiKey: 'adaption-key', geminiApiKey: null }),
-      callAdaptionPhaseB,
+      env: makeTestEnv({ adaptionApiKey: null }),
+      callSarvamPhaseB,
     });
 
-    expect(callAdaptionPhaseB).toHaveBeenCalledOnce();
+    expect(callSarvamPhaseB).toHaveBeenCalledOnce();
     expect(response.phaseBStatus).toBe('ok');
     expect(response.questions).toHaveLength(1);
     expect(response.questions[0].linkedGapIds).toEqual([
@@ -1102,8 +876,8 @@ describe('runQuestionsPipeline', () => {
     ]);
   });
 
-  it('prefers Adaption, deduplicates question/option IDs, and prevents gap ID collisions', async () => {
-    const callAdaptionPhaseB = vi.fn(async () => ({
+  it('prefers Sarvam, deduplicates question/option IDs, and prevents gap ID collisions', async () => {
+    const callSarvamPhaseB = vi.fn(async () => ({
       questions: [
         {
           id: 'q-dup',
@@ -1145,8 +919,8 @@ describe('runQuestionsPipeline', () => {
     }));
 
     const res = await runQuestionsPipeline(baseRequest, {
-      env: makeTestEnv({ adaptionApiKey: 'adaption-key' }),
-      callAdaptionPhaseB,
+      env: makeTestEnv(),
+      callSarvamPhaseB,
     });
     expect(res.phaseBStatus).toBe('ok');
     expect(res.questions.map((q) => q.id)).toEqual([
@@ -1162,8 +936,8 @@ describe('runQuestionsPipeline', () => {
     expect(res.questions[1].linkedGapIds).toEqual(['miss-1']);
   });
 
-  it('rotates providers when all Phase B questions fail option or gap-link validation', async () => {
-    const callAdaptionPhaseB = vi.fn(async () => ({
+  it('rotates to Adaption when all Sarvam Phase B questions fail validation', async () => {
+    const callSarvamPhaseB = vi.fn(async () => ({
       questions: [
         {
           id: 'q-invalid-opts',
@@ -1174,20 +948,8 @@ describe('runQuestionsPipeline', () => {
           options: [{ id: 'opt-a', label: 'A' as const, text: 'Lean', impact: 'Less scope' }],
         },
         {
-          id: 'q-duplicate-labels',
-          rank: 2,
-          prompt: 'Choose a timeline?',
-          whyItMatters: 'Shapes delivery.',
-          linkedGapIds: ['miss-1'],
-          options: [
-            { id: 'opt-1', label: 'A' as const, text: 'Short', impact: 'Less scope' },
-            { id: 'opt-2', label: 'A' as const, text: 'Medium', impact: 'Balanced' },
-            { id: 'opt-3', label: 'C' as const, text: 'Long', impact: 'More scope' },
-          ],
-        },
-        {
           id: 'q-ghost-gap',
-          rank: 3,
+          rank: 2,
           prompt: 'Ghost gap?',
           whyItMatters: 'No valid gap link.',
           linkedGapIds: ['ghost-gap'],
@@ -1199,16 +961,16 @@ describe('runQuestionsPipeline', () => {
         },
       ],
     }));
-    const callGroqPhaseB = vi.fn(async () => makePhaseBQuestions());
+    const callAdaptionPhaseB = vi.fn(async () => makePhaseBQuestions());
 
     const res = await runQuestionsPipeline(baseRequest, {
-      env: makeTestEnv({ adaptionApiKey: 'adaption-key', geminiApiKey: null }),
+      env: makeTestEnv(),
+      callSarvamPhaseB,
       callAdaptionPhaseB,
-      callGroqPhaseB,
     });
 
+    expect(callSarvamPhaseB).toHaveBeenCalledOnce();
     expect(callAdaptionPhaseB).toHaveBeenCalledOnce();
-    expect(callGroqPhaseB).toHaveBeenCalledOnce();
     expect(res.phaseBStatus).toBe('ok');
     expect(res.questions[0].options.map((option) => option.label)).toEqual([
       'A',
@@ -1218,7 +980,7 @@ describe('runQuestionsPipeline', () => {
   });
 
   it('keeps a valid partial set of 1–2 questions instead of dropping them', async () => {
-    const callAdaptionPhaseB = vi.fn(async () => ({
+    const callSarvamPhaseB = vi.fn(async () => ({
       questions: [
         {
           id: 'q-valid',
@@ -1234,29 +996,29 @@ describe('runQuestionsPipeline', () => {
         },
       ],
     }));
-    const callGroqPhaseB = vi.fn(async () => makePhaseBQuestions());
+    const callAdaptionPhaseB = vi.fn(async () => makePhaseBQuestions());
 
     const res = await runQuestionsPipeline(baseRequest, {
-      env: makeTestEnv({ adaptionApiKey: 'adaption-key', geminiApiKey: null }),
+      env: makeTestEnv(),
+      callSarvamPhaseB,
       callAdaptionPhaseB,
-      callGroqPhaseB,
     });
 
-    expect(callAdaptionPhaseB).toHaveBeenCalledOnce();
-    expect(callGroqPhaseB).not.toHaveBeenCalled();
+    expect(callSarvamPhaseB).toHaveBeenCalledOnce();
+    expect(callAdaptionPhaseB).not.toHaveBeenCalled();
     expect(res.phaseBStatus).toBe('ok');
     expect(res.questions).toHaveLength(1);
   });
 
   it('returns skipped when no API keys exist or no gaps exist', async () => {
     const noKeys = await runQuestionsPipeline(baseRequest, {
-      env: makeTestEnv({ groqApiKey: null, adaptionApiKey: null, geminiApiKey: null }),
+      env: makeTestEnv({ sarvamApiKey: null, adaptionApiKey: null }),
     });
     expect(noKeys).toEqual({ questions: [], phaseBStatus: 'skipped' });
 
     const noGaps = await runQuestionsPipeline(
       { ...baseRequest, missingItems: [] },
-      { env: makeTestEnv({ adaptionApiKey: 'adaption-key' }) },
+      { env: makeTestEnv() },
     );
     expect(noGaps).toEqual({ questions: [], phaseBStatus: 'skipped' });
   });

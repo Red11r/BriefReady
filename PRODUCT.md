@@ -34,12 +34,11 @@ Unlike generic AI brief summarizers, BriefReady enforces deterministic trust bou
 ## Capabilities and Constraints
 
 - **Hard input cap:** 15,000 characters (UI + Zod), 128 KB body guard, per-IP rate limiting.
-- **Timeout budget:** `≤21s` server (`13s` Phase A + `<50ms` deterministic verify/clash + `7s` Phase B) inside a `24s` client abort (`maxDuration = 60`).
+- **Timeout budget:** `≤30s` server (`22s` Phase A or `18s` update + `≤1.5s` Prism + `<50ms` deterministic verify/clash + `8s` Phase B) inside a `34s` client abort (`maxDuration = 60`).
 - **Honest fallback labeling:** Cached sample runs show `Demo fallback`; custom brief failures return retryable honest errors plus a manual-brief path.
-- **3-provider `$0` LLM routing & privacy caveats (must remain disclosed in UI & `/privacy`):**
-  - **Groq** (`openai/gpt-oss-120b` primary, `openai/gpt-oss-20b` fallback): no-training default (≤30-day abuse logs).
-  - **Adaption Labs** (`qwen4-35b-a3b`, `deepseek-v4.1-flash-1017`): Feb 24, 2026 policy routes inputs/outputs through third-party sub-processors with no explicit zero-data-retention or general API non-training clause stated; retention up to 3 months post-account termination.
-  - **Gemini Free Tier** (`gemini-3.5-flash-lite`): Google may review or use prompts to improve models; by default receives only verified structured gaps on Phase B (raw masked brief only on overflow/outage fallback).
+- **2-provider LLM routing & privacy caveats (disclosed on `/privacy`):**
+  - **Sarvam Token Factory** (`glm5.3-flash` primary, `sarvam-105b` fallback, `sarvam-prism` System-1 verifier): India-hosted; standard accounts are opt-in for model training by default unless opted out in workspace settings. Verify dashboard retention settings (minimum 1-day retention shown on account).
+  - **Adaption Labs** (`qwen4-35b-a3b` single fallback): Feb 24, 2026 policy routes inputs/outputs through third-party sub-processors with no explicit zero-data-retention or general API non-training clause stated; retention up to 3 months post-account termination.
 - **Non-project handling:** Junk/non-project input sets `isProjectRequest: false` and renders a clean empty state with zero fabricated specs.
 - **Round 2 scope boundary:** No DB, no auth, no shareable custom URLs, no live React Flow DAG (static schematic preview graphic with real node/edge counts only), no multi-turn diff/changelog UI, no live Markdown/GitHub exports (deferred to Round 3). Select answers and paste context in one shared update form. Clear, verified answers update the brief automatically. Conflicting choices require review.
 

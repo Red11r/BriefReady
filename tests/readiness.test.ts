@@ -1,11 +1,13 @@
 import { describe, expect, it } from 'vitest';
 import type { BriefAnalysis } from '@/lib/contracts';
 import {
+  activeGaps,
   computeReadiness,
   getReadinessTone,
   hasUnresolvedGaps,
 } from '@/lib/readiness';
-import { getSampleById } from '@/lib/samples';
+import { getSampleFixtureById as getSampleById } from './fixtures/samples';
+import { applyUpdate } from '@/lib/apply-update';
 import {
   clearSessionState,
   createInitialWorkspaceState,
@@ -69,7 +71,8 @@ describe('computeReadiness', () => {
     expect(result.score).toBeGreaterThanOrEqual(10);
     expect(result.score).toBeLessThanOrEqual(25);
     expect(result.confirmedFields).toBe(2);
-    expect(result.openBlockers).toBe(5);
+    // one-liner also lists `goal` in missingItems, deduplicated by activeGaps()
+    expect(result.openBlockers).toBe(4);
     expect(result.conflictCount).toBe(0);
   });
 
@@ -306,6 +309,68 @@ describe('computeReadiness', () => {
     expect(getReadinessTone(39)).toBe('clash');
     expect(getReadinessTone(0)).toBe('clash');
   });
+
+  it('activeGaps hides missingItems duplicated by a verified quote field even without sourceId', () => {
+    const analysis: BriefAnalysis = {
+      isProjectRequest: true,
+      detectedProjectType: 'website',
+      spans: [
+        {
+          id: 'sp-budget',
+          quote: '50000 dunga',
+          start: 0,
+          end: 11,
+          offsetHint: 0,
+          kind: 'fact',
+          linkedItemIds: ['f-budget'],
+          verificationStatus: 'exact',
+        },
+      ],
+      ambiguousItems: [
+        {
+          id: 'amb-budget',
+          term: '50000 dunga',
+          reason: 'currency unclear',
+          spanId: 'sp-budget',
+          origin: 'quote',
+        },
+      ],
+      missingItems: [
+        {
+          id: 'miss-budget',
+          field: 'budget',
+          label: 'Budget',
+          reason: 'currency unclear',
+          severity: 'warning',
+        },
+        {
+          id: 'miss-timeline',
+          field: 'timeline',
+          label: 'Timeline',
+          reason: 'not specified',
+          severity: 'info',
+        },
+      ],
+      fields: [
+        {
+          id: 'f-budget',
+          key: 'budget',
+          label: 'Budget',
+          value: '50000 dunga',
+          origin: 'quote',
+          spanIds: ['sp-budget'],
+        },
+      ],
+      checklist: [],
+      questions: [],
+      conflicts: [],
+    };
+    const active = activeGaps(analysis);
+    expect(active.missingItems.map((m) => m.field)).toContain('timeline');
+    expect(active.missingItems.map((m) => m.field)).toContain('audience');
+    expect(active.missingItems.map((m) => m.field)).not.toContain('budget');
+    expect(active.ambiguousItems.map((a) => a.id)).toEqual(['amb-budget']);
+  });
 });
 
 describe('workspaceReducer & session-storage', () => {
@@ -347,10 +412,24 @@ describe('workspaceReducer & session-storage', () => {
     expect(editedField?.origin).toBe('user_override');
     expect(editedField?.value).toBe('Next.js responsive web storefront');
 
-    // Resolve blocker question hw-q-1 (budget)
+    // Stage & commit blocker question hw-q-1 (budget)
     state = workspaceReducer(state, {
-      type: 'RESOLVE_QUESTION',
-      payload: { questionId: 'hw-q-1', optionId: 'hw-q-1-b' },
+      type: 'STAGE_OPTION',
+      questionId: 'hw-q-1',
+      optionId: 'hw-q-1-b',
+    });
+    const budgetResult = applyUpdate(state, {
+      changes: [],
+      needsReview: [],
+      newMissing: [],
+      entries: [],
+      selectionsOnly: true,
+      now: '2026-12-31T10:00:00.000Z',
+    })!;
+    state = workspaceReducer(state, {
+      type: 'COMMIT_UPDATE',
+      result: budgetResult,
+      revision: state.revision,
     });
     const resolvedQ = state.analysis!.questions.find((q) => q.id === 'hw-q-1');
     expect(resolvedQ?.selectedOptionId).toBe('hw-q-1-b');
@@ -375,8 +454,22 @@ describe('workspaceReducer & session-storage', () => {
     });
 
     state = workspaceReducer(state, {
-      type: 'RESOLVE_QUESTION',
-      payload: { questionId: 'ol-q-1', optionId: 'ol-q-1-a' },
+      type: 'STAGE_OPTION',
+      questionId: 'ol-q-1',
+      optionId: 'ol-q-1-a',
+    });
+    const q1Result = applyUpdate(state, {
+      changes: [],
+      needsReview: [],
+      newMissing: [],
+      entries: [],
+      selectionsOnly: true,
+      now: '2026-12-31T10:00:00.000Z',
+    })!;
+    state = workspaceReducer(state, {
+      type: 'COMMIT_UPDATE',
+      result: q1Result,
+      revision: state.revision,
     });
 
     state = workspaceReducer(state, {
@@ -413,6 +506,89 @@ describe('workspaceReducer & session-storage', () => {
     expect(q1?.selectedOptionId).toBe('ol-q-1-a');
     expect(q1?.prompt).not.toBe('Overwritten prompt from retry');
     expect(state.analysis!.questions.some((q) => q.id === 'ol-q-5')).toBe(true);
+  });
+
+  it('drops regenerated Phase B questions that duplicate already-answered prompts or settled gaps', () => {
+    const sample = mustGetSample('one-liner');
+    let state = workspaceReducer(createInitialWorkspaceState(), {
+      type: 'LOAD_ANALYSIS',
+      payload: {
+        rawText: sample.rawText,
+        analysis: sample.response.analysis,
+        verificationMeta: sample.response.verificationMeta,
+        source: sample.response.source,
+        phaseBStatus: 'ok',
+      },
+    });
+    const q1 = state.analysis!.questions[0];
+    state = workspaceReducer(state, {
+      type: 'STAGE_OPTION',
+      questionId: q1.id,
+      optionId: q1.options[0].id,
+    });
+    const res = applyUpdate(state, {
+      changes: [],
+      needsReview: [],
+      newMissing: [],
+      entries: [],
+      selectionsOnly: true,
+      now: '2026-12-31T10:00:00.000Z',
+    })!;
+    state = workspaceReducer(state, {
+      type: 'COMMIT_UPDATE',
+      result: res,
+      revision: state.revision,
+    });
+    const settled = state.analysis!.questions.find((q) => q.id === q1.id)!;
+    const beforeCount = state.analysis!.questions.length;
+
+    state = workspaceReducer(state, {
+      type: 'MERGE_PHASE_B',
+      payload: {
+        phaseBStatus: 'ok',
+        questions: [
+          {
+            id: 'new-dup-prompt',
+            rank: 1,
+            prompt: `  ${q1.prompt.toUpperCase()} `,
+            whyItMatters: 'Duplicate wording',
+            linkedGapIds: ['ol-miss-budget'],
+            options: [],
+            selectedOptionId: null,
+            resolvedValue: null,
+          },
+          ...(settled.settledGapIds?.length
+            ? [
+                {
+                  id: 'new-dup-gap',
+                  rank: 2,
+                  prompt: 'Different wording for already-settled gap?',
+                  whyItMatters: 'Duplicate gap',
+                  linkedGapIds: [...settled.settledGapIds],
+                  options: [],
+                  selectedOptionId: null,
+                  resolvedValue: null,
+                },
+              ]
+            : []),
+          {
+            id: 'brand-new-q',
+            rank: 3,
+            prompt: 'Any existing brand guidelines or logo files?',
+            whyItMatters: 'Genuine new gap',
+            linkedGapIds: ['brand-gap'],
+            options: [],
+            selectedOptionId: null,
+            resolvedValue: null,
+          },
+        ],
+      },
+    });
+
+    expect(state.analysis!.questions).toHaveLength(beforeCount + 1);
+    expect(state.analysis!.questions.some((q) => q.id === 'new-dup-prompt')).toBe(false);
+    expect(state.analysis!.questions.some((q) => q.id === 'new-dup-gap')).toBe(false);
+    expect(state.analysis!.questions.some((q) => q.id === 'brand-new-q')).toBe(true);
   });
 
   it('resets state cleanly on CLEAR_SESSION and is SSR-safe for sessionStorage', () => {
@@ -470,15 +646,13 @@ describe('workspaceReducer & session-storage', () => {
     });
     expect(state.analysis!.fields[0].value).toBeNull();
 
-    // Invalid optionId is a no-op
-    const beforeInvalid = state.analysis!.questions[0];
+    // Invalid optionId is a no-op when staging
     state = workspaceReducer(state, {
-      type: 'RESOLVE_QUESTION',
-      payload: { questionId: beforeInvalid.id, optionId: 'nonexistent-opt' },
+      type: 'STAGE_OPTION',
+      questionId: state.analysis!.questions[0].id,
+      optionId: 'nonexistent-opt',
     });
-    expect(state.analysis!.questions[0].selectedOptionId).toBe(
-      beforeInvalid.selectedOptionId,
-    );
+    expect(state.updateDraft.choices[state.analysis!.questions[0].id]).toBeUndefined();
 
     state = workspaceReducer(state, {
       type: 'SET_PROJECT_TYPE',

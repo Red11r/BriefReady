@@ -1,5 +1,4 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { MAX_BRIEF_CHARS, OVERFLOW_CHARS_DEFAULT } from '@/lib/constants';
 import {
   PhaseAExtractionSchema,
   type PhaseAExtraction,
@@ -14,8 +13,6 @@ import {
 
 const openAiCreateMock = vi.fn();
 const openAiCtorCalls: Array<Record<string, unknown>> = [];
-const geminiGenerateMock = vi.fn();
-const geminiCtorCalls: Array<Record<string, unknown>> = [];
 
 vi.mock('openai', () => {
   class MockAPIError extends Error {
@@ -56,49 +53,12 @@ vi.mock('openai', () => {
   return { default: MockOpenAI };
 });
 
-vi.mock('@google/genai', () => {
-  class MockApiError extends Error {
-    status: number;
-    constructor(options: { status: number; message: string }) {
-      super(options.message);
-      this.name = 'ApiError';
-      this.status = options.status;
-    }
-  }
-  const FinishReason = {
-    STOP: 'STOP',
-    MAX_TOKENS: 'MAX_TOKENS',
-    SAFETY: 'SAFETY',
-    RECITATION: 'RECITATION',
-    BLOCKLIST: 'BLOCKLIST',
-  };
-  const ThinkingLevel = {
-    MINIMAL: 'MINIMAL',
-  };
-  class MockGoogleGenAI {
-    models = {
-      generateContent: geminiGenerateMock,
-    };
-    constructor(config: Record<string, unknown>) {
-      geminiCtorCalls.push(config);
-    }
-  }
-  return {
-    ApiError: MockApiError,
-    FinishReason,
-    ThinkingLevel,
-    GoogleGenAI: MockGoogleGenAI,
-  };
-});
-
-import { ApiError as GeminiApiError, FinishReason, ThinkingLevel } from '@google/genai';
 import OpenAI from 'openai';
 import {
   callAdaptionPhaseA,
   callAdaptionPhaseB,
 } from '@/lib/server/llm-adaption';
-import { callGeminiPhaseA, callGeminiPhaseB } from '@/lib/server/llm-gemini';
-import { callGroqPhaseA, callGroqPhaseB } from '@/lib/server/llm-groq';
+import { callSarvamPhaseA, callSarvamPhaseB } from '@/lib/server/llm-sarvam';
 
 const SAMPLE_PHASE_A: PhaseAExtraction = {
   isProjectRequest: true,
@@ -152,14 +112,6 @@ function makeOpenAiApiError(status: number, message = 'secret-raw-body') {
   return new ErrorCtor(status, message);
 }
 
-function makeGeminiApiError(status: number, message = 'secret-raw-body') {
-  const ErrorCtor = GeminiApiError as unknown as new (o: {
-    status: number;
-    message: string;
-  }) => Error;
-  return new ErrorCtor({ status, message });
-}
-
 describe('llm-shared', () => {
   it('maps HTTP statuses consistently without leaking provider internals', () => {
     expect(mapHttpStatusError('adaption', 'Adaption', 429)).toMatchObject({
@@ -173,12 +125,13 @@ describe('llm-shared', () => {
       retryable: true,
       status: 408,
     });
-    expect(mapHttpStatusError('gemini', 'Gemini', 504)).toMatchObject({
+    expect(mapHttpStatusError('sarvam', 'Sarvam', 504)).toMatchObject({
+      provider: 'sarvam',
       kind: 'timeout',
       retryable: true,
       status: 504,
     });
-    expect(mapHttpStatusError('groq', 'Groq', 503)).toMatchObject({
+    expect(mapHttpStatusError('sarvam', 'Sarvam', 503)).toMatchObject({
       kind: 'server_error',
       retryable: true,
       status: 503,
@@ -194,17 +147,17 @@ describe('llm-shared', () => {
       retryable: false,
       status: 401,
     });
-    expect(mapHttpStatusError('groq', 'Groq', 403)).toMatchObject({
+    expect(mapHttpStatusError('sarvam', 'Sarvam', 403)).toMatchObject({
       kind: 'server_error',
       retryable: false,
       status: 403,
     });
-    expect(mapHttpStatusError('groq', 'Groq', 400)).toMatchObject({
+    expect(mapHttpStatusError('sarvam', 'Sarvam', 400)).toMatchObject({
       kind: 'server_error',
       retryable: false,
       status: 400,
     });
-    expect(mapHttpStatusError('groq', 'Groq', null)).toMatchObject({
+    expect(mapHttpStatusError('sarvam', 'Sarvam', null)).toMatchObject({
       kind: 'server_error',
       retryable: false,
       status: null,
@@ -213,18 +166,18 @@ describe('llm-shared', () => {
 
   it('parseStructuredJson rejects empty, invalid JSON, and schema mismatch', () => {
     expect(() =>
-      parseStructuredJson('groq', 'Groq', '   ', PhaseAExtractionSchema),
+      parseStructuredJson('sarvam', 'Sarvam', '   ', PhaseAExtractionSchema),
     ).toThrow(LlmProviderError);
     expect(() =>
-      parseStructuredJson('groq', 'Groq', '{bad', PhaseAExtractionSchema),
+      parseStructuredJson('sarvam', 'Sarvam', '{bad', PhaseAExtractionSchema),
     ).toThrow(LlmProviderError);
     expect(() =>
-      parseStructuredJson('groq', 'Groq', '{"wrong":true}', PhaseAExtractionSchema),
+      parseStructuredJson('sarvam', 'Sarvam', '{"wrong":true}', PhaseAExtractionSchema),
     ).toThrow(LlmProviderError);
     expect(
       parseStructuredJson(
-        'groq',
-        'Groq',
+        'sarvam',
+        'Sarvam',
         JSON.stringify(SAMPLE_PHASE_A),
         PhaseAExtractionSchema,
       ),
@@ -244,6 +197,139 @@ describe('llm-shared', () => {
     expect(linkedTimeout.controller.signal.aborted).toBe(true);
     expect(linkedTimeout.didTimeout()).toBe(true);
     linkedTimeout.cleanup();
+  });
+});
+
+describe('llm-sarvam', () => {
+  beforeEach(() => {
+    openAiCreateMock.mockReset();
+    openAiCtorCalls.length = 0;
+  });
+
+  it('throws missing_key when apiKey is blank', async () => {
+    await expect(
+      callSarvamPhaseA({
+        systemPrompt: 'sys',
+        userMessage: 'usr',
+        model: 'sarvam-105b',
+        timeoutMs: 5_000,
+        apiKey: '   ',
+      }),
+    ).rejects.toMatchObject({
+      provider: 'sarvam',
+      kind: 'missing_key',
+      retryable: false,
+    });
+    expect(openAiCreateMock).not.toHaveBeenCalled();
+  });
+
+  it('uses reasoning_effort none for sarvam-105b and low with higher max_tokens for glm5.3-flash', async () => {
+    openAiCreateMock.mockResolvedValueOnce({
+      choices: [
+        { finish_reason: 'stop', message: { content: JSON.stringify(SAMPLE_PHASE_A) } },
+      ],
+    });
+    const res = await callSarvamPhaseA({
+      systemPrompt: 'sys',
+      userMessage: 'usr',
+      model: 'sarvam-105b',
+      timeoutMs: 5_000,
+      apiKey: 'test-key',
+    });
+    expect(res).toEqual(SAMPLE_PHASE_A);
+    expect(openAiCtorCalls[0]).toMatchObject({
+      baseURL: 'https://api.sarvam.ai/v2',
+      maxRetries: 0,
+    });
+    expect(openAiCreateMock.mock.calls[0]?.[0]).toMatchObject({
+      model: 'sarvam-105b',
+      reasoning_effort: 'none',
+      temperature: 0,
+      max_tokens: 2800,
+    });
+    expect(openAiCreateMock.mock.calls[0]?.[0].response_format.json_schema.strict).toBe(true);
+    expect(
+      openAiCreateMock.mock.calls[0]?.[0].response_format.json_schema.schema,
+    ).not.toHaveProperty('$schema');
+
+    openAiCreateMock.mockResolvedValueOnce({
+      choices: [
+        { finish_reason: 'stop', message: { content: JSON.stringify(SAMPLE_PHASE_A) } },
+      ],
+    });
+    await callSarvamPhaseA({
+      systemPrompt: 'sys',
+      userMessage: 'usr',
+      model: 'glm5.3-flash',
+      timeoutMs: 4_000,
+      apiKey: 'test-key',
+    });
+    expect(openAiCreateMock.mock.calls[1]?.[0]).toMatchObject({
+      model: 'glm5.3-flash',
+      reasoning_effort: 'low',
+      temperature: 0,
+      max_tokens: 6000,
+    });
+
+    openAiCreateMock.mockResolvedValueOnce({
+      choices: [
+        { finish_reason: 'stop', message: { content: JSON.stringify(SAMPLE_PHASE_B) } },
+      ],
+    });
+    const resB = await callSarvamPhaseB({
+      systemPrompt: 'sys',
+      userMessage: 'gaps',
+      model: 'sarvam-105b',
+      timeoutMs: 3_500,
+      apiKey: 'test-key',
+    });
+    expect(resB).toEqual(SAMPLE_PHASE_B);
+    expect(openAiCreateMock.mock.calls[2]?.[0]).toMatchObject({
+      model: 'sarvam-105b',
+      reasoning_effort: 'none',
+      max_tokens: 1800,
+    });
+
+    openAiCreateMock.mockResolvedValueOnce({
+      choices: [
+        { finish_reason: 'stop', message: { content: JSON.stringify(SAMPLE_PHASE_B) } },
+      ],
+    });
+    await callSarvamPhaseB({
+      systemPrompt: 'sys',
+      userMessage: 'gaps',
+      model: 'glm5.3-flash',
+      timeoutMs: 3_500,
+      apiKey: 'test-key',
+    });
+    expect(openAiCreateMock.mock.calls[3]?.[0]).toMatchObject({
+      model: 'glm5.3-flash',
+      reasoning_effort: 'low',
+      max_tokens: 3000,
+    });
+  });
+
+  it('maps HTTP errors without leaking raw body text', async () => {
+    openAiCreateMock.mockRejectedValueOnce(
+      makeOpenAiApiError(402, 'leaked-secret-key'),
+    );
+    await expect(
+      callSarvamPhaseA({
+        systemPrompt: 'sys',
+        userMessage: 'usr',
+        model: 'sarvam-105b',
+        timeoutMs: 5_000,
+        apiKey: 'test-key',
+      }),
+    ).rejects.toSatisfy((err: unknown) => {
+      if (!(err instanceof LlmProviderError)) return false;
+      expect(err.provider).toBe('sarvam');
+      expect(err.kind).toBe('server_error');
+      expect(err.retryable).toBe(false);
+      expect(err.status).toBe(402);
+      expect(err.message).not.toContain('leaked-secret-key');
+      return true;
+    });
   });
 });
 
@@ -290,6 +376,7 @@ describe('llm-adaption', () => {
     });
     const req = openAiCreateMock.mock.calls[0]?.[0];
     expect(req.reasoning_effort).toBe('none');
+    expect(req.temperature).toBe(0);
     expect(req.max_tokens).toBe(4000);
     expect(req.response_format.json_schema.strict).toBe(true);
     expect(req.response_format.json_schema.schema).not.toHaveProperty('$schema');
@@ -309,6 +396,7 @@ describe('llm-adaption', () => {
     expect(resB).toEqual(SAMPLE_PHASE_B);
     expect(openAiCreateMock.mock.calls[1]?.[0].max_tokens).toBe(1800);
     expect(openAiCreateMock.mock.calls[1]?.[0].reasoning_effort).toBe('none');
+    expect(openAiCreateMock.mock.calls[1]?.[0].temperature).toBe(0);
   });
 
   it.each([
@@ -411,186 +499,15 @@ describe('llm-adaption', () => {
   });
 });
 
-describe('llm-groq', () => {
-  beforeEach(() => {
-    openAiCreateMock.mockReset();
-    openAiCtorCalls.length = 0;
-  });
-
-  it('derives reasoning_effort low for gpt-oss without token cap, and none + token cap for qwen', async () => {
-    openAiCreateMock.mockResolvedValueOnce({
-      choices: [
-        { finish_reason: 'stop', message: { content: JSON.stringify(SAMPLE_PHASE_A) } },
-      ],
-    });
-    await callGroqPhaseA({
-      systemPrompt: 'sys',
-      userMessage: 'usr',
-      model: 'openai/gpt-oss-120b',
-      timeoutMs: 5_000,
-      apiKey: 'test-key',
-    });
-    expect(openAiCreateMock.mock.calls[0]?.[0].reasoning_effort).toBe('low');
-    expect(openAiCreateMock.mock.calls[0]?.[0].max_completion_tokens).toBeUndefined();
-
-    openAiCreateMock.mockResolvedValueOnce({
-      choices: [
-        { finish_reason: 'stop', message: { content: JSON.stringify(SAMPLE_PHASE_A) } },
-      ],
-    });
-    await callGroqPhaseA({
-      systemPrompt: 'sys',
-      userMessage: 'usr',
-      model: 'qwen/qwen3.8-27b',
-      timeoutMs: 5_000,
-      apiKey: 'test-key',
-    });
-    expect(openAiCreateMock.mock.calls[1]?.[0].reasoning_effort).toBe('none');
-    expect(openAiCreateMock.mock.calls[1]?.[0].max_completion_tokens).toBe(1200);
-  });
-
-  it('configures Phase B token caps for qwen vs gpt-oss and maps missing key & truncation', async () => {
-    await expect(
-      callGroqPhaseB({
-        systemPrompt: 'sys',
-        userMessage: 'gaps',
-        model: 'qwen/qwen3.8-27b',
-        timeoutMs: 4_000,
-        apiKey: '',
-      }),
-    ).rejects.toMatchObject({ provider: 'groq', kind: 'missing_key', retryable: false });
-
-    openAiCreateMock.mockResolvedValueOnce({
-      choices: [
-        { finish_reason: 'stop', message: { content: JSON.stringify(SAMPLE_PHASE_B) } },
-      ],
-    });
-    await callGroqPhaseB({
-      systemPrompt: 'sys',
-      userMessage: 'gaps',
-      model: 'openai/gpt-oss-20b',
-      timeoutMs: 4_000,
-      apiKey: 'test-key',
-    });
-    expect(openAiCreateMock.mock.calls[0]?.[0].reasoning_effort).toBe('low');
-    expect(openAiCreateMock.mock.calls[0]?.[0].max_completion_tokens).toBe(1500);
-
-    openAiCreateMock.mockResolvedValueOnce({
-      choices: [{ finish_reason: 'length', message: { content: '{' } }],
-    });
-    await expect(
-      callGroqPhaseB({
-        systemPrompt: 'sys',
-        userMessage: 'gaps',
-        model: 'qwen/qwen3.8-27b',
-        timeoutMs: 4_000,
-        apiKey: 'test-key',
-      }),
-    ).rejects.toMatchObject({ provider: 'groq', kind: 'bad_output', retryable: true });
-  });
-});
-
-describe('llm-gemini', () => {
-  beforeEach(() => {
-    geminiGenerateMock.mockReset();
-    geminiCtorCalls.length = 0;
-  });
-
-  it('uses ThinkingLevel.MINIMAL, maps 408/504 timeouts, MAX_TOKENS, and SAFETY blocks', async () => {
-    await expect(
-      callGeminiPhaseA({
-        systemPrompt: 'sys',
-        userMessage: 'usr',
-        model: 'gemini-3.5-flash-lite',
-        timeoutMs: 5_000,
-        apiKey: null,
-      }),
-    ).rejects.toMatchObject({ provider: 'gemini', kind: 'missing_key', retryable: false });
-
-    geminiGenerateMock.mockResolvedValueOnce({
-      text: JSON.stringify(SAMPLE_PHASE_B),
-      candidates: [{ finishReason: FinishReason.STOP }],
-    });
-    const res = await callGeminiPhaseB({
-      systemPrompt: 'sys',
-      userMessage: 'gaps',
-      model: 'gemini-3.5-flash-lite',
-      timeoutMs: 5_000,
-      apiKey: 'test-key',
-    });
-    expect(res).toEqual(SAMPLE_PHASE_B);
-    expect(geminiCtorCalls[0]).toMatchObject({
-      httpOptions: { timeout: 10_000, retryOptions: { attempts: 1 } },
-    });
-    expect(geminiGenerateMock.mock.calls[0]?.[0].config.thinkingConfig).toEqual({
-      thinkingLevel: ThinkingLevel.MINIMAL,
-    });
-
-    geminiGenerateMock.mockRejectedValueOnce(makeGeminiApiError(408));
-    await expect(
-      callGeminiPhaseA({
-        systemPrompt: 'sys',
-        userMessage: 'usr',
-        model: 'gemini-3.5-flash-lite',
-        timeoutMs: 5_000,
-        apiKey: 'test-key',
-      }),
-    ).rejects.toMatchObject({ provider: 'gemini', kind: 'timeout', retryable: true, status: 408 });
-
-    geminiGenerateMock.mockRejectedValueOnce(makeGeminiApiError(504));
-    await expect(
-      callGeminiPhaseA({
-        systemPrompt: 'sys',
-        userMessage: 'usr',
-        model: 'gemini-3.5-flash-lite',
-        timeoutMs: 5_000,
-        apiKey: 'test-key',
-      }),
-    ).rejects.toMatchObject({ provider: 'gemini', kind: 'timeout', retryable: true, status: 504 });
-
-    geminiGenerateMock.mockResolvedValueOnce({
-      text: '{"partial":',
-      candidates: [{ finishReason: FinishReason.MAX_TOKENS }],
-    });
-    await expect(
-      callGeminiPhaseA({
-        systemPrompt: 'sys',
-        userMessage: 'usr',
-        model: 'gemini-3.5-flash-lite',
-        timeoutMs: 5_000,
-        apiKey: 'test-key',
-      }),
-    ).rejects.toMatchObject({ provider: 'gemini', kind: 'bad_output', retryable: true });
-
-    geminiGenerateMock.mockResolvedValueOnce({
-      text: '',
-      candidates: [{ finishReason: FinishReason.SAFETY }],
-    });
-    await expect(
-      callGeminiPhaseB({
-        systemPrompt: 'sys',
-        userMessage: 'gaps',
-        model: 'gemini-3.5-flash-lite',
-        timeoutMs: 5_000,
-        apiKey: 'test-key',
-      }),
-    ).rejects.toMatchObject({ provider: 'gemini', kind: 'bad_output', retryable: true });
-  });
-});
-
 describe('getServerEnv', () => {
   const ORIGINAL_ENV = { ...process.env };
   const KEYS = [
-    'GROQ_API_KEY',
+    'SARVAM_API_KEY',
     'ADAPTION_API_KEY',
-    'GEMINI_API_KEY',
-    'OVERFLOW_CHARS',
-    'GROQ_PRIMARY_MODEL',
-    'GROQ_FALLBACK_MODEL',
-    'ADAPTION_PHASE_A_MODEL',
-    'ADAPTION_PHASE_A_FALLBACK_MODEL',
-    'ADAPTION_PHASE_B_MODEL',
-    'GEMINI_MODEL',
+    'SARVAM_PRIMARY_MODEL',
+    'SARVAM_FALLBACK_MODEL',
+    'SARVAM_PRISM_MODEL',
+    'ADAPTION_MODEL',
   ] as const;
 
   beforeEach(() => {
@@ -610,34 +527,13 @@ describe('getServerEnv', () => {
   });
 
   it('returns canonical defaults when env vars are missing or blank', () => {
-    process.env.GROQ_API_KEY = '   ';
+    process.env.SARVAM_API_KEY = '   ';
     const env = getServerEnv();
-    expect(env.groqApiKey).toBeNull();
+    expect(env.sarvamApiKey).toBeNull();
     expect(env.adaptionApiKey).toBeNull();
-    expect(env.geminiApiKey).toBeNull();
-    expect(env.overflowChars).toBe(OVERFLOW_CHARS_DEFAULT);
-    expect(env.groqPrimaryModel).toBe('openai/gpt-oss-120b');
-    expect(env.groqFallbackModel).toBe('openai/gpt-oss-20b');
-    expect(env.adaptionPhaseAModel).toBe('qwen4-35b-a3b');
-    expect(env.adaptionPhaseAFallbackModel).toBe('deepseek-v4.1-flash-1017');
-    expect(env.adaptionPhaseBModel).toBe('qwen4-35b-a3b');
-    expect(env.geminiModel).toBe('gemini-3.5-flash-lite');
-  });
-
-  it('rejects non-numeric/malformed OVERFLOW_CHARS like 8000abc and clamps valid ints', () => {
-    process.env.OVERFLOW_CHARS = '8000abc';
-    expect(getServerEnv().overflowChars).toBe(OVERFLOW_CHARS_DEFAULT);
-
-    process.env.OVERFLOW_CHARS = '0';
-    expect(getServerEnv().overflowChars).toBe(OVERFLOW_CHARS_DEFAULT);
-
-    process.env.OVERFLOW_CHARS = '-100';
-    expect(getServerEnv().overflowChars).toBe(OVERFLOW_CHARS_DEFAULT);
-
-    process.env.OVERFLOW_CHARS = '999999';
-    expect(getServerEnv().overflowChars).toBe(MAX_BRIEF_CHARS);
-
-    process.env.OVERFLOW_CHARS = ' 6000 ';
-    expect(getServerEnv().overflowChars).toBe(6000);
+    expect(env.sarvamPrimaryModel).toBe('glm5.3-flash');
+    expect(env.sarvamFallbackModel).toBe('sarvam-105b');
+    expect(env.sarvamPrismModel).toBe('sarvam-prism');
+    expect(env.adaptionModel).toBe('qwen4-35b-a3b');
   });
 });

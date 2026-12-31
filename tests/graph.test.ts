@@ -2,7 +2,10 @@ import { describe, expect, it } from 'vitest';
 import { BriefExportSchema, type BriefAnalysis } from '@/lib/contracts';
 import { computeKnowledgeGraphSummary, serializeBriefExport } from '@/lib/graph';
 import { computeReadiness } from '@/lib/readiness';
-import { SAMPLES, getSampleById } from '@/lib/samples';
+import {
+  SAMPLE_FIXTURES as SAMPLES,
+  getSampleFixtureById as getSampleById,
+} from './fixtures/samples';
 
 function assertNoDanglingIds(exported: ReturnType<typeof serializeBriefExport>) {
   const spanIds = new Set(exported.spans.map((s) => s.id));

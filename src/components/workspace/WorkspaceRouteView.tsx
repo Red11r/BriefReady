@@ -350,6 +350,7 @@ export function WorkspaceRouteView() {
         <WorkspaceShell
           key={activeProjectId}
           rawText={sourceText(state.sources)}
+          sources={state.sources}
           analysis={visibleAnalysis!}
           verificationMeta={state.verificationMeta!}
           phaseBStatus={state.phaseBStatus}
@@ -390,7 +391,7 @@ export function WorkspaceRouteView() {
             })
           }
           choices={state.updateDraft.choices}
-          onCopied={(questions) => dispatch({ type: 'SNAPSHOT_COPY', questions })}
+          onResolveConflict={updates.resolveConflict}
           disabled={Boolean(updates.pending)}
           onRetryQuestions={() => {
             void handleRetryQuestions();

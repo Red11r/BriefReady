@@ -37,17 +37,22 @@ export function callAdaptionPhaseA(
   return extractWithAdaption(input, PhaseAExtractionSchema);
 }
 
-export function extractWithAdaption<T>(input: AdaptionCallInput, schema: z.ZodType<T>): Promise<T> {
+export function extractWithAdaption<T>(
+  input: AdaptionCallInput,
+  schema: z.ZodType<T>,
+  schemaName = 'briefready_phase_a_extraction',
+): Promise<T> {
   return runOpenAiStructured({
     provider: 'adaption',
     providerLabel: 'Adaption',
     baseURL: ADAPTION_BASE_URL,
-    schemaName: 'briefready_phase_a_extraction',
+    schemaName,
     schema,
     systemPrompt: input.systemPrompt,
     userMessage: input.userMessage,
     model: input.model,
     reasoningEffort: 'none',
+    temperature: 0,
     // Adaption vLLM endpoint is live-verified with `max_tokens`.
     maxTokens: ADAPTION_PHASE_A_MAX_TOKENS,
     timeoutMs: input.timeoutMs,
@@ -72,6 +77,7 @@ export function callAdaptionPhaseB(
     userMessage: input.userMessage,
     model: input.model,
     reasoningEffort: 'none',
+    temperature: 0,
     // Adaption vLLM endpoint is live-verified with `max_tokens`.
     maxTokens: ADAPTION_PHASE_B_MAX_TOKENS,
     timeoutMs: input.timeoutMs,
