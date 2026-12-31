@@ -12,7 +12,6 @@ import {
   useState,
   type ReactNode,
 } from 'react';
-import { BriefExportDrawer } from '@/components/export/BriefExportDrawer';
 import { AppHeader } from '@/components/header/AppHeader';
 import {
   PetOverlay,
@@ -27,32 +26,35 @@ import {
   type LoaderState,
 } from '@/components/workspace/StagedLoader';
 import {
+  mergeBriefTurn,
+  parseShorthandReplies,
+} from '@/lib/brief-merge';
+import {
   CLIENT_ABORT_MS,
   MAX_BRIEF_CHARS,
-  PII_PLACEHOLDER_PATTERN,
-  SERVER_BUDGET_MS,
 } from '@/lib/constants';
 import {
   AnalyzeResponseSchema,
   ApiErrorSchema,
   QuestionsResponseSchema,
+  UpdateResponseSchema,
   type AnalyzePhaseEvent,
   type AnalyzeResponse,
   type ApiError,
-  type BriefAnalysis,
-  type ProjectType,
+  type FieldKey,
+  type QuestionsRequest,
+  type SourceEntry,
+  type UpdateRequest,
+  type UpdateResponse,
+  type VerificationMeta,
 } from '@/lib/contracts';
-import { serializeBriefExport } from '@/lib/graph';
 import {
   maskPii,
   remapAnalysisToOriginal,
   restorePlaceholders,
   type PiiEntry,
 } from '@/lib/pii';
-import { computeReadiness, hasUnresolvedGaps, remainingSlots, uncoveredGaps } from '@/lib/readiness';
-import { prepareUpdate } from '@/lib/brief-draft';
-import { applyUpdate } from '@/lib/apply-update';
-import { UpdateResponseSchema } from '@/lib/update-contracts';
+import { activeGaps, isQuestionResolved } from '@/lib/readiness';
 import { getSampleById, SAMPLES } from '@/lib/samples';
 import {
   clearProjectsState,
@@ -74,42 +76,44 @@ export interface AnalyzeErrorState {
   retryable: boolean;
 }
 
+export interface UpdateErrorState {
+  message: string;
+  retryable: boolean;
+}
+
 interface ProjectRunState {
   isAnalyzing: boolean;
+  isUpdating: boolean;
   loaderState: LoaderState;
   activeMaskedCount: number;
   analyzeError: AnalyzeErrorState | null;
+  updateError: UpdateErrorState | null;
+  lastUpdateSummary: string | null;
   lastSubmittedText: string;
-  isRetryingQuestions: boolean;
-  retryError: string | null;
-  isUpdating: boolean;
-  updateError: string | null;
 }
 
 const DEFAULT_PROJECT_RUN_STATE: ProjectRunState = {
   isAnalyzing: false,
+  isUpdating: false,
   loaderState: INITIAL_LOADER_STATE,
   activeMaskedCount: 0,
   analyzeError: null,
-  lastSubmittedText: '',
-  isRetryingQuestions: false,
-  retryError: null,
-  isUpdating: false,
   updateError: null,
+  lastUpdateSummary: null,
+  lastSubmittedText: '',
 };
 
 interface ProjectRunHandles {
   analyzeRunId: number;
+  updateRunId: number;
+  questionsRunId: number;
   abortController: AbortController | null;
+  updateAbortController: AbortController | null;
+  questionsAbortController: AbortController | null;
   stageTimers: Map<ReturnType<typeof setTimeout>, () => void>;
   abortTimer: ReturnType<typeof setTimeout> | null;
-  retryAbortController: AbortController | null;
-  retryRequestId: number;
-  retryTimer: ReturnType<typeof setTimeout> | null;
-  updateAbortController: AbortController | null;
-  updateRequestId: number;
-  updateTimer: ReturnType<typeof setTimeout> | null;
-  updateRevision: number | null;
+  updateAbortTimer: ReturnType<typeof setTimeout> | null;
+  questionsAbortTimer: ReturnType<typeof setTimeout> | null;
 }
 
 function getOrCreateRunHandles(
@@ -120,185 +124,272 @@ function getOrCreateRunHandles(
   if (!handles) {
     handles = {
       analyzeRunId: 0,
+      updateRunId: 0,
+      questionsRunId: 0,
       abortController: null,
+      updateAbortController: null,
+      questionsAbortController: null,
       stageTimers: new Map(),
       abortTimer: null,
-      retryAbortController: null,
-      retryRequestId: 0,
-      retryTimer: null,
-      updateAbortController: null,
-      updateRequestId: 0,
-      updateTimer: null,
-      updateRevision: null,
+      updateAbortTimer: null,
+      questionsAbortTimer: null,
     };
     map.set(projectId, handles);
   }
   return handles;
 }
 
-const PHASE_B_PLACEHOLDER_TOKEN = new RegExp(
-  PII_PLACEHOLDER_PATTERN.source,
-  'g',
-);
-
-const PII_PREFIX_BY_KIND: Record<PiiEntry['kind'], string> = {
-  email: 'EMAIL',
-  phone: 'PHONE',
-  url: 'URL',
-  name: 'NAME',
-};
-
-function buildPhaseBRetryPayload(
-  analysis: BriefAnalysis,
-  projectType: ProjectType | null,
-  piiEnabled: boolean,
-  maskUrls: boolean,
-  maskNames: boolean,
-): {
-  body: {
-    projectType: ProjectType | null;
-    fields: Array<Omit<BriefAnalysis['fields'][number], 'value'> & { hasValue: boolean }>;
-    checklist: BriefAnalysis['checklist'];
-    missingItems: BriefAnalysis['missingItems'];
-    ambiguousItems: BriefAnalysis['ambiguousItems'];
-    conflicts: Array<Omit<BriefAnalysis['conflicts'][number], 'rawClaims'>>;
+function getMaskOptions(ws: Pick<WorkspaceState, 'piiEnabled' | 'maskUrls' | 'maskNames'>) {
+  return {
+    maskEmails: ws.piiEnabled,
+    maskPhones: ws.piiEnabled,
+    maskUrls: ws.piiEnabled && ws.maskUrls,
+    maskNames: ws.piiEnabled && ws.maskNames,
   };
-  restoreEntries: PiiEntry[];
-} {
-  if (!piiEnabled) {
-    return {
-      body: {
-        projectType,
-        fields: analysis.fields.map(({ value, ...field }) => ({
-          ...field,
-          hasValue: typeof value === 'string' && value.trim().length > 0,
-        })),
-        checklist: analysis.checklist,
-        missingItems: analysis.missingItems,
-        ambiguousItems: analysis.ambiguousItems,
-        conflicts: analysis.conflicts.map(({ rawClaims: _rawClaims, ...conflict }) => {
-          void _rawClaims;
-          return conflict;
-        }),
-      },
-      restoreEntries: [],
-    };
-  }
+}
 
-  const maskOpts = {
-    maskEmails: true,
-    maskPhones: true,
-    maskUrls,
-    maskNames,
-  };
+function escapeRegExp(literal: string): string {
+  return literal.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+}
 
-  const existingTokens = new Set<string>();
-  const collectTokens = (text: string) => {
-    for (const match of text.matchAll(PHASE_B_PLACEHOLDER_TOKEN)) {
-      existingTokens.add(match[0]);
-    }
-  };
-
-  for (const field of analysis.fields) collectTokens(field.label);
-  for (const item of analysis.checklist) collectTokens(item.label);
-  for (const item of analysis.missingItems) {
-    collectTokens(item.label);
-    collectTokens(item.reason);
-  }
-  for (const item of analysis.ambiguousItems) {
-    collectTokens(item.term);
-    collectTokens(item.reason);
-  }
-  for (const conflict of analysis.conflicts) {
-    collectTokens(conflict.title);
-    collectTokens(conflict.summary);
-  }
-
-  const counters: Record<PiiEntry['kind'], number> = {
-    email: 0,
-    phone: 0,
-    url: 0,
-    name: 0,
-  };
-  const originalToPlaceholder = new Map<string, string>();
-  const restoreEntries: PiiEntry[] = [];
-
-  const maskText = (text: string): string => {
-    const result = maskPii(text, maskOpts);
-    if (result.piiEntries.length === 0) return text;
-    const localMap = new Map<string, string>();
-    for (const entry of result.piiEntries) {
-      let placeholder = originalToPlaceholder.get(entry.original);
-      if (!placeholder) {
-        do {
-          counters[entry.kind] += 1;
-          placeholder = `[${PII_PREFIX_BY_KIND[entry.kind]}_${counters[entry.kind]}]`;
-        } while (existingTokens.has(placeholder));
-        existingTokens.add(placeholder);
-        originalToPlaceholder.set(entry.original, placeholder);
-        restoreEntries.push({
-          ...entry,
-          id: `retry-${entry.kind}-${counters[entry.kind]}`,
-          placeholder,
-        });
+/**
+ * Re-mask outgoing dynamic strings before `/api/update` or `/api/questions`
+ * calls: first replaces known PII originals with their stable placeholders,
+ * then runs collision-free `maskPii` on any newly introduced PII.
+ */
+function maskDynamicText(
+  text: string,
+  ws: Pick<WorkspaceState, 'piiEnabled' | 'maskUrls' | 'maskNames' | 'piiEntries'>,
+): string {
+  if (!ws.piiEnabled || !text) return text;
+  let masked = text;
+  if (ws.piiEntries.length > 0) {
+    const sorted = [...ws.piiEntries]
+      .filter((e) => e.original.trim().length > 0)
+      .sort((a, b) => b.original.length - a.original.length);
+    for (const entry of sorted) {
+      if (!masked.includes(entry.original)) continue;
+      if (entry.kind === 'name') {
+        const re = new RegExp(`\\b${escapeRegExp(entry.original)}\\b`, 'g');
+        masked = masked.replace(re, entry.placeholder);
+      } else {
+        masked = masked.split(entry.original).join(entry.placeholder);
       }
-      localMap.set(entry.placeholder, placeholder);
     }
-    return result.maskedText.replace(
-      PHASE_B_PLACEHOLDER_TOKEN,
-      (token) => localMap.get(token) ?? token,
-    );
-  };
+  }
+  const result = maskPii(masked, {
+    ...getMaskOptions(ws),
+    existingEntries: ws.piiEntries,
+  });
+  return result.maskedText;
+}
+
+function mapMaskedPos(
+  pos: number,
+  edge: 'start' | 'end',
+  sortedEntries: readonly PiiEntry[],
+): number {
+  let delta = 0;
+  for (const entry of sortedEntries) {
+    if (pos < entry.maskedStart) break;
+    if (pos >= entry.maskedEnd) {
+      delta +=
+        entry.origEnd - entry.origStart - (entry.maskedEnd - entry.maskedStart);
+      continue;
+    }
+    if (pos === entry.maskedStart) return entry.origStart;
+    return edge === 'start' ? entry.origStart : entry.origEnd;
+  }
+  return Math.max(0, pos + delta);
+}
+
+/**
+ * Remap an `/api/update` delta back to original text:
+ * - `spans` offsets map strictly via THIS message's `msgPiiEntries`.
+ * - Placeholder strings restore against `allPiiEntries` (prior + current).
+ */
+function remapUpdateResponseToOriginal(
+  delta: UpdateResponse,
+  msgPiiEntries: readonly PiiEntry[],
+  allPiiEntries: readonly PiiEntry[],
+): UpdateResponse {
+  if (msgPiiEntries.length === 0 && allPiiEntries.length === 0) {
+    return delta;
+  }
+  const sortedMsg = [...msgPiiEntries].sort(
+    (a, b) => a.maskedStart - b.maskedStart,
+  );
+  const restore = (text: string) => restorePlaceholders(text, allPiiEntries);
 
   return {
-    body: {
-      projectType,
-      fields: analysis.fields.map(({ value, ...field }) => ({
-        ...field,
-        label: maskText(field.label),
-        hasValue: typeof value === 'string' && value.trim().length > 0,
-      })),
-      checklist: analysis.checklist.map((item) => ({
-        ...item,
-        category: maskText(item.category),
-        label: maskText(item.label),
-      })),
-      missingItems: analysis.missingItems.map((item) => ({
-        ...item,
-        label: maskText(item.label),
-        field: maskText(item.field),
-        reason: maskText(item.reason),
-      })),
-      ambiguousItems: analysis.ambiguousItems.map((item) => ({
-        ...item,
-        term: maskText(item.term),
-        reason: maskText(item.reason),
-      })),
-      conflicts: analysis.conflicts.map(({ rawClaims: _rawClaims, ...conflict }) => {
-        void _rawClaims;
-        return {
-          ...conflict,
-          title: maskText(conflict.title),
-          summary: maskText(conflict.summary),
-        };
-      }),
-    },
-    restoreEntries,
+    ...delta,
+    spans: delta.spans.map((span) => {
+      const isUnverified =
+        span.verificationStatus === 'unverified' ||
+        span.start === null ||
+        span.end === null;
+      const origStart = isUnverified
+        ? null
+        : mapMaskedPos(span.start!, 'start', sortedMsg);
+      const origEnd = isUnverified
+        ? null
+        : Math.max(origStart!, mapMaskedPos(span.end!, 'end', sortedMsg));
+      const offsetHint =
+        span.offsetHint === null
+          ? null
+          : mapMaskedPos(span.offsetHint, 'start', sortedMsg);
+      return {
+        ...span,
+        quote: restore(span.quote),
+        start: origStart,
+        end: origEnd,
+        offsetHint,
+      };
+    }),
+    fields: delta.fields.map((f) => ({
+      ...f,
+      label: restore(f.label),
+      value: f.value === null ? null : restore(f.value),
+    })),
+    checklist: delta.checklist.map((c) => ({
+      ...c,
+      label: restore(c.label),
+    })),
+    exclusions: delta.exclusions.map((ex) => ({
+      ...ex,
+      targetLabel: restore(ex.targetLabel),
+      reason: restore(ex.reason),
+    })),
+    ambiguousItems: delta.ambiguousItems.map((a) => ({
+      ...a,
+      term: restore(a.term),
+      reason: restore(a.reason),
+    })),
+    conflicts: delta.conflicts.map((cf) => ({
+      ...cf,
+      title: restore(cf.title),
+      summary: restore(cf.summary),
+      rawClaims: cf.rawClaims.map((rc) => ({ ...rc, claim: restore(rc.claim) })),
+    })),
+    answerVerdicts: delta.answerVerdicts.map((v) => ({
+      ...v,
+      value: restore(v.value),
+      note: v.note === null ? null : restore(v.note),
+    })),
+    sourceWarning: delta.sourceWarning
+      ? {
+          ...delta.sourceWarning,
+          message: restore(delta.sourceWarning.message),
+        }
+      : null,
   };
 }
 
-export interface BriefUpdatesController {
-  pending: boolean;
-  error: string | null;
-  submit: (selectionsOnly?: boolean) => Promise<void>;
-  cancel: () => void;
-  clearError: () => void;
-  undo: () => void;
-  resolveConflict: (conflictId: string, choice: 'keep' | 'use_incoming') => void;
+function boundText(value: string, maxLen: number, fallback: string): string {
+  const trimmed = value.trim();
+  if (!trimmed) return fallback;
+  return trimmed.length > maxLen ? trimmed.slice(0, maxLen) : trimmed;
 }
 
+function buildQuestionsRequestPayload(ws: WorkspaceState): QuestionsRequest {
+  const analysis = ws.analysis!;
+  const active = activeGaps(analysis, { dismissedGapIds: ws.dismissedGapIds });
+  const m = (text: string) => maskDynamicText(text, ws);
+  const settledGapIds = Array.from(
+    new Set(
+      analysis.questions
+        .filter(isQuestionResolved)
+        .flatMap((q) => q.settledGapIds ?? q.linkedGapIds),
+    ),
+  )
+    .filter((id) => id.length > 0 && id.length <= 200)
+    .slice(0, 100);
+
+  // Strictly NO raw chat text, NO spans, NO verbatim quotes, NO rawClaims.
+  return {
+    projectType: ws.projectTypeOverride ?? analysis.detectedProjectType,
+    fields: analysis.fields.slice(0, 16).map((f) => ({
+      key: f.key,
+      label: boundText(m(f.label), 80, f.key),
+      value: f.value === null ? null : m(f.value).slice(0, 1_000),
+      origin: f.origin,
+      ...(f.currencyConfirmed !== undefined
+        ? { currencyConfirmed: f.currencyConfirmed }
+        : {}),
+    })),
+    checklist: analysis.checklist.slice(0, 60).map((c) => ({
+      id: boundText(c.id, 200, 'chk'),
+      label: boundText(m(c.label), 200, 'Scope item'),
+      category: boundText(m(c.category), 80, 'Scope'),
+      status: c.status,
+      origin: c.origin,
+      ...(c.excluded !== undefined ? { excluded: c.excluded } : {}),
+    })),
+    missingItems: active.missingItems.slice(0, 40).map((item) => ({
+      id: boundText(item.id, 200, 'missing'),
+      field: boundText(item.field, 80, 'scope'),
+      label: boundText(m(item.label), 200, 'Missing detail'),
+      reason: boundText(m(item.reason), 2_000, 'Not specified yet.'),
+      severity: item.severity,
+    })),
+    ambiguousItems: active.ambiguousItems.slice(0, 40).map((item) => ({
+      id: boundText(item.id, 200, 'ambiguous'),
+      term: boundText(m(item.term), 200, 'Ambiguous detail'),
+      reason: boundText(m(item.reason), 2_000, 'Needs clarification.'),
+    })),
+    conflicts: active.conflicts.slice(0, 20).map((cf) => ({
+      id: boundText(cf.id, 200, 'conflict'),
+      type: cf.type,
+      title: boundText(m(cf.title), 200, 'Scope conflict'),
+      summary: boundText(m(cf.summary), 2_000, 'Conflicting claims found.'),
+      severity: cf.severity,
+    })),
+    dismissedGapIds: ws.dismissedGapIds
+      .filter((id) => id.length > 0 && id.length <= 200)
+      .slice(0, 100),
+    askedGapIds: ws.askedGapIds
+      .filter((id) => id.length > 0 && id.length <= 200)
+      .slice(0, 100),
+    settledGapIds,
+    pendingConflictCount: Math.min(50, analysis.pendingConflicts?.length ?? 0),
+    maxQuestions: 4,
+  };
+}
+
+function mergeVerificationMeta(
+  prev: VerificationMeta | null,
+  next: VerificationMeta,
+): VerificationMeta {
+  if (!prev) return next;
+  return {
+    totalSpans: prev.totalSpans + next.totalSpans,
+    exactCount: prev.exactCount + next.exactCount,
+    normalizedCount: prev.normalizedCount + next.normalizedCount,
+    unverifiedCount: prev.unverifiedCount + next.unverifiedCount,
+    downgradedItemIds: Array.from(
+      new Set([...prev.downgradedItemIds, ...next.downgradedItemIds]),
+    ),
+    durationMs: prev.durationMs + next.durationMs,
+    clashRuleCount: Math.max(prev.clashRuleCount, next.clashRuleCount),
+  };
+}
+
+const MUTATION_ACTIONS_CANCELLING_INFLIGHT = new Set<WorkspaceAction['type']>([
+  'UPDATE_FIELD',
+  'CONFIRM_FIELD',
+  'TOGGLE_CHECKLIST_EXCLUDED',
+  'CONFIRM_CHECKLIST_ITEM',
+  'ADD_CHECKLIST_ITEM',
+  'RESOLVE_PENDING_CONFLICT',
+  'DISMISS_QUESTION',
+  'DISMISS_GAP',
+  'REOPEN_QUESTION',
+  'UNDO_LAST_UPDATE',
+  'RESET_TO_PASTE',
+  'CLEAR_SESSION',
+]);
+
 export interface WorkspaceContextValue {
-  updates: BriefUpdatesController;
   state: WorkspaceState;
   dispatch: (action: WorkspaceAction) => void;
   projects: ClientProject[];
@@ -319,19 +410,22 @@ export interface WorkspaceContextValue {
   hasHydrated: boolean;
   inWorkspace: boolean;
   isAnalyzing: boolean;
+  isUpdating: boolean;
   analyzingStageById: Record<string, AnalysisStage>;
   loaderState: LoaderState;
   activeMaskedCount: number;
   analyzeError: AnalyzeErrorState | null;
+  updateError: UpdateErrorState | null;
+  lastUpdateSummary: string | null;
   errorBannerNode: ReactNode;
-  isRetryingQuestions: boolean;
-  retryError: string | null;
   runLiveAnalyze: (textToAnalyze: string) => Promise<void>;
+  submitUpdate: (options?: { skipText?: boolean }) => Promise<void>;
+  retryQuestions: () => Promise<void>;
+  undoLastUpdate: () => void;
+  dismissUpdateError: () => void;
   handleCancelAnalyze: (projectId?: string) => void;
   handleSelectSample: (sampleId: string, navigate?: boolean) => void;
   handleClearSession: () => void;
-  handleRetryQuestions: () => Promise<void>;
-  openExport: () => void;
 }
 
 const WorkspaceContext = createContext<WorkspaceContextValue | null>(null);
@@ -366,6 +460,10 @@ export function WorkspaceProvider({ children }: { children: ReactNode }) {
     projectsReducer,
     INITIAL_PROJECTS_STATE,
   );
+  const projectsStateRef = useRef(projectsState);
+  useEffect(() => {
+    projectsStateRef.current = projectsState;
+  }, [projectsState]);
   const [hasHydrated, setHasHydrated] = useState(false);
 
   const activeProject = useMemo(
@@ -379,40 +477,6 @@ export function WorkspaceProvider({ children }: { children: ReactNode }) {
   const triggerPetHop = useCallback(() => {
     setPetHopNonce((n) => n + 1);
   }, []);
-
-  const dispatch = useCallback(
-    (action: WorkspaceAction) => {
-      dispatchProjects({
-        type: 'WORKSPACE_ACTION',
-        payload: { projectId: activeProject.id, action },
-      });
-      if (
-        action.type === 'EDIT_FIELD' ||
-        action.type === 'OVERRIDE_STATUS' ||
-        action.type === 'COMMIT_UPDATE' ||
-        action.type === 'RESOLVE_PENDING_CONFLICT'
-      ) {
-        triggerPetHop();
-      }
-    },
-    [activeProject.id, triggerPetHop],
-  );
-
-  const setDraftText = useCallback(
-    (text: string) => {
-      dispatchProjects({
-        type: 'SET_DRAFT_TEXT',
-        payload: { projectId: activeProject.id, draftText: text },
-      });
-    },
-    [activeProject.id],
-  );
-
-  const setSidebarOpen = useCallback((open: boolean) => {
-    dispatchProjects({ type: 'SET_SIDEBAR_OPEN', payload: { open } });
-  }, []);
-
-  const [exportOpen, setExportOpen] = useState(false);
 
   const [runsByProjectId, setRunsByProjectId] = useState<
     Record<string, ProjectRunState>
@@ -438,6 +502,62 @@ export function WorkspaceProvider({ children }: { children: ReactNode }) {
     [],
   );
 
+  const cancelProjectMultiTurn = useCallback(
+    (projectId: string) => {
+      const handles = runHandlesMapRef.current.get(projectId);
+      if (handles) {
+        handles.updateRunId += 1;
+        handles.questionsRunId += 1;
+        if (handles.updateAbortTimer) {
+          clearTimeout(handles.updateAbortTimer);
+          handles.updateAbortTimer = null;
+        }
+        if (handles.questionsAbortTimer) {
+          clearTimeout(handles.questionsAbortTimer);
+          handles.questionsAbortTimer = null;
+        }
+        handles.updateAbortController?.abort();
+        handles.updateAbortController = null;
+        handles.questionsAbortController?.abort();
+        handles.questionsAbortController = null;
+      }
+      updateProjectRun(projectId, (prev) =>
+        prev.isUpdating || prev.updateError !== null
+          ? { ...prev, isUpdating: false, updateError: null }
+          : prev,
+      );
+    },
+    [updateProjectRun],
+  );
+
+  const dispatch = useCallback(
+    (action: WorkspaceAction) => {
+      const targetId = activeProject.id;
+      if (MUTATION_ACTIONS_CANCELLING_INFLIGHT.has(action.type)) {
+        cancelProjectMultiTurn(targetId);
+      }
+      dispatchProjects({
+        type: 'WORKSPACE_ACTION',
+        payload: { projectId: targetId, action },
+      });
+    },
+    [activeProject.id, cancelProjectMultiTurn],
+  );
+
+  const setDraftText = useCallback(
+    (text: string) => {
+      dispatchProjects({
+        type: 'SET_DRAFT_TEXT',
+        payload: { projectId: activeProject.id, draftText: text },
+      });
+    },
+    [activeProject.id],
+  );
+
+  const setSidebarOpen = useCallback((open: boolean) => {
+    dispatchProjects({ type: 'SET_SIDEBAR_OPEN', payload: { open } });
+  }, []);
+
   const clearProjectAnalyzeTimers = useCallback((projectId: string) => {
     const handles = runHandlesMapRef.current.get(projectId);
     if (!handles) return;
@@ -452,76 +572,16 @@ export function WorkspaceProvider({ children }: { children: ReactNode }) {
     }
   }, []);
 
-  const stopProjectRetryRequest = useCallback((projectId: string) => {
-    const handles = runHandlesMapRef.current.get(projectId);
-    if (!handles) return;
-    handles.retryRequestId += 1;
-    handles.retryAbortController?.abort();
-    handles.retryAbortController = null;
-    if (handles.retryTimer) {
-      clearTimeout(handles.retryTimer);
-      handles.retryTimer = null;
-    }
-  }, []);
-
-  const cancelRetryQuestions = useCallback(
-    (projectId: string) => {
-      stopProjectRetryRequest(projectId);
-      updateProjectRun(projectId, (prev) =>
-        prev.isRetryingQuestions || prev.retryError
-          ? { ...prev, isRetryingQuestions: false, retryError: null }
-          : prev,
-      );
-    },
-    [stopProjectRetryRequest, updateProjectRun],
-  );
-
-  const stopProjectUpdateRequest = useCallback((projectId: string) => {
-    const handles = runHandlesMapRef.current.get(projectId);
-    if (!handles) return;
-    handles.updateRequestId += 1;
-    handles.updateRevision = null;
-    handles.updateAbortController?.abort();
-    handles.updateAbortController = null;
-    if (handles.updateTimer) {
-      clearTimeout(handles.updateTimer);
-      handles.updateTimer = null;
-    }
-  }, []);
-
-  const cancelProjectUpdate = useCallback(
-    (projectId: string) => {
-      stopProjectUpdateRequest(projectId);
-      updateProjectRun(projectId, (prev) =>
-        prev.isUpdating || prev.updateError
-          ? { ...prev, isUpdating: false, updateError: null }
-          : prev,
-      );
-    },
-    [stopProjectUpdateRequest, updateProjectRun],
-  );
-
-  // Abort any in-flight update whose project revision changed due to edits/undo.
-  useEffect(() => {
-    for (const [projectId, handles] of runHandlesMapRef.current) {
-      if (handles.updateAbortController === null || handles.updateRevision === null) continue;
-      const project = projectsState.projects.find((p) => p.id === projectId);
-      if (project?.workspace.revision === handles.updateRevision) continue;
-      cancelProjectUpdate(projectId);
-    }
-  }, [projectsState.projects, cancelProjectUpdate]);
-
   const activeRun = runsByProjectId[activeProject.id] ?? DEFAULT_PROJECT_RUN_STATE;
   const {
     isAnalyzing,
+    isUpdating,
     loaderState,
     activeMaskedCount,
     analyzeError,
-    lastSubmittedText,
-    isRetryingQuestions,
-    retryError,
-    isUpdating,
     updateError,
+    lastUpdateSummary,
+    lastSubmittedText,
   } = activeRun;
 
   const analyzingStageById = useMemo<Record<string, AnalysisStage>>(() => {
@@ -555,6 +615,8 @@ export function WorkspaceProvider({ children }: { children: ReactNode }) {
     return () => {
       for (const handles of handlesMap.values()) {
         handles.analyzeRunId += 1;
+        handles.updateRunId += 1;
+        handles.questionsRunId += 1;
         for (const [timer, resolve] of handles.stageTimers) {
           clearTimeout(timer);
           resolve();
@@ -564,41 +626,24 @@ export function WorkspaceProvider({ children }: { children: ReactNode }) {
           clearTimeout(handles.abortTimer);
           handles.abortTimer = null;
         }
+        if (handles.updateAbortTimer) {
+          clearTimeout(handles.updateAbortTimer);
+          handles.updateAbortTimer = null;
+        }
+        if (handles.questionsAbortTimer) {
+          clearTimeout(handles.questionsAbortTimer);
+          handles.questionsAbortTimer = null;
+        }
         handles.abortController?.abort();
         handles.abortController = null;
-        handles.retryRequestId += 1;
-        handles.retryAbortController?.abort();
-        handles.retryAbortController = null;
-        if (handles.retryTimer) {
-          clearTimeout(handles.retryTimer);
-          handles.retryTimer = null;
-        }
+        handles.updateAbortController?.abort();
+        handles.updateAbortController = null;
+        handles.questionsAbortController?.abort();
+        handles.questionsAbortController = null;
       }
       handlesMap.clear();
     };
   }, []);
-
-  const effectiveProjectType =
-    state.projectTypeOverride ?? state.analysis?.detectedProjectType ?? null;
-
-  const exportData = useMemo(() => {
-    if (!state.analysis || !state.verificationMeta || !state.source) {
-      return null;
-    }
-    const readiness = computeReadiness(state.analysis, effectiveProjectType);
-    return serializeBriefExport({
-      analysis: state.analysis,
-      verificationMeta: state.verificationMeta,
-      source: state.source,
-      projectType: effectiveProjectType,
-      readinessScore: readiness.score,
-    });
-  }, [
-    state.analysis,
-    state.verificationMeta,
-    state.source,
-    effectiveProjectType,
-  ]);
 
   const runLiveAnalyze = useCallback(
     async (textToAnalyze: string) => {
@@ -620,7 +665,6 @@ export function WorkspaceProvider({ children }: { children: ReactNode }) {
       }
 
       const runId = ++handles.analyzeRunId;
-      cancelRetryQuestions(targetProjectId);
       clearProjectAnalyzeTimers(targetProjectId);
 
       const controller = new AbortController();
@@ -636,14 +680,13 @@ export function WorkspaceProvider({ children }: { children: ReactNode }) {
 
       updateProjectRun(targetProjectId, () => ({
         isAnalyzing: true,
+        isUpdating: false,
         loaderState: INITIAL_LOADER_STATE,
         activeMaskedCount: piiResult.counts.total,
         analyzeError: null,
-        lastSubmittedText: textToAnalyze,
-        isRetryingQuestions: false,
-        retryError: null,
-        isUpdating: false,
         updateError: null,
+        lastUpdateSummary: null,
+        lastSubmittedText: textToAnalyze,
       }));
 
       if (pathname !== '/workspace') {
@@ -870,6 +913,7 @@ export function WorkspaceProvider({ children }: { children: ReactNode }) {
                 piiEntries: piiResult.piiEntries,
                 activeSampleId: null,
                 projectTypeOverride: targetProjectTypeOverride,
+                sourceWarning: parsed.data.sourceWarning ?? null,
               },
             },
           },
@@ -952,8 +996,7 @@ export function WorkspaceProvider({ children }: { children: ReactNode }) {
           updateProjectRun(targetProjectId, (prev) => ({
             ...prev,
             analyzeError: {
-              message:
-                'Analysis timed out after 24 seconds. Please retry, shorten the brief, or continue manually.',
+              message: `Analysis timed out after ${Math.round(CLIENT_ABORT_MS / 1_000)} seconds. Please retry, shorten the brief, or continue manually.`,
               retryable: true,
             },
           }));
@@ -980,7 +1023,6 @@ export function WorkspaceProvider({ children }: { children: ReactNode }) {
     },
     [
       activeProject.id,
-      cancelRetryQuestions,
       clearProjectAnalyzeTimers,
       pathname,
       router,
@@ -992,6 +1034,582 @@ export function WorkspaceProvider({ children }: { children: ReactNode }) {
       updateProjectRun,
     ],
   );
+
+  const fetchNextQuestions = useCallback(
+    async (
+      targetProjectId: string,
+      expectedRevision: number,
+      wsSnapshot: WorkspaceState,
+    ) => {
+      if (!wsSnapshot.analysis) return;
+
+      const handles = getOrCreateRunHandles(
+        runHandlesMapRef.current,
+        targetProjectId,
+      );
+      if (handles.questionsAbortTimer) {
+        clearTimeout(handles.questionsAbortTimer);
+        handles.questionsAbortTimer = null;
+      }
+      handles.questionsAbortController?.abort();
+
+      const runId = ++handles.questionsRunId;
+      const controller = new AbortController();
+      handles.questionsAbortController = controller;
+
+      const isStale = () => {
+        if (
+          runId !== handles.questionsRunId ||
+          handles.questionsAbortController !== controller
+        ) {
+          return true;
+        }
+        const liveProj = projectsStateRef.current.projects.find(
+          (p) => p.id === targetProjectId,
+        );
+        if (!liveProj) return true;
+        return liveProj.workspace.revision !== expectedRevision;
+      };
+
+      dispatchProjects({
+        type: 'WORKSPACE_ACTION',
+        payload: {
+          projectId: targetProjectId,
+          action: {
+            type: 'SET_LOOP_STATUS',
+            payload: {
+              loopStatus: 'generating_questions',
+              questionsError: null,
+            },
+          },
+        },
+      });
+
+      handles.questionsAbortTimer = setTimeout(() => {
+        controller.abort();
+      }, CLIENT_ABORT_MS);
+
+      try {
+        // Strict PII-masked structured brief state ONLY (zero raw chat, spans, rawClaims)
+        const payload = buildQuestionsRequestPayload(wsSnapshot);
+        const response = await fetch('/api/questions', {
+          method: 'POST',
+          headers: { 'content-type': 'application/json' },
+          body: JSON.stringify(payload),
+          signal: controller.signal,
+        });
+
+        if (isStale()) return;
+
+        if (!response.ok) {
+          const rawErr: unknown = await response.json().catch(() => null);
+          if (isStale()) return;
+          const parsedErr = ApiErrorSchema.safeParse(rawErr);
+          dispatchProjects({
+            type: 'WORKSPACE_ACTION',
+            payload: {
+              projectId: targetProjectId,
+              action: {
+                type: 'SET_LOOP_STATUS',
+                payload: {
+                  loopStatus: 'error',
+                  questionsError: parsedErr.success
+                    ? parsedErr.data.error
+                    : 'Could not check for follow-up questions. Your brief updates are saved.',
+                },
+              },
+            },
+          });
+          return;
+        }
+
+        const rawJson: unknown = await response.json().catch(() => null);
+        if (isStale()) return;
+
+        const parsed = QuestionsResponseSchema.safeParse(rawJson);
+        if (!parsed.success) {
+          dispatchProjects({
+            type: 'WORKSPACE_ACTION',
+            payload: {
+              projectId: targetProjectId,
+              action: {
+                type: 'SET_LOOP_STATUS',
+                payload: {
+                  loopStatus: 'error',
+                  questionsError:
+                    'Unexpected response while checking follow-up questions. Your brief updates are saved.',
+                },
+              },
+            },
+          });
+          return;
+        }
+
+        if (
+          parsed.data.phaseBStatus === 'failed' &&
+          parsed.data.questions.length === 0
+        ) {
+          dispatchProjects({
+            type: 'WORKSPACE_ACTION',
+            payload: {
+              projectId: targetProjectId,
+              action: {
+                type: 'SET_LOOP_STATUS',
+                payload: {
+                  loopStatus: 'error',
+                  questionsError:
+                    'Question generation failed on the server. Your brief updates are saved — please retry.',
+                },
+              },
+            },
+          });
+          return;
+        }
+
+        const restoredQuestions = parsed.data.questions.map((q) => ({
+          ...q,
+          prompt: restorePlaceholders(q.prompt, wsSnapshot.piiEntries),
+          tag: q.tag ? restorePlaceholders(q.tag, wsSnapshot.piiEntries) : q.tag,
+          whyItMatters: q.whyItMatters
+            ? restorePlaceholders(q.whyItMatters, wsSnapshot.piiEntries)
+            : q.whyItMatters,
+          resolvedValue:
+            q.resolvedValue === null
+              ? null
+              : restorePlaceholders(q.resolvedValue, wsSnapshot.piiEntries),
+          options: q.options.map((opt) => ({
+            ...opt,
+            text: restorePlaceholders(opt.text, wsSnapshot.piiEntries),
+            impact: opt.impact
+              ? restorePlaceholders(opt.impact, wsSnapshot.piiEntries)
+              : opt.impact,
+            effects: opt.effects?.map((ef) => ({
+              ...ef,
+              value: restorePlaceholders(ef.value, wsSnapshot.piiEntries),
+            })),
+          })),
+        }));
+
+        dispatchProjects({
+          type: 'WORKSPACE_ACTION',
+          payload: {
+            projectId: targetProjectId,
+            action: {
+              type: 'MERGE_QUESTIONS',
+              payload: {
+                questions: restoredQuestions,
+                phaseBStatus: parsed.data.phaseBStatus,
+                loopStatus: parsed.data.loopStatus,
+                readyNote: parsed.data.readyNote
+                  ? restorePlaceholders(parsed.data.readyNote, wsSnapshot.piiEntries)
+                  : null,
+              },
+            },
+          },
+        });
+      } catch (err) {
+        if (isStale()) return;
+        const msg =
+          err instanceof Error && err.name === 'AbortError'
+            ? 'Follow-up question check timed out. Your brief updates are saved.'
+            : 'Network error while checking follow-up questions. Your brief updates are saved.';
+        dispatchProjects({
+          type: 'WORKSPACE_ACTION',
+          payload: {
+            projectId: targetProjectId,
+            action: {
+              type: 'SET_LOOP_STATUS',
+              payload: {
+                loopStatus: 'error',
+                questionsError: msg,
+              },
+            },
+          },
+        });
+      } finally {
+        if (
+          runId === handles.questionsRunId &&
+          handles.questionsAbortController === controller
+        ) {
+          if (handles.questionsAbortTimer) {
+            clearTimeout(handles.questionsAbortTimer);
+            handles.questionsAbortTimer = null;
+          }
+          handles.questionsAbortController = null;
+        }
+      }
+    },
+    [],
+  );
+
+  const retryQuestions = useCallback(async () => {
+    const targetProject = projectsStateRef.current.projects.find(
+      (p) => p.id === activeProjectIdRef.current,
+    );
+    if (!targetProject || !targetProject.workspace.analysis) return;
+    await fetchNextQuestions(
+      targetProject.id,
+      targetProject.workspace.revision,
+      targetProject.workspace,
+    );
+  }, [fetchNextQuestions]);
+
+  const submitUpdate = useCallback(
+    async (options?: { skipText?: boolean }) => {
+      const targetProjectId = activeProjectIdRef.current;
+      const targetProject = projectsStateRef.current.projects.find(
+        (p) => p.id === targetProjectId,
+      );
+      if (!targetProject || !targetProject.workspace.analysis) return;
+
+      const ws = targetProject.workspace;
+      const analysis = ws.analysis!;
+      const handles = getOrCreateRunHandles(
+        runHandlesMapRef.current,
+        targetProjectId,
+      );
+      if (handles.updateAbortController !== null) {
+        return;
+      }
+
+      const rawFollowUp = options?.skipText ? '' : ws.composerText;
+      const trimmedText = rawFollowUp.trim();
+      const stagedSelections = { ...ws.stagedSelections };
+      const hasStaged = Object.keys(stagedSelections).length > 0;
+
+      if (!trimmedText && !hasStaged) return;
+      if (rawFollowUp.length > MAX_BRIEF_CHARS) {
+        updateProjectRun(targetProjectId, (prev) => ({
+          ...prev,
+          updateError: {
+            message: `Follow-up exceeds ${MAX_BRIEF_CHARS.toLocaleString('en-US')} characters. Trim it before updating.`,
+            retryable: false,
+          },
+        }));
+        return;
+      }
+
+      const startRevision = ws.revision;
+      const nextSourceNumber = ws.sources.length + 1;
+      const sourceId = `src-${nextSourceNumber}`;
+      const now = new Date().toISOString();
+
+      // Cancel any earlier Phase B question check before committing new facts
+      if (handles.questionsAbortTimer) {
+        clearTimeout(handles.questionsAbortTimer);
+        handles.questionsAbortTimer = null;
+      }
+      handles.questionsRunId += 1;
+      handles.questionsAbortController?.abort();
+      handles.questionsAbortController = null;
+
+      // Helper to commit a local or server-merged turn and kick off Phase B
+      const commitMerged = async (
+        sourceEntry: SourceEntry | null,
+        newPiiEntries: PiiEntry[],
+        shorthandSelections: ReturnType<typeof parseShorthandReplies>,
+        updateDelta: UpdateResponse | null,
+      ) => {
+        const merged = mergeBriefTurn({
+          analysis,
+          stagedSelections,
+          shorthandSelections:
+            shorthandSelections && !shorthandSelections.ambiguous
+              ? shorthandSelections.matched
+              : undefined,
+          updateDelta,
+          dismissedGapIds: ws.dismissedGapIds,
+          sourceId: sourceEntry?.id ?? null,
+          turnId: `turn-${ws.turns.length + 1}`,
+          now,
+        });
+
+        const nextVerificationMeta = updateDelta
+          ? mergeVerificationMeta(ws.verificationMeta, updateDelta.verificationMeta)
+          : undefined;
+        const nextSources = sourceEntry ? [...ws.sources, sourceEntry] : ws.sources;
+        const seenPlaceholders = new Set(ws.piiEntries.map((e) => e.placeholder));
+        const nextPiiEntries = [
+          ...ws.piiEntries,
+          ...newPiiEntries.filter((e) => !seenPlaceholders.has(e.placeholder)),
+        ];
+        const nextRevision = startRevision + 1;
+
+        dispatchProjects({
+          type: 'WORKSPACE_ACTION',
+          payload: {
+            projectId: targetProjectId,
+            action: {
+              type: 'COMMIT_UPDATE',
+              payload: {
+                analysis: merged.analysis,
+                sourceEntry,
+                newPiiEntries,
+                turnRecord: merged.turnRecord,
+                verificationMeta: nextVerificationMeta,
+                clearDraft: true,
+              },
+            },
+          },
+        });
+
+        updateProjectRun(targetProjectId, (prev) => ({
+          ...prev,
+          isUpdating: false,
+          updateError: null,
+          lastUpdateSummary: merged.summary,
+        }));
+
+        const nextWsSnapshot: WorkspaceState = {
+          ...ws,
+          analysis: merged.analysis,
+          sources: nextSources,
+          piiEntries: nextPiiEntries,
+          turns: [...ws.turns, merged.turnRecord],
+          composerText: '',
+          stagedSelections: {},
+          revision: nextRevision,
+        };
+
+        // Keep open while pending conflicts require user resolution; otherwise run Phase B
+        if ((merged.analysis.pendingConflicts?.length ?? 0) === 0) {
+          await fetchNextQuestions(targetProjectId, nextRevision, nextWsSnapshot);
+        } else {
+          dispatchProjects({
+            type: 'WORKSPACE_ACTION',
+            payload: {
+              projectId: targetProjectId,
+              action: {
+                type: 'SET_LOOP_STATUS',
+                payload: { loopStatus: 'open', questionsError: null },
+              },
+            },
+          });
+        }
+      };
+
+      // Case A: Tags only -> 0ms local commit + Phase B follow-up check
+      if (!trimmedText) {
+        await commitMerged(null, [], null, null);
+        return;
+      }
+
+      // Case B: Check unambiguous copied-order shorthand ("1B, 2A") locally first
+      const shorthand = parseShorthandReplies(
+        trimmedText,
+        ws.copiedQuestionsSnapshot,
+        analysis.questions,
+      );
+      if (shorthand && !shorthand.ambiguous && shorthand.matched.length > 0) {
+        const piiResult = maskPii(rawFollowUp, {
+          ...getMaskOptions(ws),
+          existingEntries: ws.piiEntries,
+        });
+        const sourceEntry: SourceEntry = {
+          id: sourceId,
+          label: `Source ${nextSourceNumber}: Follow-up`,
+          text: rawFollowUp,
+          submittedAt: now,
+          piiEntries: piiResult.piiEntries,
+          warning: null,
+        };
+        await commitMerged(sourceEntry, piiResult.piiEntries, shorthand, null);
+        return;
+      }
+
+      // Case C: Natural follow-up text -> POST /api/update (collision-free PII mask first!)
+      const runId = ++handles.updateRunId;
+      const controller = new AbortController();
+      handles.updateAbortController = controller;
+
+      const piiResult = maskPii(rawFollowUp, {
+        ...getMaskOptions(ws),
+        existingEntries: ws.piiEntries,
+      });
+
+      const isStale = () => {
+        if (
+          runId !== handles.updateRunId ||
+          handles.updateAbortController !== controller
+        ) {
+          return true;
+        }
+        const liveProj = projectsStateRef.current.projects.find(
+          (p) => p.id === targetProjectId,
+        );
+        if (!liveProj) return true;
+        return liveProj.workspace.revision !== startRevision;
+      };
+
+      updateProjectRun(targetProjectId, (prev) => ({
+        ...prev,
+        isUpdating: true,
+        updateError: null,
+      }));
+
+      handles.updateAbortTimer = setTimeout(() => {
+        controller.abort();
+      }, CLIENT_ABORT_MS);
+
+      try {
+        const active = activeGaps(analysis, {
+          dismissedGapIds: ws.dismissedGapIds,
+        });
+        const activeGapIds = Array.from(
+          new Set([
+            ...active.missingItems.map((m) => m.id),
+            ...active.ambiguousItems.map((a) => a.id),
+            ...active.conflicts.map((c) => c.id),
+          ]),
+        ).slice(0, 80);
+
+        const m = (val: string) => maskDynamicText(val, ws);
+        const requestBody: UpdateRequest = {
+          sourceId,
+          rawText: piiResult.maskedText,
+          piiCount: piiResult.counts.total,
+          originalTextLength: rawFollowUp.length,
+          openQuestions: analysis.questions
+            .filter((q) => !q.dismissed && !isQuestionResolved(q))
+            .slice(0, 12)
+            .map((q) => ({
+              id: q.id,
+              rank: q.rank,
+              prompt: m(q.prompt),
+              linkedGapIds: q.linkedGapIds.slice(0, 16),
+              options: q.options.slice(0, 6).map((opt) => ({
+                id: opt.id,
+                label: opt.label,
+                text: m(opt.text),
+              })),
+            })),
+          existingFields: analysis.fields.slice(0, 16).map((f) => ({
+            key: f.key as FieldKey,
+            label: m(f.label),
+            value: f.value === null ? null : m(f.value),
+            origin: f.origin,
+            ...(f.currencyConfirmed !== undefined
+              ? { currencyConfirmed: f.currencyConfirmed }
+              : {}),
+          })),
+          existingChecklist: analysis.checklist.slice(0, 60).map((c) => ({
+            id: c.id,
+            label: m(c.label),
+            status: c.status,
+            ...(c.excluded !== undefined ? { excluded: c.excluded } : {}),
+          })),
+          activeGapIds,
+        };
+
+        const response = await fetch('/api/update', {
+          method: 'POST',
+          headers: { 'content-type': 'application/json' },
+          body: JSON.stringify(requestBody),
+          signal: controller.signal,
+        });
+
+        if (isStale()) return;
+
+        if (!response.ok) {
+          const rawErr: unknown = await response.json().catch(() => null);
+          if (isStale()) return;
+          const parsedErr = ApiErrorSchema.safeParse(rawErr);
+          updateProjectRun(targetProjectId, (prev) => ({
+            ...prev,
+            isUpdating: false,
+            updateError: {
+              message: parsedErr.success
+                ? parsedErr.data.error
+                : 'Update failed. Your selected answers and message are still preserved.',
+              retryable: parsedErr.success ? parsedErr.data.retryable : true,
+            },
+          }));
+          return;
+        }
+
+        const rawJson: unknown = await response.json().catch(() => null);
+        if (isStale()) return;
+
+        const parsed = UpdateResponseSchema.safeParse(rawJson);
+        if (!parsed.success) {
+          updateProjectRun(targetProjectId, (prev) => ({
+            ...prev,
+            isUpdating: false,
+            updateError: {
+              message:
+                'Unexpected response from /api/update. Your selected answers and message are preserved.',
+              retryable: true,
+            },
+          }));
+          return;
+        }
+
+        const allPiiEntries = [...ws.piiEntries, ...piiResult.piiEntries];
+        const remappedDelta = remapUpdateResponseToOriginal(
+          parsed.data,
+          piiResult.piiEntries,
+          allPiiEntries,
+        );
+        const sourceEntry: SourceEntry = {
+          id: sourceId,
+          label: `Source ${nextSourceNumber}: Follow-up`,
+          text: rawFollowUp,
+          submittedAt: now,
+          piiEntries: piiResult.piiEntries,
+          warning: remappedDelta.sourceWarning,
+        };
+
+        await commitMerged(sourceEntry, piiResult.piiEntries, null, remappedDelta);
+      } catch (err) {
+        if (isStale()) return;
+        const message =
+          err instanceof Error && err.name === 'AbortError'
+            ? `Update timed out after ${Math.round(CLIENT_ABORT_MS / 1_000)} seconds. Your selected answers and message are preserved.`
+            : 'Network error while reaching /api/update. Your selected answers and message are preserved.';
+        updateProjectRun(targetProjectId, (prev) => ({
+          ...prev,
+          isUpdating: false,
+          updateError: { message, retryable: true },
+        }));
+      } finally {
+        if (
+          runId === handles.updateRunId &&
+          handles.updateAbortController === controller
+        ) {
+          if (handles.updateAbortTimer) {
+            clearTimeout(handles.updateAbortTimer);
+            handles.updateAbortTimer = null;
+          }
+          handles.updateAbortController = null;
+        }
+      }
+    },
+    [fetchNextQuestions, updateProjectRun],
+  );
+
+  const undoLastUpdate = useCallback(() => {
+    const targetId = activeProjectIdRef.current;
+    cancelProjectMultiTurn(targetId);
+    updateProjectRun(targetId, (prev) => ({
+      ...prev,
+      lastUpdateSummary: 'Reverted last update.',
+      updateError: null,
+    }));
+    dispatchProjects({
+      type: 'WORKSPACE_ACTION',
+      payload: {
+        projectId: targetId,
+        action: { type: 'UNDO_LAST_UPDATE' },
+      },
+    });
+  }, [cancelProjectMultiTurn, updateProjectRun]);
+
+  const dismissUpdateError = useCallback(() => {
+    updateProjectRun(activeProjectIdRef.current, (prev) => ({
+      ...prev,
+      updateError: null,
+    }));
+  }, [updateProjectRun]);
 
   const handleCancelAnalyze = useCallback(
     (projectId?: string) => {
@@ -1064,8 +1682,7 @@ export function WorkspaceProvider({ children }: { children: ReactNode }) {
   const deleteProject = useCallback(
     (projectId: string) => {
       handleCancelAnalyze(projectId);
-      cancelRetryQuestions(projectId);
-      stopProjectUpdateRequest(projectId);
+      cancelProjectMultiTurn(projectId);
       runHandlesMapRef.current.delete(projectId);
       setRunsByProjectId((prev) => {
         if (!(projectId in prev)) return prev;
@@ -1075,7 +1692,7 @@ export function WorkspaceProvider({ children }: { children: ReactNode }) {
       });
       dispatchProjects({ type: 'DELETE_PROJECT', payload: { projectId } });
     },
-    [cancelRetryQuestions, handleCancelAnalyze, stopProjectUpdateRequest],
+    [cancelProjectMultiTurn, handleCancelAnalyze],
   );
 
   const handleSelectSample = useCallback(
@@ -1112,7 +1729,6 @@ export function WorkspaceProvider({ children }: { children: ReactNode }) {
         updateProjectRun(activeProject.id, (prev) => ({
           ...prev,
           analyzeError: null,
-          retryError: null,
         }));
         dispatchProjects({
           type: 'WORKSPACE_ACTION',
@@ -1142,356 +1758,14 @@ export function WorkspaceProvider({ children }: { children: ReactNode }) {
     const handlesMap = runHandlesMapRef.current;
     for (const [id] of handlesMap) {
       handleCancelAnalyze(id);
-      cancelRetryQuestions(id);
-      stopProjectUpdateRequest(id);
+      cancelProjectMultiTurn(id);
     }
     handlesMap.clear();
     setRunsByProjectId({});
-    setExportOpen(false);
     clearProjectsState();
     dispatchProjects({ type: 'CLEAR_ALL' });
     triggerPetHop();
-  }, [cancelRetryQuestions, handleCancelAnalyze, stopProjectUpdateRequest, triggerPetHop]);
-
-  const handleRetryQuestions = useCallback(async (
-    analysis = state.analysis, revision = state.revision, deadline = Date.now() + CLIENT_ABORT_MS,
-  ) => {
-    if (!analysis) return;
-    const gaps = uncoveredGaps(analysis);
-    const slots = remainingSlots(analysis);
-    if (!slots || !hasUnresolvedGaps(gaps) || deadline - Date.now() < 3000) return;
-    const targetProjectId = activeProject.id;
-    const handles = getOrCreateRunHandles(
-      runHandlesMapRef.current,
-      targetProjectId,
-    );
-    if (handles.retryAbortController) return;
-    const requestId = ++handles.retryRequestId;
-
-    const controller = new AbortController();
-    handles.retryAbortController = controller;
-    handles.retryTimer = setTimeout(
-      () => controller.abort(),
-      Math.max(0, deadline - Date.now()),
-    );
-
-    updateProjectRun(targetProjectId, (prev) => ({
-      ...prev,
-      isRetryingQuestions: true,
-      retryError: null,
-    }));
-
-    try {
-      // Strictly send verified structured gaps only — NO rawText, NO spans,
-      // NO field values, NO raw conflict claims, and re-masked outgoing text.
-      const { body, restoreEntries } = buildPhaseBRetryPayload(
-        gaps,
-        effectiveProjectType,
-        state.piiEnabled,
-        state.maskUrls,
-        state.maskNames,
-      );
-
-      const response = await fetch('/api/questions', {
-        method: 'POST',
-        headers: { 'content-type': 'application/json' },
-        body: JSON.stringify(body),
-        signal: controller.signal,
-      });
-
-      const rawJson: unknown = await response.json().catch(() => null);
-      if (requestId !== handles.retryRequestId) return;
-      if (!response.ok) {
-        const parsedError = ApiErrorSchema.safeParse(rawJson);
-        updateProjectRun(targetProjectId, (prev) => ({
-          ...prev,
-          retryError: parsedError.success
-            ? parsedError.data.error
-            : 'Could not regenerate questions. Please try again.',
-        }));
-        return;
-      }
-
-      const parsed = QuestionsResponseSchema.safeParse(rawJson);
-      if (!parsed.success) {
-        updateProjectRun(targetProjectId, (prev) => ({
-          ...prev,
-          retryError: 'Received invalid questions response. Please retry.',
-        }));
-        return;
-      }
-
-      const restoredQuestions =
-        restoreEntries.length > 0
-          ? parsed.data.questions.map((question) => ({
-              ...question,
-              prompt: restorePlaceholders(question.prompt, restoreEntries),
-              whyItMatters: restorePlaceholders(
-                question.whyItMatters,
-                restoreEntries,
-              ),
-              resolvedValue:
-                question.resolvedValue === null
-                  ? null
-                  : restorePlaceholders(question.resolvedValue, restoreEntries),
-              options: question.options.map((opt) => ({
-                ...opt,
-                text: restorePlaceholders(opt.text, restoreEntries),
-                impact: restorePlaceholders(opt.impact, restoreEntries),
-              })),
-            }))
-          : parsed.data.questions;
-
-      // Provider question IDs often restart at q-1. Preserve all existing decisions.
-      const used = new Set([...analysis.questions, ...analysis.fields, ...analysis.checklist,
-        ...analysis.missingItems, ...analysis.conflicts, ...analysis.ambiguousItems].map(item => item.id));
-      let rank = Math.max(0, ...analysis.questions.map(q => q.rank));
-      const covered = new Set<string>();
-      const questions = restoredQuestions.flatMap(q => {
-        if (!q.linkedGapIds.some(id => !covered.has(id))) return [];
-        q.linkedGapIds.forEach(id => covered.add(id));
-        let id = q.id;
-        let suffix = 0;
-        while (used.has(id)) id = q.id + '-' + (++suffix);
-        used.add(id);
-        return [{ ...q, id, rank: ++rank }];
-      }).slice(0, slots);
-      dispatchProjects({
-        type: 'WORKSPACE_ACTION',
-        payload: {
-          projectId: targetProjectId,
-          action: {
-            type: 'MERGE_PHASE_B',
-            revision,
-            payload: {
-              questions,
-              phaseBStatus: parsed.data.phaseBStatus,
-            },
-          },
-        },
-      });
-    } catch (err) {
-      if (requestId !== handles.retryRequestId) return;
-      updateProjectRun(targetProjectId, (prev) => ({
-        ...prev,
-        retryError:
-          err instanceof Error && err.name === 'AbortError'
-            ? 'Questions retry timed out. Please try again.'
-            : 'Network error while retrying questions.',
-      }));
-    } finally {
-      if (requestId === handles.retryRequestId) {
-        if (handles.retryTimer) {
-          clearTimeout(handles.retryTimer);
-          handles.retryTimer = null;
-        }
-        handles.retryAbortController = null;
-        updateProjectRun(targetProjectId, (prev) => ({
-          ...prev,
-          isRetryingQuestions: false,
-        }));
-      }
-    }
-  }, [
-    activeProject.id,
-    effectiveProjectType,
-    state.analysis,
-    state.revision,
-    state.maskNames,
-    state.maskUrls,
-    state.piiEnabled,
-    updateProjectRun,
-  ]);
-
-  const submitUpdate = useCallback(
-    async (selectionsOnly = false) => {
-      const targetProjectId = activeProject.id;
-      const { analysis, revision, updateDraft } = state;
-      if (!analysis) return;
-
-      const handles = getOrCreateRunHandles(runHandlesMapRef.current, targetProjectId);
-      if (handles.updateAbortController) return;
-
-      const text = selectionsOnly ? '' : updateDraft.text.trim();
-      const hasTags = Object.keys(updateDraft.choices).length > 0;
-      if (!text && !hasTags) return;
-
-      if (text && state.sources.at(-1)?.text === text && !hasTags) {
-        updateProjectRun(targetProjectId, (prev) => ({
-          ...prev,
-          isUpdating: false,
-          updateError: 'This message is already in the brief.',
-        }));
-        return;
-      }
-
-      const controller = new AbortController();
-      const deadline = Date.now() + SERVER_BUDGET_MS;
-      const requestId = handles.updateRequestId + 1;
-      handles.updateRequestId = requestId;
-      handles.updateAbortController = controller;
-      handles.updateRevision = revision;
-      handles.updateTimer = setTimeout(() => controller.abort(), CLIENT_ABORT_MS);
-
-      cancelRetryQuestions(targetProjectId);
-      updateProjectRun(targetProjectId, (prev) => ({
-        ...prev,
-        isUpdating: true,
-        updateError: null,
-      }));
-
-      let error: string | null = null;
-      try {
-        let changes: ReturnType<typeof UpdateResponseSchema.parse>['changes'] = [];
-        let needsReview: ReturnType<typeof UpdateResponseSchema.parse>['needsReview'] = [];
-        let newMissing: ReturnType<typeof UpdateResponseSchema.parse>['newMissing'] = [];
-        let entries: PiiEntry[] = [];
-
-        if (text) {
-          const { body, piiEntries, ids } = prepareUpdate(
-            analysis,
-            text,
-            {
-              maskEmails: state.piiEnabled,
-              maskPhones: state.piiEnabled,
-              maskUrls: state.piiEnabled && state.maskUrls,
-              maskNames: state.piiEnabled && state.maskNames,
-              existingEntries: state.piiEntries,
-            },
-            effectiveProjectType,
-          );
-          entries = piiEntries;
-          const response = await fetch('/api/update', {
-            method: 'POST',
-            headers: { 'content-type': 'application/json' },
-            body: JSON.stringify(body),
-            signal: controller.signal,
-          });
-          const data: unknown = await response.json();
-          if (!response.ok) {
-            error = ApiErrorSchema.safeParse(data).data?.error ?? 'Update failed. Please retry.';
-            return;
-          }
-          const parsed = UpdateResponseSchema.parse(data);
-          changes = parsed.changes.map((change) => ({
-            ...change,
-            targets: change.targets.flatMap((ref) => ids.get(ref) ?? []),
-          }));
-          needsReview = parsed.needsReview;
-          newMissing = parsed.newMissing;
-
-          if (!hasTags && !changes.length && !needsReview.length && !newMissing.length) {
-            error = 'No clear update found. Add a little more detail and try again.';
-            return;
-          }
-        }
-
-        if (controller.signal.aborted || handles.updateRequestId !== requestId) return;
-
-        const result = applyUpdate(state, {
-          changes,
-          needsReview,
-          newMissing,
-          entries,
-          selectionsOnly,
-          now: new Date().toISOString(),
-        });
-        if (!result) {
-          error = 'No new decisions found. Your draft is still here.';
-          return;
-        }
-        dispatchProjects({
-          type: 'WORKSPACE_ACTION',
-          payload: {
-            projectId: targetProjectId,
-            action: { type: 'COMMIT_UPDATE', result, revision },
-          },
-        });
-        triggerPetHop();
-        void handleRetryQuestions(result.analysis, revision + 1, deadline);
-      } catch {
-        if (handles.updateRequestId === requestId) {
-          error = controller.signal.aborted
-            ? 'Update timed out. Your draft is saved.'
-            : 'Update failed. Your draft is saved. Try again.';
-        }
-      } finally {
-        if (handles.updateRequestId === requestId) {
-          if (handles.updateTimer) {
-            clearTimeout(handles.updateTimer);
-            handles.updateTimer = null;
-          }
-          handles.updateAbortController = null;
-          handles.updateRevision = null;
-          updateProjectRun(targetProjectId, (prev) => ({
-            ...prev,
-            isUpdating: false,
-            updateError: error,
-          }));
-        }
-      }
-    },
-    [
-      activeProject.id,
-      cancelRetryQuestions,
-      effectiveProjectType,
-      handleRetryQuestions,
-      state,
-      triggerPetHop,
-      updateProjectRun,
-    ],
-  );
-
-  const updates = useMemo<BriefUpdatesController>(
-    () => ({
-      pending: isUpdating,
-      error: updateError,
-      submit: submitUpdate,
-      cancel: () => cancelProjectUpdate(activeProject.id),
-      clearError: () => {
-        if (updateError) {
-          updateProjectRun(activeProject.id, (prev) => ({
-            ...prev,
-            updateError: null,
-          }));
-        }
-      },
-      undo: () => {
-        cancelProjectUpdate(activeProject.id);
-        cancelRetryQuestions(activeProject.id);
-        dispatchProjects({
-          type: 'WORKSPACE_ACTION',
-          payload: {
-            projectId: activeProject.id,
-            action: { type: 'UNDO_UPDATE' },
-          },
-        });
-      },
-      resolveConflict: (conflictId, choice) => {
-        dispatchProjects({
-          type: 'WORKSPACE_ACTION',
-          payload: {
-            projectId: activeProject.id,
-            action: {
-              type: 'RESOLVE_PENDING_CONFLICT',
-              payload: { conflictId, choice },
-            },
-          },
-        });
-        triggerPetHop();
-      },
-    }),
-    [
-      activeProject.id,
-      cancelProjectUpdate,
-      cancelRetryQuestions,
-      isUpdating,
-      submitUpdate,
-      triggerPetHop,
-      updateError,
-      updateProjectRun,
-    ],
-  );
+  }, [cancelProjectMultiTurn, handleCancelAnalyze, triggerPetHop]);
 
   const inWorkspace = state.analysis !== null && state.verificationMeta !== null;
   const hasAnySavedContent = useMemo(
@@ -1555,20 +1829,22 @@ export function WorkspaceProvider({ children }: { children: ReactNode }) {
       hasHydrated,
       inWorkspace,
       isAnalyzing,
+      isUpdating,
       analyzingStageById,
       loaderState,
       activeMaskedCount,
       analyzeError,
+      updateError,
+      lastUpdateSummary,
       errorBannerNode,
-      isRetryingQuestions,
-      retryError,
       runLiveAnalyze,
+      submitUpdate,
+      retryQuestions,
+      undoLastUpdate,
+      dismissUpdateError,
       handleCancelAnalyze,
       handleSelectSample,
       handleClearSession,
-      handleRetryQuestions,
-      updates,
-      openExport: () => setExportOpen(true),
     }),
     [
       state,
@@ -1590,19 +1866,22 @@ export function WorkspaceProvider({ children }: { children: ReactNode }) {
       hasHydrated,
       inWorkspace,
       isAnalyzing,
+      isUpdating,
       analyzingStageById,
       loaderState,
       activeMaskedCount,
       analyzeError,
+      updateError,
+      lastUpdateSummary,
       errorBannerNode,
-      isRetryingQuestions,
-      retryError,
       runLiveAnalyze,
+      submitUpdate,
+      retryQuestions,
+      undoLastUpdate,
+      dismissUpdateError,
       handleCancelAnalyze,
       handleSelectSample,
       handleClearSession,
-      handleRetryQuestions,
-      updates,
     ],
   );
 
@@ -1641,7 +1920,7 @@ export function WorkspaceProvider({ children }: { children: ReactNode }) {
 
   return (
     <WorkspaceContext.Provider value={contextValue}>
-      <PetProvider signals={petSignals} modalOpen={exportOpen}>
+      <PetProvider signals={petSignals} modalOpen={false}>
         <PetHopBridge hopNonce={petHopNonce} />
         <div
           className={`flex min-h-screen flex-col bg-void text-ink ${
@@ -1667,13 +1946,6 @@ export function WorkspaceProvider({ children }: { children: ReactNode }) {
           )}
 
           {children}
-
-          <BriefExportDrawer
-            open={exportOpen}
-            onClose={() => setExportOpen(false)}
-            exportData={exportData}
-            analysis={state.analysis}
-          />
         </div>
         <PetOverlay />
       </PetProvider>

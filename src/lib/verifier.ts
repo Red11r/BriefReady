@@ -352,6 +352,10 @@ export function verifyExtraction(
   // Propagate downgrade invariant to fields
   const fields: BriefField[] = extraction.fields.map((field) => {
     const spanIds = [...field.spanIds];
+    const currencyConfirmed =
+      typeof field.currencyConfirmed === 'boolean'
+        ? field.currencyConfirmed
+        : undefined;
     const hasEmptyValue = field.value === null || field.value.trim().length === 0;
     if (field.origin === 'quote' && (!hasAllVerifiedSpans(spanIds) || hasEmptyValue)) {
       downgradedSet.add(field.id);
@@ -359,11 +363,13 @@ export function verifyExtraction(
         ...field,
         origin: 'needs_review',
         spanIds,
+        currencyConfirmed,
       };
     }
     return {
       ...field,
       spanIds,
+      currencyConfirmed,
     };
   });
 

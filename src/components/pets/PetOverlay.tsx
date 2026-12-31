@@ -38,6 +38,8 @@ const SCALE = 2; // 28x32 logical -> 56x64 CSS px (40x40 visible sprite body).
 const PAD_BOTTOM_PX = PET_DEFAULT_PAD.padBottom * SCALE;
 const CANVAS_W = PET_LOGICAL_WIDTH * SCALE;
 const CANVAS_H = PET_LOGICAL_HEIGHT * SCALE;
+const VISIBLE_BODY_HEIGHT =
+  CANVAS_H - PET_DEFAULT_PAD.padTop * SCALE - PAD_BOTTOM_PX;
 const HOP_DURATION_SEC = 0.45;
 const ALT_DURATION_SEC = 1.6;
 const IDLE_SLEEP_SEC = 12;
@@ -103,6 +105,8 @@ function computePreferredSeat(
 ): SeatResult {
   const tilted = perches.find((p) => p.kind === 'card-tilted');
   const bar = perches.find((p) => p.kind === 'bar');
+  const rimBottom = perches.find((p) => p.kind === 'rim-bottom');
+  const paneRibbon = perches.find((p) => p.kind === 'pane-ribbon');
   const card = perches.find((p) => p.kind === 'card');
 
   // 1) 404 or NonProjectState tilted receipt card: center on top rotated edge.
@@ -133,6 +137,46 @@ function computePreferredSeat(
       tiltDeg: 0,
       matchedLandmark: s.supported,
     };
+  }
+
+  // 2.25) /workspace tri-pane results: default to bottom edge of the composer box
+  //       (`rim-bottom`), at ~60% from its left edge, clamped cleanly inside corners.
+  if (rimBottom) {
+    const rw = rimBottom.x2 - rimBottom.x1;
+    const halfW = PET_BODY_WIDTH / 2;
+    const minX = rimBottom.x1 + halfW + 8;
+    const maxX = Math.max(minX, rimBottom.x2 - halfW - 8);
+    const x = clamp(rimBottom.x1 + rw * 0.6, minX, maxX);
+    const s = samplePerchForPet(rimBottom, x, PET_HALF_FOOT);
+    if (s.supported) {
+      return {
+        x,
+        y: s.y,
+        perchId: rimBottom.id,
+        tiltDeg: 0,
+        matchedLandmark: true,
+      };
+    }
+  }
+
+  // 2.5) /workspace tri-pane fallback (e.g. mobile Source/Brief tab): pane ribbon.
+  if (paneRibbon) {
+    const rw = paneRibbon.x2 - paneRibbon.x1;
+    const x = clamp(
+      paneRibbon.x1 + rw * 0.5,
+      paneRibbon.x1 + 32,
+      Math.max(paneRibbon.x1 + 32, paneRibbon.x2 - 48),
+    );
+    const s = samplePerchForPet(paneRibbon, x, PET_HALF_FOOT);
+    if (s.supported) {
+      return {
+        x,
+        y: s.y,
+        perchId: paneRibbon.id,
+        tiltDeg: 0,
+        matchedLandmark: true,
+      };
+    }
   }
 
   // 3) Landing (/) TracePreview or workspace card (StagedLoader / ErrorBanner).
@@ -707,8 +751,7 @@ export function PetOverlay() {
       body.isGliding = false;
     };
 
-    const checkScrollDetach = () => {
-      scrollRafId = null;
+    const checkPerchSupportAndDetach = () => {
       const ctx = ctxRef.current;
       if (!ctx || !ctx.hydrated || ctx.selection === 'off') return;
       if (awaitingRouteSeatRef.current || dragRef.current) return;
@@ -735,7 +778,7 @@ export function PetOverlay() {
             drawFrame.current(0);
             return;
           }
-          // Detach immediately so the pet falls/glides smoothly as the page scrolls!
+          // Detach immediately so the pet falls/glides cleanly instead of floating!
           releasePetBody(body, 0);
           body.tiltDeg = 0;
           body.vy = Math.max(body.vy, 16);
@@ -745,6 +788,11 @@ export function PetOverlay() {
       } else if (!body.grounded) {
         startLoop.current();
       }
+    };
+
+    const checkScrollDetach = () => {
+      scrollRafId = null;
+      checkPerchSupportAndDetach();
     };
 
     const onScrollCapture = () => {
@@ -832,22 +880,66 @@ export function PetOverlay() {
         target?.classList?.contains('desktop-sidebar')
       ) {
         if (sidebarInterval !== null) window.clearInterval(sidebarInterval);
+        checkPerchSupportAndDetach();
         const started = performance.now();
         sidebarInterval = window.setInterval(() => {
-          refreshPerches.current();
-          if (performance.now() - started > 360) {
+          checkPerchSupportAndDetach();
+          if (performance.now() - started > 420) {
             if (sidebarInterval !== null) window.clearInterval(sidebarInterval);
             sidebarInterval = null;
           }
-        }, 40);
+        }, 32);
+      }
+    };
+    const onTransitionEnd = (e: TransitionEvent) => {
+      const target = e.target as HTMLElement | null;
+      if (
+        e.propertyName === 'width' &&
+        target?.classList?.contains('desktop-sidebar')
+      ) {
+        if (sidebarInterval !== null) {
+          window.clearInterval(sidebarInterval);
+          sidebarInterval = null;
+        }
+        checkPerchSupportAndDetach();
       }
     };
     window.addEventListener('transitionrun', onTransitionRun);
+    window.addEventListener('transitionend', onTransitionEnd);
 
-    // Periodic 1.5s idle perch rescan only while active.
+    // Observe desktop sidebar open/close attribute & size changes immediately.
+    let layoutRafId: number | null = null;
+    const scheduleLayoutSync = () => {
+      if (layoutRafId !== null) return;
+      layoutRafId = window.requestAnimationFrame(() => {
+        layoutRafId = null;
+        if (computePaused() || awaitingRouteSeatRef.current) return;
+        checkPerchSupportAndDetach();
+      });
+    };
+    const sidebarObserver = new MutationObserver((mutations) => {
+      for (let i = 0; i < mutations.length; i++) {
+        const m = mutations[i]!;
+        if (
+          m.type === 'attributes' &&
+          m.attributeName === 'data-open' &&
+          (m.target as Element).classList?.contains('desktop-sidebar')
+        ) {
+          scheduleLayoutSync();
+          return;
+        }
+      }
+    });
+    sidebarObserver.observe(document.body, {
+      subtree: true,
+      attributes: true,
+      attributeFilter: ['data-open'],
+    });
+
+    // Periodic 1.5s idle perch rescan — always validate active perch support too.
     const idleSync = window.setInterval(() => {
       if (computePaused() || awaitingRouteSeatRef.current) return;
-      refreshPerches.current();
+      checkPerchSupportAndDetach();
     }, 1500);
 
     // On internal route link clicks, freeze the pet's last rendered frame & mood
@@ -913,7 +1005,7 @@ export function PetOverlay() {
       const vh = window.innerHeight;
       const halfW = (inst.body.width || PET_BODY_WIDTH) / 2;
       inst.body.x = clamp(e.clientX + drag.offsetX, halfW, Math.max(halfW, vw - halfW));
-      inst.body.y = clamp(e.clientY + drag.offsetY, PET_BODY_HEIGHT, vh);
+      inst.body.y = clamp(e.clientY + drag.offsetY, VISIBLE_BODY_HEIGHT, vh);
       drawFrame.current(0);
     };
 
@@ -975,6 +1067,7 @@ export function PetOverlay() {
     return () => {
       stopLoop.current();
       if (scrollRafId !== null) window.cancelAnimationFrame(scrollRafId);
+      if (layoutRafId !== null) window.cancelAnimationFrame(layoutRafId);
       if (scrollEndTimer !== null) window.clearTimeout(scrollEndTimer);
       if (tiltInterval !== null) window.clearInterval(tiltInterval);
       if (sidebarInterval !== null) window.clearInterval(sidebarInterval);
@@ -986,6 +1079,7 @@ export function PetOverlay() {
       reducedMq.removeEventListener('change', onReducedChange);
       unsubscribeTheme();
       dialogObserver.disconnect();
+      sidebarObserver.disconnect();
       window.removeEventListener('pointerdown', wakeActivity);
       window.removeEventListener('keydown', wakeActivity);
       window.removeEventListener('click', onLinkClickCapture, true);
@@ -993,6 +1087,7 @@ export function PetOverlay() {
       window.removeEventListener('scroll', onScrollCapture, true);
       window.removeEventListener('resize', onResize);
       window.removeEventListener('transitionrun', onTransitionRun);
+      window.removeEventListener('transitionend', onTransitionEnd);
       window.removeEventListener('pointermove', onWindowMove);
       window.removeEventListener('pointerup', endDrag);
       window.removeEventListener('pointercancel', endDrag);

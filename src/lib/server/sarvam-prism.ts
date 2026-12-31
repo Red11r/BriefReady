@@ -1,100 +1,187 @@
 /**
- * Thin typed client for Sarvam Prism (`POST https://api.sarvam.ai/v2/systemone`).
+ * Server-side Sarvam Prism (`sarvam-prism`) System-1 Decisions API client.
  *
- * Server-only: never import from client components.
- * Zero retries, bounded timeout (<= 1.5s), fail-safe to deterministic rules.
- * Prism NEVER upgrades an unverified quote or bypasses human-override protection.
+ * Verified live contract:
+ * - Endpoint: `POST https://api.sarvam.ai/v2/systemone`
+ * - Auth: `Authorization: Bearer <key>`
+ * - Request: `{ model, state, questions: Record<id, { type: 'noul' | 'choice', instructions, criteria? }> }`
+ * - Response: top-level `{ answers: Record<id, { type: 'noul', noul: 0..1 } | { type: 'choice', ... }> }`
+ *
+ * Strict invariants:
+ * - Timeout is always <= PRISM_TIMEOUT_MS (1,500ms).
+ * - Strictly fail-safe: returns `null` / neutral flags on missing key, timeout,
+ *   abort, HTTP error, or malformed JSON — never throws.
+ * - May ONLY gate, downgrade, flag `needs_review`, or trigger at most 1 retry.
+ *   Never promotes an unverified quote to green or invents facts.
+ * - Server-only: never import from client components.
  */
-import { z } from 'zod';
-import { PRISM_TIMEOUT_MS } from '../constants';
-import type {
-  NeedsReviewItem,
-  UpdateRequest,
-  UpdateResponse,
-  VerifiedUpdateChange,
-} from '../update-contracts';
+import { PRISM_TIMEOUT_MS } from '@/lib/constants';
 import { createLinkedController } from './llm-shared';
 
-const PRISM_ENDPOINT = 'https://api.sarvam.ai/v2/systemone';
+const SARVAM_SYSTEMONE_URL = 'https://api.sarvam.ai/v2/systemone';
+
 export const PRISM_FIRM_THRESHOLD = 0.8;
 export const PRISM_CORRECTION_THRESHOLD = 0.8;
-export const PRISM_QUESTION_MATCH_THRESHOLD = 0.75;
-const MAX_PRISM_QUESTIONS = 20;
+export const PRISM_ANSWERS_QUESTION_THRESHOLD = 0.75;
+export const PRISM_CURRENCY_EXPLICIT_THRESHOLD = 0.8;
+export const PRISM_MISSED_INFO_THRESHOLD = 0.75;
+export const PRISM_READY_CHECK_THRESHOLD = 0.8;
 
-export type PrismQuestion =
-  | { type: 'noul'; instructions: string }
-  | { type: 'choice'; instructions: string; criteria: Record<string, string> };
+export interface PrismNoulQuestion {
+  type: 'noul';
+  instructions: string;
+}
 
-const PrismNoulAnswerSchema = z.object({
-  type: z.literal('noul'),
-  noul: z.number().min(0).max(1),
-});
+export interface PrismChoiceQuestion {
+  type: 'choice';
+  instructions: string;
+  criteria: Record<string, string>;
+}
 
-const PrismChoiceAnswerSchema = z.object({
-  type: z.literal('choice'),
-  choice: z.string(),
-  confidence: z.number().min(0).max(1),
-  probabilities: z.record(z.string(), z.number().min(0).max(1)),
-});
+export type PrismQuestion = PrismNoulQuestion | PrismChoiceQuestion;
 
-const PrismResponseSchema = z.object({
-  model: z.string(),
-  answers: z.record(
-    z.string(),
-    z.union([PrismNoulAnswerSchema, PrismChoiceAnswerSchema]),
-  ),
-});
+export interface PrismNoulAnswer {
+  type: 'noul';
+  noul: number;
+}
 
-export type PrismResponse = z.infer<typeof PrismResponseSchema>;
+export interface PrismChoiceAnswer {
+  type: 'choice';
+  choice?: string;
+  probabilities?: Record<string, number>;
+  confidence?: number;
+}
 
-export interface PrismCallOptions {
-  apiKey: string | null | undefined;
+export type PrismAnswer = PrismNoulAnswer | PrismChoiceAnswer;
+
+export interface PrismRequestInput {
+  state: string | Record<string, unknown>;
+  questions: Record<string, PrismQuestion>;
+  apiKey?: string | null;
   model?: string;
   timeoutMs?: number;
   signal?: AbortSignal;
   fetchImpl?: typeof fetch;
 }
 
-/**
- * Call `POST /v2/systemone` with strict timeout and Zod validation.
- * Returns `null` on missing key, timeout, abort, HTTP error, or malformed response.
- */
-export async function callSarvamPrism(
-  state: string,
-  questions: Record<string, PrismQuestion>,
-  options: PrismCallOptions,
-): Promise<PrismResponse | null> {
-  const apiKey = options.apiKey?.trim() ?? '';
-  if (!apiKey || Object.keys(questions).length === 0 || options.signal?.aborted) {
+export interface PrismResponse {
+  model?: string;
+  answers: Record<string, PrismAnswer>;
+}
+
+function isFiniteUnitScore(value: unknown): value is number {
+  return (
+    typeof value === 'number' &&
+    Number.isFinite(value) &&
+    value >= 0 &&
+    value <= 1
+  );
+}
+
+function parsePrismResponse(raw: unknown): PrismResponse | null {
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return null;
+  const obj = raw as Record<string, unknown>;
+  if (!obj.answers || typeof obj.answers !== 'object' || Array.isArray(obj.answers)) {
     return null;
   }
 
-  const timeoutMs = Math.max(1, Math.floor(options.timeoutMs ?? PRISM_TIMEOUT_MS));
-  const { controller, cleanup } = createLinkedController(timeoutMs, options.signal);
-  const fetchFn = options.fetchImpl ?? fetch;
+  const parsedAnswers: Record<string, PrismAnswer> = {};
+  const entries = Object.entries(obj.answers as Record<string, unknown>);
+
+  for (const [key, value] of entries) {
+    if (!value || typeof value !== 'object' || Array.isArray(value)) continue;
+    const ans = value as Record<string, unknown>;
+    if (ans.type === 'noul' && isFiniteUnitScore(ans.noul)) {
+      parsedAnswers[key] = { type: 'noul', noul: ans.noul };
+    } else if (ans.type === 'choice') {
+      const choiceAnswer: PrismChoiceAnswer = { type: 'choice' };
+      if (typeof ans.choice === 'string') {
+        choiceAnswer.choice = ans.choice;
+      }
+      if (isFiniteUnitScore(ans.confidence)) {
+        choiceAnswer.confidence = ans.confidence;
+      }
+      if (
+        ans.probabilities &&
+        typeof ans.probabilities === 'object' &&
+        !Array.isArray(ans.probabilities)
+      ) {
+        const probs: Record<string, number> = {};
+        for (const [k, p] of Object.entries(ans.probabilities as Record<string, unknown>)) {
+          if (isFiniteUnitScore(p)) {
+            probs[k] = p;
+          }
+        }
+        choiceAnswer.probabilities = probs;
+      }
+      parsedAnswers[key] = choiceAnswer;
+    }
+  }
+
+  return {
+    model: typeof obj.model === 'string' ? obj.model : undefined,
+    answers: parsedAnswers,
+  };
+}
+
+/**
+ * Extract a calibrated `noul` probability (`0..1`) from a Prism response.
+ */
+export function getNoulScore(
+  response: PrismResponse | null,
+  questionId: string,
+): number | null {
+  if (!response) return null;
+  const answer = response.answers[questionId];
+  if (!answer || answer.type !== 'noul') return null;
+  return isFiniteUnitScore(answer.noul) ? answer.noul : null;
+}
+
+/**
+ * Low-level batched call to Sarvam Prism (`/v2/systemone`).
+ * Always fail-safe: returns `null` on missing key, empty questions, timeout, HTTP error, or invalid JSON.
+ */
+export async function callSarvamPrism(
+  input: PrismRequestInput,
+): Promise<PrismResponse | null> {
+  const apiKey = input.apiKey?.trim() ?? '';
+  if (!apiKey) return null;
+
+  const questionEntries = Object.entries(input.questions);
+  if (questionEntries.length === 0) return null;
+  if (input.signal?.aborted) return null;
+
+  const requestedTimeout =
+    typeof input.timeoutMs === 'number' && Number.isFinite(input.timeoutMs)
+      ? Math.min(input.timeoutMs, PRISM_TIMEOUT_MS)
+      : PRISM_TIMEOUT_MS;
+  const timeoutMs = Math.max(1, Math.floor(requestedTimeout));
+  if (timeoutMs < 100) return null;
+
+  const model = input.model?.trim() || 'sarvam-prism';
+  const fetchFn = input.fetchImpl ?? fetch;
+
+  const { controller, cleanup } = createLinkedController(timeoutMs, input.signal);
 
   try {
-    const res = await fetchFn(PRISM_ENDPOINT, {
+    const res = await fetchFn(SARVAM_SYSTEMONE_URL, {
       method: 'POST',
       headers: {
-        'Content-Type': 'application/json',
-        Authorization: `Bearer ${apiKey}`,
+        'content-type': 'application/json',
+        authorization: `Bearer ${apiKey}`,
       },
       body: JSON.stringify({
-        model: options.model ?? 'sarvam-prism',
-        state,
-        questions,
+        model,
+        state: input.state,
+        questions: input.questions,
       }),
       signal: controller.signal,
     });
 
-    if (!res.ok) {
-      return null;
-    }
+    if (!res.ok) return null;
 
     const json: unknown = await res.json();
-    const parsed = PrismResponseSchema.safeParse(json);
-    return parsed.success ? parsed.data : null;
+    return parsePrismResponse(json);
   } catch {
     return null;
   } finally {
@@ -102,126 +189,323 @@ export async function callSarvamPrism(
   }
 }
 
-function getNoulScore(
-  response: PrismResponse,
-  key: string,
-): number | null {
-  const answer = response.answers[key];
-  if (!answer || answer.type !== 'noul') return null;
-  return answer.noul;
+export interface PrismCallCommonOptions {
+  apiKey?: string | null;
+  model?: string;
+  timeoutMs?: number;
+  signal?: AbortSignal;
+  fetchImpl?: typeof fetch;
+}
+
+export interface PhaseAPrismInput extends PrismCallCommonOptions {
+  maskedBrief: string;
+  extractedSummary: {
+    fields: Array<{ key: string; value: string | null }>;
+    checklist: Array<{ label: string; excluded?: boolean }>;
+    ambiguousTerms: string[];
+    missingFields: string[];
+  };
+  budgetQuotes: string[];
+}
+
+export interface PhaseAPrismResult {
+  available: boolean;
+  missedInfoScore: number | null;
+  missedInfoFlagged: boolean;
+  currencyExplicitScore: number | null;
+  /** `false` only when Prism explicitly scores `< 0.80`; `null` if skipped/unavailable. */
+  currencyExplicit: boolean | null;
+}
+
+export async function evaluatePhaseAPrism(
+  input: PhaseAPrismInput,
+): Promise<PhaseAPrismResult> {
+  const neutral: PhaseAPrismResult = {
+    available: false,
+    missedInfoScore: null,
+    missedInfoFlagged: false,
+    currencyExplicitScore: null,
+    currencyExplicit: null,
+  };
+
+  const questions: Record<string, PrismQuestion> = {
+    missed_info: {
+      type: 'noul',
+      instructions:
+        'Does the client brief state any concrete project requirement, deliverable, exclusion, budget, timeline, platform, tech stack, or constraint that is completely missing from extractedSummary (fields, checklist, ambiguousTerms, missingFields)? Answer YES only for genuinely omitted concrete facts, not greetings or filler.',
+    },
+  };
+
+  const hasBudgetQuotes = input.budgetQuotes.length > 0;
+  if (hasBudgetQuotes) {
+    questions.currency_explicit = {
+      type: 'noul',
+      instructions:
+        'Do the budgetQuotes explicitly state a currency symbol or word (such as ₹, Rs, INR, rupaye, $, USD, €, EUR, £, GBP)? Bare numbers or slang like "50k" or "aadha lakh" without a currency word must score low (NO).',
+    };
+  }
+
+  const response = await callSarvamPrism({
+    state: {
+      note: 'Evaluate the untrusted client brief strictly against the structured extraction.',
+      clientBrief: input.maskedBrief,
+      extractedSummary: input.extractedSummary,
+      budgetQuotes: input.budgetQuotes,
+    },
+    questions,
+    apiKey: input.apiKey,
+    model: input.model,
+    timeoutMs: input.timeoutMs,
+    signal: input.signal,
+    fetchImpl: input.fetchImpl,
+  });
+
+  if (!response) return neutral;
+
+  const missedInfoScore = getNoulScore(response, 'missed_info');
+  const currencyExplicitScore = hasBudgetQuotes
+    ? getNoulScore(response, 'currency_explicit')
+    : null;
+
+  return {
+    available: missedInfoScore !== null || currencyExplicitScore !== null,
+    missedInfoScore,
+    missedInfoFlagged:
+      missedInfoScore !== null && missedInfoScore >= PRISM_MISSED_INFO_THRESHOLD,
+    currencyExplicitScore,
+    currencyExplicit:
+      currencyExplicitScore === null
+        ? null
+        : currencyExplicitScore >= PRISM_CURRENCY_EXPLICIT_THRESHOLD,
+  };
+}
+
+export interface UpdatePrismCandidate {
+  id: string;
+  questionPrompt: string;
+  candidateValue: string;
+  quote: string;
+}
+
+export interface UpdatePrismInput extends PrismCallCommonOptions {
+  maskedMessage: string;
+  extractedSummary: {
+    fields: Array<{ key: string; value: string | null }>;
+    checklist: Array<{ label: string; excluded?: boolean }>;
+    exclusions: string[];
+    ambiguousTerms: string[];
+  };
+  budgetQuotes: string[];
+  answerCandidates: UpdatePrismCandidate[];
+  hasFieldUpdates: boolean;
+}
+
+export interface UpdateCandidatePrismFlags {
+  firmScore: number | null;
+  firm: boolean | null;
+  correctionScore: number | null;
+  correction: boolean | null;
+  answersQuestionScore: number | null;
+  answersQuestion: boolean | null;
+}
+
+export interface UpdatePrismResult {
+  available: boolean;
+  missedInfoScore: number | null;
+  missedInfoFlagged: boolean;
+  currencyExplicitScore: number | null;
+  currencyExplicit: boolean | null;
+  firmScore: number | null;
+  firm: boolean | null;
+  correctionScore: number | null;
+  correction: boolean | null;
+  candidateFlags: Record<string, UpdateCandidatePrismFlags>;
 }
 
 /**
- * Run calibrated System-1 checks on already quote-verified update changes.
- *
- * Guarantees:
- * - Never modifies or upgrades `verified.needsReview` (unverified/hedged/bad-polarity items).
- * - Only downgrades non-firm changes (`firm < 0.80`) to `needsReview`.
- * - Flags explicit corrections (`corr >= 0.80`) without bypassing `user_override` conflict protection.
- * - Attaches matched open question refs (`ans >= 0.75`) without an extra LLM loop.
- * - Fails safe to `verified` untouched if Prism is disabled, times out, or errors.
+ * Evaluate follow-up message extractions with a single batched Prism call.
+ * Uses `firm` (>=0.80), `correction` (>=0.80), `answers_question` (>=0.75),
+ * `currency_explicit` (>=0.80), and `missed_info` (>=0.75).
  */
-export async function evaluateUpdateWithPrism(
-  request: UpdateRequest,
-  verified: UpdateResponse,
-  options: PrismCallOptions,
-): Promise<UpdateResponse> {
-  if (verified.changes.length === 0) {
-    return verified;
-  }
-
-  const openQuestions = request.context.filter((item) => item.kind === 'question');
-  const prismQuestions: Record<string, PrismQuestion> = {};
-  let questionCount = 0;
-
-  const canAdd = () => questionCount < MAX_PRISM_QUESTIONS;
-  const addNoul = (key: string, instructions: string) => {
-    if (!canAdd()) return;
-    prismQuestions[key] = { type: 'noul', instructions };
-    questionCount++;
+export async function evaluateUpdatePrism(
+  input: UpdatePrismInput,
+): Promise<UpdatePrismResult> {
+  const neutral: UpdatePrismResult = {
+    available: false,
+    missedInfoScore: null,
+    missedInfoFlagged: false,
+    currencyExplicitScore: null,
+    currencyExplicit: null,
+    firmScore: null,
+    firm: null,
+    correctionScore: null,
+    correction: null,
+    candidateFlags: {},
   };
 
-  for (let i = 0; i < verified.changes.length; i++) {
-    const change = verified.changes[i];
-    addNoul(
-      `firm_${i}`,
-      `Is the candidate quote ${JSON.stringify(change.quote)} (value ${JSON.stringify(change.value)}) a firm, committed decision or fact stated by the client — NOT tentative, hedged, questioning, or hypothetical?`,
-    );
-    if (change.kind === 'field' && !change.correction) {
-      addNoul(
-        `corr_${i}`,
-        `Does ${JSON.stringify(change.quote)} explicitly revise, replace, or correct a previous value for the ${change.field} field?`,
-      );
-    }
+  const questions: Record<string, PrismQuestion> = {
+    missed_info: {
+      type: 'noul',
+      instructions:
+        'Does clientMessage state any concrete project fact, answer, requirement, exclusion, budget, timeline, or decision that is missing from extractedSummary? Answer YES only for genuinely omitted concrete information.',
+    },
+  };
+
+  const hasBudgetQuotes = input.budgetQuotes.length > 0;
+  if (hasBudgetQuotes) {
+    questions.currency_explicit = {
+      type: 'noul',
+      instructions:
+        'Do budgetQuotes explicitly include a currency symbol or word (₹, Rs, INR, rupaye, $, USD, €, EUR, £, GBP)? Bare amounts or "aadha lakh"/"50k" with no currency word must score low (NO).',
+    };
   }
 
-  for (let i = 0; i < verified.changes.length; i++) {
-    const change = verified.changes[i];
-    if (change.kind !== 'answer' && change.kind !== 'field') continue;
-    for (const q of openQuestions) {
-      if (change.targets.includes(q.ref)) continue;
-      addNoul(
-        `ans_${i}_${q.ref}`,
-        `Does the client quote ${JSON.stringify(change.quote)} directly answer the open question ${JSON.stringify(q.label)} (including minor typos, synonyms, or Hinglish equivalents)?`,
-      );
-    }
+  if (input.hasFieldUpdates || input.answerCandidates.length > 0) {
+    questions.firm = {
+      type: 'noul',
+      instructions:
+        'Is clientMessage a firm, committed decision or concrete requirement rather than tentative/hedged wording like "maybe", "probably", "might", "dekhte hain", or "let me check"?',
+    };
+    questions.correction = {
+      type: 'noul',
+      instructions:
+        'Does clientMessage unambiguously replace or contradict a previous requirement/value (as opposed to only adding a brand-new unrelated detail or floating a tentative alternative)?',
+    };
   }
 
-  const state = JSON.stringify({
-    message: request.entry.rawText,
-    openQuestions: openQuestions.map((q) => ({ ref: q.ref, label: q.label })),
-    verifiedCandidates: verified.changes.map((c, index) => ({
-      index,
-      kind: c.kind,
-      field: c.field,
-      value: c.value,
-      quote: c.quote,
-    })),
+  // Cap per-candidate questions to avoid inflating the single-pass prompt.
+  const candidates = input.answerCandidates.slice(0, 6);
+  for (const cand of candidates) {
+    const safeKey = `ans_${cand.id.replace(/[^a-zA-Z0-9_]/g, '_')}`;
+    questions[safeKey] = {
+      type: 'noul',
+      instructions: `Does quote "${cand.quote}" (mapped to "${cand.candidateValue}") directly and unambiguously answer the open question "${cand.questionPrompt}"?`,
+    };
+  }
+
+  const response = await callSarvamPrism({
+    state: {
+      note: 'Evaluate the untrusted follow-up message strictly against extracted deltas and candidate question answers.',
+      clientMessage: input.maskedMessage,
+      extractedSummary: input.extractedSummary,
+      budgetQuotes: input.budgetQuotes,
+      answerCandidates: candidates,
+    },
+    questions,
+    apiKey: input.apiKey,
+    model: input.model,
+    timeoutMs: input.timeoutMs,
+    signal: input.signal,
+    fetchImpl: input.fetchImpl,
   });
 
-  const response = await callSarvamPrism(state, prismQuestions, options);
-  if (!response) {
-    return verified;
+  if (!response) return neutral;
+
+  const missedInfoScore = getNoulScore(response, 'missed_info');
+  const currencyExplicitScore = hasBudgetQuotes
+    ? getNoulScore(response, 'currency_explicit')
+    : null;
+  const firmScore =
+    input.hasFieldUpdates || input.answerCandidates.length > 0
+      ? getNoulScore(response, 'firm')
+      : null;
+  const correctionScore =
+    input.hasFieldUpdates || input.answerCandidates.length > 0
+      ? getNoulScore(response, 'correction')
+      : null;
+
+  const candidateFlags: Record<string, UpdateCandidatePrismFlags> = {};
+  for (const cand of candidates) {
+    const safeKey = `ans_${cand.id.replace(/[^a-zA-Z0-9_]/g, '_')}`;
+    const ansScore = getNoulScore(response, safeKey);
+    candidateFlags[cand.id] = {
+      firmScore,
+      firm: firmScore === null ? null : firmScore >= PRISM_FIRM_THRESHOLD,
+      correctionScore,
+      correction:
+        correctionScore === null
+          ? null
+          : correctionScore >= PRISM_CORRECTION_THRESHOLD,
+      answersQuestionScore: ansScore,
+      answersQuestion:
+        ansScore === null ? null : ansScore >= PRISM_ANSWERS_QUESTION_THRESHOLD,
+    };
   }
 
-  const changes: VerifiedUpdateChange[] = [];
-  const needsReview: NeedsReviewItem[] = [...verified.needsReview];
-
-  for (let i = 0; i < verified.changes.length; i++) {
-    const change = verified.changes[i];
-    const firmScore = getNoulScore(response, `firm_${i}`);
-    if (firmScore !== null && firmScore < PRISM_FIRM_THRESHOLD) {
-      needsReview.push({
-        quote: change.quote,
-        reason: 'Phrasing does not appear to be a firm commitment — please confirm.',
-        span: { ...change.span, kind: 'ambiguous' },
-      });
-      continue;
-    }
-
-    const corrScore = getNoulScore(response, `corr_${i}`);
-    const correction =
-      change.correction ||
-      (corrScore !== null && corrScore >= PRISM_CORRECTION_THRESHOLD);
-
-    const targets = new Set(change.targets);
-    for (const q of openQuestions) {
-      const matchScore = getNoulScore(response, `ans_${i}_${q.ref}`);
-      if (matchScore !== null && matchScore >= PRISM_QUESTION_MATCH_THRESHOLD) {
-        targets.add(q.ref);
-      }
-    }
-
-    changes.push({
-      ...change,
-      correction,
-      targets: [...targets],
-    });
-  }
+  const available =
+    missedInfoScore !== null ||
+    currencyExplicitScore !== null ||
+    firmScore !== null ||
+    correctionScore !== null ||
+    Object.values(candidateFlags).some((f) => f.answersQuestionScore !== null);
 
   return {
-    changes,
-    needsReview,
-    newMissing: verified.newMissing,
+    available,
+    missedInfoScore,
+    missedInfoFlagged:
+      missedInfoScore !== null && missedInfoScore >= PRISM_MISSED_INFO_THRESHOLD,
+    currencyExplicitScore,
+    currencyExplicit:
+      currencyExplicitScore === null
+        ? null
+        : currencyExplicitScore >= PRISM_CURRENCY_EXPLICIT_THRESHOLD,
+    firmScore,
+    firm: firmScore === null ? null : firmScore >= PRISM_FIRM_THRESHOLD,
+    correctionScore,
+    correction:
+      correctionScore === null
+        ? null
+        : correctionScore >= PRISM_CORRECTION_THRESHOLD,
+    candidateFlags,
+  };
+}
+
+export interface ReadyCheckPrismInput extends PrismCallCommonOptions {
+  /** PII-masked structured brief summary ONLY — zero raw chat text or spans. */
+  structuredState: Record<string, unknown>;
+}
+
+export interface ReadyCheckPrismResult {
+  available: boolean;
+  readyScore: number | null;
+  /** `true` if `>= 0.80`, `false` if explicitly `< 0.80`, `null` if unavailable (fail-safe). */
+  ready: boolean | null;
+}
+
+/**
+ * Evaluate whether the structured brief is genuinely ready for estimation.
+ * Never receives raw chat text, spans, or unmasked PII.
+ */
+export async function evaluateReadyCheckPrism(
+  input: ReadyCheckPrismInput,
+): Promise<ReadyCheckPrismResult> {
+  const response = await callSarvamPrism({
+    state: {
+      note: 'Review the PII-masked structured project brief state for estimate readiness.',
+      briefState: input.structuredState,
+    },
+    questions: {
+      ready_check: {
+        type: 'noul',
+        instructions:
+          'Is this structured project brief complete and unambiguous enough to give a realistic estimate without major hidden risks (no unconfirmed budget currency, no unresolved contradictions, no missing core scope/platform/timeline blockers)?',
+      },
+    },
+    apiKey: input.apiKey,
+    model: input.model,
+    timeoutMs: input.timeoutMs,
+    signal: input.signal,
+    fetchImpl: input.fetchImpl,
+  });
+
+  if (!response) {
+    return { available: false, readyScore: null, ready: null };
+  }
+
+  const readyScore = getNoulScore(response, 'ready_check');
+  return {
+    available: readyScore !== null,
+    readyScore,
+    ready: readyScore === null ? null : readyScore >= PRISM_READY_CHECK_THRESHOLD,
   };
 }

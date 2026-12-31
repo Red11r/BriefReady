@@ -13,7 +13,7 @@
 | Three R3 improvements | 15 | R2 baseline now → substantial R3 engine upgrades |
 | Usability | 10 | One-click samples, <30s smoke loop, color+icon+label badges, responsive tabs |
 
-- **Shipped / Committed Round 2 Must-Haves:** Dedicated landing + 4 sample chips (`hinglish-whatsapp`, `contradictory-email`, `one-liner`, `rich-brief`); workspace (Source highlights + Missing/TBC tray · Editable Brief + Readiness % + Scope-Clash · Blocker A/B/C Q&A + WA/Email copy); **editable questions, staged A/B/C choices and one shared update input** (see [results plan](#results-workspace-implementation-plan)); project type override; client PII masking (default ON, URL opt-in, reversible toggle); `user_override` vs `quote`/`ai_suggestion`/`needs_review` badges; synchronized highlight + auto-scroll; flat valid `brief.json` drawer; `sessionStorage` + **Clear session**; 15k-char original-brief cap with bounded masked-placeholder expansion; `Demo fallback` cache & retryable errors; **clearly labeled Round 3 preview placeholders** (Knowledge Graph static SVG graphic + optional export/diff/eval preview cards, zero fake interactivity).
+- **Shipped / Committed Round 2 Must-Haves:** Dedicated landing + 4 sample chips (`hinglish-whatsapp`, `contradictory-email`, `one-liner`, `rich-brief`); tri-pane workspace (multi-source highlights + dismissible source warnings · Editable Brief + Readiness % + Scope-Clash + Missing/Unverified strip · Pending conflicts + subtitle-free blocker A/B/C Q&A + collapsed `Answered (N)` dropdown + inline next-step loader / Ready card + WA/Email copy); **click-to-tag unified composer** (`@Q# · X` atomic pills + optional follow-up text); project type override; client PII masking (default ON, URL opt-in, collision-free multi-turn placeholders); `user_override` vs `quote`/`ai_suggestion`/`needs_review` badges; synchronized highlight + auto-scroll; flat valid `brief.json` drawer with **Masked / Original** export toggle; `sessionStorage` + **Clear session**; 15k-char original-brief cap with bounded masked-placeholder expansion; `Demo fallback` cache & retryable errors; **clearly labeled Round 3 preview placeholders** (`Knowledge Graph` static SVG with live counts + disabled `PRD.md`/`SPEC.md`/`GitHub Issues` preview tabs, zero fake interactivity).
 - **Lean (optional):** Desktop active-item SVG Bezier connectors (`<2h`).
 - **Deferred → R3:** Interactive `@xyflow/react@13.1.0` DAG (R2 shows static schematic preview only), multi-turn diff/approval UI + versioned changelog/undo, semantic clash + 25-brief eval, live `PRD.md`/`SPEC.md`/GitHub Issues exports, auth/DB, share URLs.
 
@@ -31,10 +31,10 @@
 | Stage | Budget | Routing / Input | Privacy Note |
 | --- | --- | --- | --- |
 | **PII Masking** | Sync browser | Raw brief (`email` → strict `phone` → opt-in `URL` / name) | Zero network leak |
-| **Phase A** | `22s` cap | `glm5.3-flash` (`10s`, `low`, `temp: 0`) → `sarvam-105b` (`5s`, `none`, `temp: 0`) → `qwen4-35b-a3b` (rem, `temp: 0`). Input: PII-masked brief. No overflow split. | Short-circuits `sarvam-105b` on `401/402/403`. |
+| **Phase A** | `22s` cap | `glm5.3-flash` (`10s`, `low`, `temp: 0`) → `sarvam-105b` (`5s`, `none`, `temp: 0`) → `qwen4-35b-a3b` (rem, `temp: 0`). Input: PII-masked brief. LLM keeps `spans[].quote` verbatim and writes normalized English/digits to `fields[].value` (zero regex wordlists); bare numbers stay `(currency TBC)`. | Short-circuits `sarvam-105b` on `401/402/403`. |
 | **Verify & Clash** | `<50ms` | Pure TS exact + `normToOrig` verifier & 4 Scope-Clash rules | Zero network leak |
-| **Update + Prism** | `18s` + `≤1.5s` | Same extraction chain → `verifyUpdateChanges()` → `sarvam-prism` (`firm ≥ 0.80`, `corr ≥ 0.80`, `ans ≥ 0.75`) | Fail-safe to deterministic checks if unset/errored |
-| **Phase B** | `8s` cap | `glm5.3-flash` (`4s`) → `qwen4-35b-a3b` (rem). Skipped if non-project, zero gaps, or `<3s` left. Input: **verified structured gaps only**. | If all fail → partial success (`phaseBStatus: 'failed'`) + `/api/questions` retry |
+| **Update + Prism** | `18s` + `≤1.5s` | Same extraction chain → `verifyUpdateChanges()` against this message only → `sarvam-prism` decision matrix (max 1 targeted retry only on `missed_info ≥ 0.75` with `≥8s` left, else dismissible source warning) | Fail-safe to deterministic checks if unset/errored |
+| **Phase B** | `8s` cap | `glm5.3-flash` (`4s`) → `qwen4-35b-a3b` (rem). Skipped if non-project, zero active gaps, or `<3s` left. Input: **PII-masked structured brief state** (confirmed core values, checklist, clashes, active gaps, `dismissedGapIds` — zero raw chat, spans/quotes, raw conflict claims, or unmasked PII). | Re-masked client-side before `/api/questions`; `ready_check` runs before Ready card |
 
 - **Budget envelope:** `≤30s` server inside a `34s` client abort (`maxDuration = 60`). Total Phase A failure returns honest error (`retryable: false` only when all real upstream errors are non-retryable auth/credits errors).
 - **Privacy caveats (disclosed on `/privacy` & README):**
@@ -43,7 +43,7 @@
 
 ## Deterministic Core & Changes from R1
 
-- **Verifier (`verifier.ts`):** Exact `indexOf` → normalized `normToOrig` (CRLF, whitespace, lowercase, smart quotes/dashes, zero-width chars) → sorted non-overlapping render runs. Any item referencing an unverified/missing span downgrades to `needs_review` (`Unverified`).
+- **Verifier (`verifier.ts`):** Exact `indexOf` → normalized `normToOrig` (CRLF, whitespace, lowercase, smart quotes/dashes, zero-width chars) → sorted non-overlapping render runs. `spans[].quote` stays **character-for-character verbatim** (`"aadha lakh"`, `"ek-do hafte"`); `fields[].value` stores LLM-normalized English/digits (`"50,000 (currency TBC)"`, `"1–2 weeks"`), with zero brute-force Hinglish regex wordlists. Any item referencing an unverified/missing span downgrades to `needs_review` (`Unverified`). Bare numbers/slang units without explicit currency stay `(currency TBC)` and require a 1-click confirmation question (`INR` / `USD` / `Other`).
 - **PII (`pii.ts`):** Offset-safe reversible `piiEntries`, URL exclusion zone when `maskUrls: false`, ID/budget guards, collision-free placeholders.
 - **Readiness / Graph / Clash:** Pure selectors (`tbc`/`ai_suggestion`/`needs_review` excluded from confirmed counts; `graph.ts` prunes dangling IDs and downgrades span-less `quote` items; 4 Scope-Clash rules keep raw claims verbatim).
 - **R1 → R2 deltas:** Zod v4 + cached `z.toJSONSchema()` (no LangChain); highlight+scroll mandatory (SVG Bezier Lean); flat `brief.json` + static Knowledge Graph preview graphic now vs interactive React Flow in R3; editable questions + shared brief updates in R2; explicit `Unverified` downgrade badge; reversible PII + opt-in URLs + `sessionStorage` only; 3-provider `$0` fallback + `Demo fallback`.
@@ -79,7 +79,7 @@ A user can select several answers, paste a client message, or do both and press 
 
 ### 2. Ship selected answers first
 
-- Stage changeable A/B/C choices with a clear action per group. Show the pending count. Until submission, scores, fields, export and client copy stay unchanged. Keep question editing, creation, dismissal and inline field editing. Invalidate stale selections if options change.
+- Stage changeable A/B/C choices via **click-to-tag** inside the sticky composer: clicking an option adds/removes an atomic removable pill (`@Q1 · B ×`) automatically. Until submission, scores, fields, export and client copy stay unchanged. Drop `whyItMatters` and `option.impact` from both `PhaseBQuestionsSchema` and UI in favor of **one short deterministic gap tag chip** (`Budget`, `Currency`, `Scope-Clash`, `Timeline`, etc.) and self-explanatory `option.text`. Keep question editing, creation, dismissal and inline field editing. Invalidate stale selections if options change.
 - Give generated options validated targets and explicit effects, such as setting a budget range or excluding a deliverable. Apply only commitments visible in the chosen option. Never turn impact prose into requirements. For legacy or edited options, map an unambiguous single target locally. Otherwise record the decision in the brief and leave uncertain effects open.
 - Commit selections together locally as `user_override`. Remove the separate Apply step. Recheck affected clashes against current requirements, excluding superseded claims. Use the same rules for inline edits. A user can revise a decision later. Reopen dependent gaps only when their supporting answer no longer holds.
 
@@ -93,8 +93,8 @@ A user can select several answers, paste a client message, or do both and press 
 
 ### 4. Refresh questions and recover safely
 
-- Keep useful open questions stable. Collapse answered ones with answer and evidence. Show review items first. Fill uncovered gaps only, up to four active generated questions plus user questions. Preserve edits and dismissals across regenerated IDs. Skip generation when no uncovered gap remains.
-- After merging locally, use `/api/questions` with re-masked, verified gap metadata only. Exclude raw messages, answers, field values, spans and raw conflict claims. Share the existing 21s server work budget and 24s client deadline across the update. Skip generation if time is short. Failed generation keeps the updated brief and offers a questions-only retry.
+- Keep useful open questions stable. Collapse answered ones into a separate **Answered (`N`)** dropdown below Open questions (showing prompt, answer, origin badge, jump-to-source link, and **Change**). Show pending conflicts and review items first. Fill uncovered gaps only, up to four active generated questions plus user questions. Preserve edits and dismissals across regenerated IDs. Skip generation when no uncovered gap remains, then run Prism `ready_check` before showing the **Brief Ready** card.
+- After merging locally, use `/api/questions` with **PII-masked structured brief state** (confirmed core values, checklist, clashes, active gaps, `dismissedGapIds` — re-masked client-side with `piiEntries`). Still forbid raw chat messages, `spans`/verbatim quotes, raw conflict claims, and unmasked PII. Share the `30s` server work budget inside the `34s` client abort. Failed generation keeps the updated brief and offers inline **Retry questions**.
 - In `WorkspaceProvider`, guard each commit by project, revision and request ID. Prevent double submission and stale writes after edits, cancellation, deletion or Clear session. Switching projects preserves drafts and active requests. On extraction failure keep both inputs and the old results intact. Offer retry or explicit submission of selections alone, preserving the text.
 - Announce a short summary such as “3 answers saved, 1 new requirement, 1 item needs review.” Offer **Undo last update** via one in-memory snapshot until the next committed edit. Undo restores the previous brief and submitted draft and cancels stale refreshes. Full version history stays in Round 3.
 
@@ -159,18 +159,27 @@ Keep interactive/LLM-heavy R3 upgrades out of R2 code, but show **clearly badged
   - **Aarush Pandey:** *Built the zero-setup 3-pane workspace. / Implemented offset-safe highlights, editable brief with overrides, Readiness Meter, traceability, and Copy for Client.*
   - **Sarthak Pal:** *Owned visual hierarchy, accessibility, and Round 2 deliverables. / Created color+icon+label badges, loading/fallback states, responsive layouts, and updated PDF visuals.*
 
-## Sarvam Token Factory integration (`sarvam-105b` + `glm5.3-flash` + `sarvam-prism`)
+## Sarvam Token Factory (`glm5.3-flash` + `sarvam-105b` + `sarvam-prism`)
 
-Implemented as BriefReady's primary provider layer (Groq, Gemini, `@google/genai`, and `OVERFLOW_CHARS` removed) with Adaption Labs as fallback. No Mayura/Bulbul/Saaras APIs used (translation would break verbatim quote verification).
+Implemented as BriefReady's primary provider layer (Groq, Gemini, `@google/genai`, and `OVERFLOW_CHARS` removed) with Adaption Labs (`qwen4-35b-a3b`) as fallback. No Mayura/Bulbul/Saaras APIs used (translation would break verbatim quote verification).
 
 - **Verified live contract (`api.sarvam.ai/v2`):**
   - Auth: `Authorization: Bearer <key>` (works on both `/v2/chat/completions` and `/v2/systemone`).
-  - `sarvam-105b`: `reasoning_effort: 'none'`, strict `json_schema` (`~4.3s` full schema, `0` reasoning tokens).
-  - `glm5.3-flash`: model ID has no hyphen; requires `reasoning_effort: 'low'` (no `'none'`), higher `max_tokens` (`6000`/`3000`); `~5.0s` full schema (re-tune `PHASE_A_SARVAM_FALLBACK_MS` after testing longer briefs).
-  - `sarvam-prism` (`/v2/systemone`): top-level key is **`answers`** (not `results`); binary type is **`noul`** (`{ type: 'noul', noul: 0..1 }`); `choice` uses **`criteria`** (not `options`). Verified `~183ms` latency, `0` output tokens.
-- **Verification order:** Client PII masking → `sarvam-105b` / `glm5.3-flash` / Adaption extraction → deterministic `verifier.ts` → `sarvam-prism` (`firm ≥ 0.80`, `corr ≥ 0.80`, `ans ≥ 0.75`, fail-safe to deterministic checks; never upgrades unverified quotes) → `pendingConflicts` protects `user_override`.
+  - `glm5.3-flash` (primary): model ID has no hyphen; requires `reasoning_effort: 'low'` (no `'none'`), `temperature: 0`, higher `max_tokens` (`6000`/`3000`); `~3.7–5.1s` full schema.
+  - `sarvam-105b` (fallback): `reasoning_effort: 'none'`, `temperature: 0`, strict `json_schema` (`~4.3s` full schema, `0` reasoning tokens).
+  - `sarvam-prism` (`/v2/systemone`): top-level key is **`answers`** (not `results`); binary type is **`noul`** (`{ type: 'noul', noul: 0..1 }`); `choice` uses **`criteria`** (not `options`). Verified `~183ms` latency, `0` output tokens, `≤1.5s` timeout, fail-safe to deterministic checks.
+- **Prism decision matrix** *(may only gate, downgrade, flag `needs_review`, or trigger max 1 retry — never upgrades unverified quotes or invents facts)*:
+
+| Signal | Threshold | On Negative / Flag |
+| --- | --- | --- |
+| `firm` | `noul ≥ 0.80` | **No retry** → keep open / `needs_review` + brief note |
+| `correction` | `noul ≥ 0.80` | **No retry** → create `PendingConflict` (`Keep current` / `Use new`) |
+| `answers_question` | `noul ≥ 0.75` | **No retry** → leave Q open (keep separate verified facts) |
+| `currency_explicit` | `noul ≥ 0.80` | **No retry** → keep `(currency TBC)` + currency confirmation Q |
+| `missed_info` | flag if `noul ≥ 0.75` | **Max 1 targeted retry** *(if `≥8s` left)* merging only new verified items; else attach dismissible `needs_review` warning to that `SourceEntry` card |
+| `ready_check` | `noul ≥ 0.80` | **No auto-loop** → hold off **Brief Ready** card and surface 1 review note / Phase B check |
 
 ## Decisions Status
 
-- **Resolved:** Simplified to 2 OpenAI-compatible providers (**Sarvam Token Factory** primary + **Adaption Labs** fallback) + `sarvam-prism` System-1 verifier; removed Groq, Gemini, `@google/genai`, and the `8,000`-char overflow split; 4 frozen sample fixtures in `src/lib/samples/`; shared results updates replace individual reply boxes; keep `brief.json` `schemaVersion: '1.0'` with additive defaulted fields; R3 placeholders limited to `BriefExportDrawer` (static Knowledge Graph SVG preview graphic with live node/edge counts + disabled `PRD.md` / `SPEC.md` / `GitHub Issues` preview tabs; interactive `@xyflow/react@13.1.0` DAG stays R3).
-- **Open:** Tune `PHASE_A_SARVAM_FALLBACK_MS` (`glm5.3-flash`) against 10k–15k char live briefs; verify Sarvam opt-out/retention settings & post-Dec 31, 2026 console pricing; check live update extraction before final visual polish and Round 2 PDF screenshots.
+- **Resolved:** Simplified to 2 OpenAI-compatible providers (**Sarvam Token Factory** primary: `glm5.3-flash` → `sarvam-105b`; **Adaption Labs** fallback: `qwen4-35b-a3b`) + `sarvam-prism` System-1 verifier; `30s` server / `34s` client budget; removed Groq, Gemini, `@google/genai`, and `8,000`-char overflow split; LLM-based Hinglish normalization (`spans[].quote` verbatim vs `fields[].value` clean English/digits, mandatory `(currency TBC)`); dropped `whyItMatters` & `option.impact` for deterministic gap chip + self-explanatory options; state-aware PII-masked Phase B boundary; click-to-tag composer + collapsed `Answered (N)` dropdown; `brief.json` `schemaVersion: '1.0'` with additive fields + **Masked / Original** toggle; R3 placeholders limited to `BriefExportDrawer` (static Knowledge Graph SVG with live counts + disabled `PRD.md` / `SPEC.md` / `GitHub Issues` preview tabs).
+- **Open:** Verify Sarvam opt-out/retention settings & post-Dec 31, 2026 console pricing; live multi-turn update extraction QA (`"aadha lakh"` → `50,000 (currency TBC)` → confirm INR, partial answers, corrections, outages) before Round 2 PDF screenshots.

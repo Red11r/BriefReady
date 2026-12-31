@@ -1,10 +1,9 @@
 export {
   createInitialWorkspaceState,
   workspaceReducer,
-  type OverrideTarget,
   type WorkspaceAction,
-  type WorkspacePaneId,
   type WorkspaceState,
+  type WorkspaceUndoSnapshot,
 } from './workspace-reducer';
 
 export {

@@ -1,6 +1,6 @@
 import { NextResponse } from 'next/server';
 import { QuestionsRequestSchema } from '@/lib/contracts';
-import { runQuestionsPipeline } from '@/lib/server/pipeline';
+import { PipelineError, runQuestionsPipeline } from '@/lib/server/pipeline';
 import { questionsRateLimiter } from '@/lib/server/rate-limit';
 import {
   jsonErrorResponse,
@@ -9,16 +9,16 @@ import {
 
 export const maxDuration = 60;
 
-export async function POST(request: Request): Promise<NextResponse> {
+export async function POST(request: Request): Promise<Response> {
   const parsed = await parseBoundedJsonRequest({
     request,
     schema: QuestionsRequestSchema,
     phase: 'phase_b',
     rateLimiter: questionsRateLimiter,
     rateLimitMessage:
-      'Too many question-generation requests. Please wait a moment and try again.',
+      'Too many question refresh requests. Please wait a moment and try again.',
     invalidRequestMessage:
-      'Invalid questions request. Send only verified structured gaps without rawText or spans.',
+      'Invalid questions request. Raw chat text, spans, verbatim quotes, and rawClaims are not allowed on this endpoint.',
   });
   if (!parsed.ok) {
     return parsed.response;
@@ -29,7 +29,13 @@ export async function POST(request: Request): Promise<NextResponse> {
       signal: request.signal,
     });
     return NextResponse.json(result, { status: 200 });
-  } catch {
+  } catch (err) {
+    if (err instanceof PipelineError) {
+      return jsonErrorResponse(err.status, err.body);
+    }
+    console.warn('[BriefReady /api/questions] unexpected error', {
+      name: err instanceof Error ? err.name : typeof err,
+    });
     return jsonErrorResponse(500, {
       error: 'Unexpected error while generating follow-up questions. Please retry.',
       code: 'provider_unavailable',

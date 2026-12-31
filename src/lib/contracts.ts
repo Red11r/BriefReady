@@ -2,10 +2,10 @@
  * BriefReady frozen contracts (Zod v4) — pure TypeScript, zero React imports.
  *
  * Uses native `z.toJSONSchema()` (no `zod-to-json-schema`).
- * Cross-provider strict schemas (`PhaseAExtractionSchema`, `PhaseBQuestionsSchema`)
- * keep every field required (`.nullable()`, never `.optional()`), avoid
- * `z.date()` / `z.map()` / `z.set()`, and set `additionalProperties: false`
- * on every object node via `toStrictJsonSchema()`.
+ * Cross-provider strict schemas (`PhaseAExtractionSchema`, `PhaseBQuestionsSchema`,
+ * `UpdateExtractionSchema`) keep every field required (`.nullable()`, never
+ * `.optional()`), avoid `z.date()` / `z.map()` / `z.set()`, and set
+ * `additionalProperties: false` on every object node via `toStrictJsonSchema()`.
  */
 import { z } from 'zod';
 import {
@@ -30,11 +30,23 @@ export const LlmOriginSchema = z.enum(['quote', 'ai_suggestion', 'needs_review']
 export const ProjectTypeSchema = z.enum(PROJECT_TYPES);
 export type ProjectType = z.infer<typeof ProjectTypeSchema>;
 
-export const ResponseSourceSchema = z.enum(['live', 'sample-cache', 'fallback']);
+export const ResponseSourceSchema = z.enum(['live', 'fallback']);
 export type ResponseSource = z.infer<typeof ResponseSourceSchema>;
 
 export const PhaseBStatusSchema = z.enum(['ok', 'skipped', 'failed']);
 export type PhaseBStatus = z.infer<typeof PhaseBStatusSchema>;
+
+export const QuestionsLoopStatusSchema = z.enum(['open', 'ready']);
+export type QuestionsLoopStatus = z.infer<typeof QuestionsLoopStatusSchema>;
+
+export const WorkspaceLoopStatusSchema = z.enum([
+  'idle',
+  'generating_questions',
+  'open',
+  'ready',
+  'error',
+]);
+export type WorkspaceLoopStatus = z.infer<typeof WorkspaceLoopStatusSchema>;
 
 export const SeveritySchema = z.enum(['info', 'warning', 'blocker']);
 export type Severity = z.infer<typeof SeveritySchema>;
@@ -63,6 +75,15 @@ export type ChecklistStatus = z.infer<typeof ChecklistStatusSchema>;
 export const QuestionOptionLabelSchema = z.enum(['A', 'B', 'C']);
 export type QuestionOptionLabel = z.infer<typeof QuestionOptionLabelSchema>;
 
+export const QuestionKindSchema = z.enum([
+  'missing',
+  'ambiguous',
+  'clash',
+  'currency',
+  'followup',
+]);
+export type QuestionKind = z.infer<typeof QuestionKindSchema>;
+
 export const ConflictTypeSchema = z.enum([
   'budget_vs_scope',
   'timeline_vs_scope',
@@ -70,6 +91,82 @@ export const ConflictTypeSchema = z.enum([
   'other',
 ]);
 export type ConflictType = z.infer<typeof ConflictTypeSchema>;
+
+export const SourceWarningKindSchema = z.enum(['missed_info', 'unverified']);
+export type SourceWarningKind = z.infer<typeof SourceWarningKindSchema>;
+
+// ---------------------------------------------------------------------------
+// Source Entry, PII Metadata & Turn Schemas
+// ---------------------------------------------------------------------------
+
+export const PiiKindSchema = z.enum(['email', 'phone', 'url', 'name']);
+
+export const PiiEntrySchema = z
+  .object({
+    id: z.string().min(1),
+    kind: PiiKindSchema,
+    placeholder: z.string().min(1),
+    original: z.string(),
+    origStart: z.number().int().nonnegative(),
+    origEnd: z.number().int().nonnegative(),
+    maskedStart: z.number().int().nonnegative(),
+    maskedEnd: z.number().int().nonnegative(),
+  })
+  .refine((e) => e.origEnd >= e.origStart && e.maskedEnd >= e.maskedStart, {
+    message: 'PII entry end offset must be >= start offset.',
+  });
+
+export const SourceWarningSchema = z.object({
+  kind: SourceWarningKindSchema,
+  message: z.string().min(1),
+  dismissed: z.boolean(),
+});
+export type SourceWarning = z.infer<typeof SourceWarningSchema>;
+
+export const SourceEntrySchema = z.object({
+  id: z.string().min(1),
+  label: z.string().min(1),
+  text: z.string().max(MAX_BRIEF_CHARS),
+  submittedAt: z.string().min(1),
+  piiEntries: z.array(PiiEntrySchema),
+  warning: SourceWarningSchema.nullable().optional(),
+});
+export type SourceEntry = z.infer<typeof SourceEntrySchema>;
+
+export const TurnRecordSchema = z.object({
+  id: z.string().min(1),
+  sourceId: z.string().min(1).nullable(),
+  submittedAt: z.string().min(1),
+  summary: z.string().min(1),
+  appliedOptionCount: z.number().int().nonnegative(),
+  addedFactsCount: z.number().int().nonnegative(),
+  pendingConflictCount: z.number().int().nonnegative(),
+  answeredQuestionIds: z.array(z.string().min(1)),
+});
+export type TurnRecord = z.infer<typeof TurnRecordSchema>;
+
+export const CopiedQuestionSnapshotItemSchema = z.object({
+  questionId: z.string().min(1),
+  index: z.number().int().positive(),
+  options: z.array(
+    z.object({
+      optionId: z.string().min(1),
+      label: QuestionOptionLabelSchema,
+      text: z.string().min(1),
+    }),
+  ),
+});
+export type CopiedQuestionSnapshotItem = z.infer<
+  typeof CopiedQuestionSnapshotItemSchema
+>;
+
+export const CopiedQuestionsSnapshotSchema = z.object({
+  copiedAt: z.string().min(1),
+  items: z.array(CopiedQuestionSnapshotItemSchema),
+});
+export type CopiedQuestionsSnapshot = z.infer<
+  typeof CopiedQuestionsSnapshotSchema
+>;
 
 // ---------------------------------------------------------------------------
 // Brief Analysis Domain Schemas
@@ -113,6 +210,7 @@ export const BriefFieldSchema = z.object({
   value: z.string().nullable(),
   origin: OriginSchema,
   spanIds: z.array(z.string().min(1)),
+  currencyConfirmed: z.boolean().optional(),
 });
 export type BriefField = z.infer<typeof BriefFieldSchema>;
 
@@ -127,9 +225,21 @@ export const ChecklistItemSchema = z.object({
 });
 export type ChecklistItem = z.infer<typeof ChecklistItemSchema>;
 
+export const OptionEffectActionSchema = z.enum([
+  'set',
+  'set_field',
+  'set_currency',
+  'include',
+  'include_checklist',
+  'exclude',
+  'exclude_checklist',
+  'answer',
+]);
+export type OptionEffectAction = z.infer<typeof OptionEffectActionSchema>;
+
 export const OptionEffectSchema = z.object({
-  target: z.string(),
-  action: z.enum(['set', 'include', 'exclude', 'answer']),
+  target: z.string().min(1),
+  action: OptionEffectActionSchema,
   value: z.string(),
 });
 export type OptionEffect = z.infer<typeof OptionEffectSchema>;
@@ -139,7 +249,8 @@ export const QuestionOptionSchema = z.object({
   id: z.string().min(1),
   label: QuestionOptionLabelSchema,
   text: z.string().min(1),
-  impact: z.string().min(1),
+  // Optional for backward compatibility with legacy sessions & fixtures.
+  impact: z.string().min(1).optional(),
 });
 export type QuestionOption = z.infer<typeof QuestionOptionSchema>;
 
@@ -158,7 +269,11 @@ export const ClarifyingQuestionSchema = z.object({
   id: z.string().min(1),
   rank: z.number().int().positive(),
   prompt: z.string().min(1),
-  whyItMatters: z.string().min(1),
+  // Optional for backward compatibility with legacy sessions & fixtures.
+  whyItMatters: z.string().min(1).optional(),
+  kind: QuestionKindSchema.optional(),
+  tag: z.string().min(1).max(32).optional(),
+  prismNote: z.string().min(1).optional(),
   linkedGapIds: z.array(z.string().min(1)),
   options: z.array(QuestionOptionSchema),
   selectedOptionId: z.string().min(1).nullable(),
@@ -189,6 +304,7 @@ export const PendingConflictSchema = z.object({
   questionIds: z.array(z.string().min(1)),
   gapIds: z.array(z.string().min(1)),
   incomingOrigin: z.enum(['quote', 'user_override']),
+  reason: z.string().min(1).optional(),
 });
 export type PendingConflict = z.infer<typeof PendingConflictSchema>;
 
@@ -258,6 +374,7 @@ export const PhaseAFieldSchema = z.object({
   value: z.string().nullable(),
   origin: LlmOriginSchema,
   spanIds: z.array(z.string()),
+  currencyConfirmed: z.boolean().nullable(),
 });
 
 export const PhaseAChecklistItemSchema = z.object({
@@ -295,11 +412,49 @@ export const PhaseAExtractionSchema = z.object({
 });
 export type PhaseAExtraction = z.infer<typeof PhaseAExtractionSchema>;
 
+export const UpdateExclusionExtractionSchema = z.object({
+  targetLabel: z.string(),
+  matchedChecklistId: z.string().nullable(),
+  reason: z.string(),
+  spanId: z.string().nullable(),
+});
+
+export const UpdateAnswerCandidateExtractionSchema = z.object({
+  questionId: z.string(),
+  optionId: z.string().nullable(),
+  value: z.string(),
+  confidence: z.enum(['high', 'low']),
+  spanId: z.string().nullable(),
+});
+
+export const UpdateExtractionSchema = z.object({
+  spans: z.array(PhaseASpanSchema),
+  fields: z.array(PhaseAFieldSchema),
+  checklist: z.array(PhaseAChecklistItemSchema),
+  exclusions: z.array(UpdateExclusionExtractionSchema),
+  answerCandidates: z.array(UpdateAnswerCandidateExtractionSchema),
+  ambiguousItems: z.array(PhaseAAmbiguousItemSchema),
+  conflicts: z.array(PhaseAConflictItemSchema),
+});
+export type UpdateExtraction = z.infer<typeof UpdateExtractionSchema>;
+
+export const PhaseBOptionEffectSchema = z.object({
+  target: z.string(),
+  action: z.enum([
+    'set_field',
+    'set_currency',
+    'include_checklist',
+    'exclude_checklist',
+  ]),
+  value: z.string(),
+});
+export type PhaseBOptionEffect = z.infer<typeof PhaseBOptionEffectSchema>;
+
 export const PhaseBQuestionOptionSchema = z.object({
   id: z.string(),
   label: QuestionOptionLabelSchema,
   text: z.string(),
-  impact: z.string(),
+  effects: z.array(PhaseBOptionEffectSchema).nullable(),
 });
 export type PhaseBQuestionOption = z.infer<typeof PhaseBQuestionOptionSchema>;
 
@@ -307,7 +462,8 @@ export const PhaseBQuestionSchema = z.object({
   id: z.string(),
   rank: z.number().int(),
   prompt: z.string(),
-  whyItMatters: z.string(),
+  kind: QuestionKindSchema,
+  tag: z.string(),
   linkedGapIds: z.array(z.string()),
   options: z.array(PhaseBQuestionOptionSchema),
 });
@@ -322,6 +478,68 @@ export type PhaseBQuestions = z.infer<typeof PhaseBQuestionsSchema>;
 // API Request / Response / Export / Sample Fixture Schemas
 // ---------------------------------------------------------------------------
 
+function validateMaskedTextPayload(
+  request: {
+    rawText: string;
+    piiCount: number;
+    originalTextLength?: number;
+  },
+  ctx: z.RefinementCtx,
+): void {
+  const sourceLength = request.originalTextLength ?? request.rawText.length;
+  if (request.rawText.trim().length === 0) {
+    ctx.addIssue({
+      code: 'custom',
+      path: ['rawText'],
+      message: 'Brief text must not be empty.',
+    });
+  }
+  if (
+    request.originalTextLength === undefined &&
+    request.rawText.length > MAX_BRIEF_CHARS
+  ) {
+    ctx.addIssue({
+      code: 'custom',
+      path: ['originalTextLength'],
+      message: 'Original brief length is required for expanded masked text.',
+    });
+  }
+  if (request.piiCount > Math.floor(sourceLength / 5)) {
+    ctx.addIssue({
+      code: 'custom',
+      path: ['piiCount'],
+      message: 'PII count is inconsistent with the original brief length.',
+    });
+  }
+  if (
+    request.rawText.length >
+    sourceLength + request.piiCount * MAX_PII_PLACEHOLDER_EXPANSION
+  ) {
+    ctx.addIssue({
+      code: 'custom',
+      path: ['rawText'],
+      message: 'Masked text exceeds the allowed placeholder expansion.',
+    });
+  }
+  if (
+    request.rawText.length > MAX_BRIEF_CHARS ||
+    (request.originalTextLength !== undefined &&
+      request.rawText.length > request.originalTextLength)
+  ) {
+    const placeholderCount = countPiiPlaceholders(request.rawText);
+    if (
+      request.originalTextLength === undefined ||
+      placeholderCount < request.piiCount
+    ) {
+      ctx.addIssue({
+        code: 'custom',
+        path: ['rawText'],
+        message: 'Expanded text must contain the reported PII placeholders.',
+      });
+    }
+  }
+}
+
 export const AnalyzeRequestSchema = z
   .object({
     rawText: z.string().max(MAX_MASKED_BRIEF_CHARS),
@@ -334,60 +552,7 @@ export const AnalyzeRequestSchema = z
       .max(MAX_BRIEF_CHARS)
       .optional(),
   })
-  .superRefine((request, ctx) => {
-    const sourceLength = request.originalTextLength ?? request.rawText.length;
-    if (request.rawText.trim().length === 0) {
-      ctx.addIssue({
-        code: 'custom',
-        path: ['rawText'],
-        message: 'Brief text must not be empty.',
-      });
-    }
-    if (
-      request.originalTextLength === undefined &&
-      request.rawText.length > MAX_BRIEF_CHARS
-    ) {
-      ctx.addIssue({
-        code: 'custom',
-        path: ['originalTextLength'],
-        message: 'Original brief length is required for expanded masked text.',
-      });
-    }
-    if (request.piiCount > Math.floor(sourceLength / 5)) {
-      ctx.addIssue({
-        code: 'custom',
-        path: ['piiCount'],
-        message: 'PII count is inconsistent with the original brief length.',
-      });
-    }
-    if (
-      request.rawText.length >
-      sourceLength + request.piiCount * MAX_PII_PLACEHOLDER_EXPANSION
-    ) {
-      ctx.addIssue({
-        code: 'custom',
-        path: ['rawText'],
-        message: 'Masked text exceeds the allowed placeholder expansion.',
-      });
-    }
-    if (
-      request.rawText.length > MAX_BRIEF_CHARS ||
-      (request.originalTextLength !== undefined &&
-        request.rawText.length > request.originalTextLength)
-    ) {
-      const placeholderCount = countPiiPlaceholders(request.rawText);
-      if (
-        request.originalTextLength === undefined ||
-        placeholderCount < request.piiCount
-      ) {
-        ctx.addIssue({
-          code: 'custom',
-          path: ['rawText'],
-          message: 'Expanded text must contain the reported PII placeholders.',
-        });
-      }
-    }
-  })
+  .superRefine(validateMaskedTextPayload)
   .transform((request) => ({
     ...request,
     rawText: request.rawText.trim(),
@@ -405,13 +570,214 @@ export const VerificationMetaSchema = z.object({
 });
 export type VerificationMeta = z.infer<typeof VerificationMetaSchema>;
 
+export const PrismFlagsSchema = z.object({
+  available: z.boolean(),
+  missedInfo: z.boolean(),
+  missedInfoScore: z.number().min(0).max(1).nullable(),
+  currencyExplicit: z.boolean().nullable(),
+  retriedForMissedInfo: z.boolean(),
+  tentativeSpanIds: z.array(z.string().min(1)),
+  correctionSpanIds: z.array(z.string().min(1)),
+});
+export type PrismFlags = z.infer<typeof PrismFlagsSchema>;
+
 export const AnalyzeResponseSchema = z.object({
   analysis: BriefAnalysisSchema,
   verificationMeta: VerificationMetaSchema,
   source: ResponseSourceSchema,
   phaseBStatus: PhaseBStatusSchema,
+  sourceWarning: SourceWarningSchema.nullable().optional(),
+  prismFlags: PrismFlagsSchema.optional(),
 });
 export type AnalyzeResponse = z.infer<typeof AnalyzeResponseSchema>;
+
+// Bounded item schemas for Update & Phase B requests.
+const BoundedIdSchema = z.string().min(1).max(200);
+const BoundedTextSchema = z.string().min(1).max(2_000);
+
+export const UpdateOpenQuestionContextSchema = z
+  .object({
+    id: BoundedIdSchema,
+    rank: z.number().int().positive(),
+    prompt: BoundedTextSchema,
+    linkedGapIds: z.array(BoundedIdSchema).max(16),
+    options: z
+      .array(
+        z
+          .object({
+            id: BoundedIdSchema,
+            label: QuestionOptionLabelSchema,
+            text: BoundedTextSchema,
+          })
+          .strict(),
+      )
+      .max(6),
+  })
+  .strict();
+
+export const UpdateExistingFieldContextSchema = z
+  .object({
+    key: FieldKeySchema,
+    label: z.string().min(1).max(80),
+    value: z.string().max(1_000).nullable(),
+    origin: OriginSchema,
+    currencyConfirmed: z.boolean().optional(),
+  })
+  .strict();
+
+export const UpdateExistingChecklistContextSchema = z
+  .object({
+    id: BoundedIdSchema,
+    label: z.string().min(1).max(200),
+    status: ChecklistStatusSchema,
+    excluded: z.boolean().optional(),
+  })
+  .strict();
+
+export const UpdateRequestSchema = z
+  .object({
+    sourceId: BoundedIdSchema,
+    rawText: z.string().max(MAX_MASKED_BRIEF_CHARS),
+    piiCount: z.number().int().nonnegative().max(MAX_PII_COUNT),
+    originalTextLength: z
+      .number()
+      .int()
+      .positive()
+      .max(MAX_BRIEF_CHARS)
+      .optional(),
+    openQuestions: z.array(UpdateOpenQuestionContextSchema).max(12).default([]),
+    existingFields: z
+      .array(UpdateExistingFieldContextSchema)
+      .max(16)
+      .default([]),
+    existingChecklist: z
+      .array(UpdateExistingChecklistContextSchema)
+      .max(60)
+      .default([]),
+    activeGapIds: z.array(BoundedIdSchema).max(80).default([]),
+  })
+  .strict()
+  .superRefine(validateMaskedTextPayload)
+  .transform((request) => ({
+    ...request,
+    rawText: request.rawText.trim(),
+  }));
+export type UpdateRequest = z.infer<typeof UpdateRequestSchema>;
+
+export const UpdateAnswerVerdictSchema = z.object({
+  questionId: z.string().min(1),
+  optionId: z.string().min(1).nullable(),
+  value: z.string().min(1),
+  spanId: z.string().min(1).nullable(),
+  verdict: z.enum(['accepted', 'needs_confirmation', 'rejected']),
+  isCorrection: z.boolean(),
+  note: z.string().nullable(),
+});
+export type UpdateAnswerVerdict = z.infer<typeof UpdateAnswerVerdictSchema>;
+
+export const UpdateExclusionDeltaSchema = z.object({
+  targetLabel: z.string().min(1),
+  matchedChecklistId: z.string().min(1).nullable(),
+  reason: z.string().min(1),
+  spanId: z.string().min(1).nullable(),
+  origin: OriginSchema,
+});
+export type UpdateExclusionDelta = z.infer<typeof UpdateExclusionDeltaSchema>;
+
+export const UpdateResponseSchema = z.object({
+  sourceId: z.string().min(1),
+  spans: z.array(SpanSchema),
+  fields: z.array(BriefFieldSchema),
+  checklist: z.array(ChecklistItemSchema),
+  exclusions: z.array(UpdateExclusionDeltaSchema),
+  ambiguousItems: z.array(AmbiguousItemSchema),
+  conflicts: z.array(ConflictItemSchema),
+  answerVerdicts: z.array(UpdateAnswerVerdictSchema),
+  prismFlags: PrismFlagsSchema,
+  sourceWarning: SourceWarningSchema.nullable(),
+  verificationMeta: VerificationMetaSchema,
+  source: ResponseSourceSchema,
+});
+export type UpdateResponse = z.infer<typeof UpdateResponseSchema>;
+
+export const QuestionsFieldSummarySchema = z
+  .object({
+    key: FieldKeySchema,
+    label: z.string().min(1).max(80),
+    value: z.string().max(1_000).nullable(),
+    origin: OriginSchema,
+    currencyConfirmed: z.boolean().optional(),
+  })
+  .strict();
+
+export const QuestionsChecklistSummarySchema = z
+  .object({
+    id: BoundedIdSchema,
+    label: z.string().min(1).max(200),
+    category: z.string().min(1).max(80),
+    status: ChecklistStatusSchema,
+    origin: OriginSchema,
+    excluded: z.boolean().optional(),
+  })
+  .strict();
+
+export const QuestionsMissingSummarySchema = z
+  .object({
+    id: BoundedIdSchema,
+    field: z.string().min(1).max(80),
+    label: z.string().min(1).max(200),
+    reason: BoundedTextSchema,
+    severity: SeveritySchema,
+  })
+  .strict();
+
+export const QuestionsAmbiguousSummarySchema = z
+  .object({
+    id: BoundedIdSchema,
+    term: z.string().min(1).max(200),
+    reason: BoundedTextSchema,
+  })
+  .strict();
+
+export const QuestionsConflictSummarySchema = z
+  .object({
+    id: BoundedIdSchema,
+    type: ConflictTypeSchema,
+    title: z.string().min(1).max(200),
+    summary: BoundedTextSchema,
+    severity: SeveritySchema,
+  })
+  .strict();
+
+/**
+ * State-aware Phase B request: accepts ONLY PII-masked structured brief state.
+ * Strictly `.strict()` so raw chat text, `spans`, verbatim quotes, and
+ * `rawClaims` are rejected.
+ */
+export const QuestionsRequestSchema = z
+  .object({
+    projectType: ProjectTypeSchema.nullable(),
+    fields: z.array(QuestionsFieldSummarySchema).max(16),
+    checklist: z.array(QuestionsChecklistSummarySchema).max(60),
+    missingItems: z.array(QuestionsMissingSummarySchema).max(40),
+    ambiguousItems: z.array(QuestionsAmbiguousSummarySchema).max(40),
+    conflicts: z.array(QuestionsConflictSummarySchema).max(20),
+    dismissedGapIds: z.array(BoundedIdSchema).max(100),
+    askedGapIds: z.array(BoundedIdSchema).max(100),
+    settledGapIds: z.array(BoundedIdSchema).max(100).optional(),
+    pendingConflictCount: z.number().int().nonnegative().max(50).optional(),
+    maxQuestions: z.number().int().min(1).max(4).optional(),
+  })
+  .strict();
+export type QuestionsRequest = z.infer<typeof QuestionsRequestSchema>;
+
+export const QuestionsResponseSchema = z.object({
+  questions: z.array(ClarifyingQuestionSchema),
+  phaseBStatus: PhaseBStatusSchema,
+  loopStatus: QuestionsLoopStatusSchema,
+  readyNote: z.string().min(1).nullable().optional(),
+});
+export type QuestionsResponse = z.infer<typeof QuestionsResponseSchema>;
 
 export const ApiErrorCodeSchema = z.enum([
   'invalid_request',
@@ -425,85 +791,31 @@ export const ApiErrorSchema = z.object({
   error: z.string().min(1),
   code: ApiErrorCodeSchema,
   retryable: z.boolean(),
-  phase: z.enum(['phase_a', 'phase_b']).nullable(),
+  phase: z.enum(['phase_a', 'phase_b', 'update']).nullable(),
 });
 export type ApiError = z.infer<typeof ApiErrorSchema>;
 
-// Bounded item schemas for Phase B retry to prevent oversized request payloads.
-const BoundedIdSchema = z.string().min(1).max(200);
-const BoundedTextSchema = z.string().min(1).max(2_000);
-
-const QuestionsRequestFieldSchema = z
-  .object({
-    id: BoundedIdSchema,
-    key: FieldKeySchema,
-    label: BoundedTextSchema,
-    hasValue: z.boolean().optional(),
-    origin: OriginSchema,
-    spanIds: z.array(BoundedIdSchema).max(50),
-  })
-  .strict();
-
-const QuestionsRequestChecklistItemSchema = z
-  .object({
-    id: BoundedIdSchema,
-    label: BoundedTextSchema,
-    category: BoundedTextSchema,
-    origin: OriginSchema,
-    spanIds: z.array(BoundedIdSchema).max(50),
-    status: ChecklistStatusSchema,
-  })
-  .strict();
-
-const QuestionsRequestMissingItemSchema = z
-  .object({
-    id: BoundedIdSchema,
-    field: BoundedTextSchema,
-    label: BoundedTextSchema,
-    reason: BoundedTextSchema,
-    severity: SeveritySchema,
-  })
-  .strict();
-
-const QuestionsRequestAmbiguousItemSchema = z
-  .object({
-    id: BoundedIdSchema,
-    term: BoundedTextSchema,
-    reason: BoundedTextSchema,
-    spanId: BoundedIdSchema.nullable(),
-    origin: OriginSchema,
-  })
-  .strict();
-
-const QuestionsRequestConflictItemSchema = z
-  .object({
-    id: BoundedIdSchema,
-    type: ConflictTypeSchema,
-    title: BoundedTextSchema,
-    summary: BoundedTextSchema,
-    severity: SeveritySchema,
-  })
-  .strict();
-
-// Strictly forbids `rawText`, `spans`, `fields[].value`, and `conflicts[].rawClaims`
-// so Phase B retry enforces zero raw chat exposure at the API schema boundary.
-export const QuestionsRequestSchema = z
-  .object({
-    projectType: ProjectTypeSchema.nullable(),
-    fields: z.array(QuestionsRequestFieldSchema).max(100),
-    checklist: z.array(QuestionsRequestChecklistItemSchema).max(100),
-    missingItems: z.array(QuestionsRequestMissingItemSchema).max(100),
-    ambiguousItems: z.array(QuestionsRequestAmbiguousItemSchema).max(100),
-    conflicts: z.array(QuestionsRequestConflictItemSchema).max(100),
-  })
-  .strict();
-export type QuestionsRequest = z.infer<typeof QuestionsRequestSchema>;
-
-export const QuestionsResponseSchema = z.object({
-  questions: z.array(ClarifyingQuestionSchema),
-  phaseBStatus: PhaseBStatusSchema,
+export const ReadinessBreakdownSchema = z.object({
+  score: z.number().min(0).max(100),
+  confirmedFields: z.number().int().nonnegative(),
+  totalFields: z.number().int().nonnegative(),
+  confirmedChecklist: z.number().int().nonnegative(),
+  totalChecklist: z.number().int().nonnegative(),
+  openBlockers: z.number().int().nonnegative(),
+  conflictCount: z.number().int().nonnegative(),
+  unverifiedCount: z.number().int().nonnegative(),
+  missingCount: z.number().int().nonnegative(),
 });
-export type QuestionsResponse = z.infer<typeof QuestionsResponseSchema>;
+
+export const ExportSourceSchema = z.object({
+  id: z.string().min(1),
+  label: z.string().min(1),
+  submittedAt: z.string().min(1),
+  charCount: z.number().int().nonnegative(),
+  text: z.string().optional(),
+  warning: SourceWarningSchema.nullable().optional(),
+});
+export type ExportSource = z.infer<typeof ExportSourceSchema>;
 
 export const BriefExportSchema = z.object({
   schemaVersion: z.literal('1.0'),
@@ -523,6 +835,11 @@ export const BriefExportSchema = z.object({
   unresolvedItemIds: z.array(z.string().min(1)),
   openQuestionIds: z.array(z.string().min(1)),
   verificationMeta: VerificationMetaSchema,
+  // Optional additive Round 2 metadata fields.
+  sources: z.array(ExportSourceSchema).optional(),
+  turns: z.array(TurnRecordSchema).optional(),
+  pendingConflicts: z.array(PendingConflictSchema).optional(),
+  readinessBreakdown: ReadinessBreakdownSchema.optional(),
 });
 export type BriefExport = z.infer<typeof BriefExportSchema>;
 

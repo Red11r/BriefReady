@@ -1,14 +1,24 @@
 /**
- * Pure client follow-up message formatters for WhatsApp and Email.
+ * Pure client follow-up message formatters for WhatsApp, Email, and Ready summaries.
  *
  * Zero React imports, zero API keys, zero network calls.
  * Always passes dynamic text through `restorePlaceholders` when `piiEntries`
  * are supplied so no `[EMAIL_1]` / `[PHONE_1]` placeholder leaks out.
  */
 import { PROJECT_TYPE_LABELS } from './constants';
-import type { ClarifyingQuestion, ProjectType } from './contracts';
+import type {
+  BriefAnalysis,
+  ClarifyingQuestion,
+  CopiedQuestionsSnapshot,
+  ProjectType,
+} from './contracts';
 import { restorePlaceholders, type PiiEntry } from './pii';
-import { isQuestionResolved } from './readiness';
+import {
+  hasNonEmptyValue,
+  isConfirmedOrigin,
+  isQuestionResolved,
+  type ReadinessBreakdown,
+} from './readiness';
 
 export interface FollowUpCopyOptions {
   projectTitle?: string;
@@ -39,6 +49,30 @@ function getOpenQuestionsSorted(
     .sort((a, b) => a.rank - b.rank);
 }
 
+/**
+ * Capture the exact 1-based numbering and option texts shown in a copied
+ * WhatsApp/Email follow-up message so `"1B, 2A"` replies resolve against the
+ * copied order, never a later reordered list.
+ */
+export function buildCopiedQuestionsSnapshot(
+  questions: readonly ClarifyingQuestion[],
+  copiedAt: string = new Date().toISOString(),
+): CopiedQuestionsSnapshot {
+  const open = getOpenQuestionsSorted(questions);
+  return {
+    copiedAt,
+    items: open.map((question, idx) => ({
+      questionId: question.id,
+      index: idx + 1,
+      options: question.options.map((opt) => ({
+        optionId: opt.id,
+        label: opt.label,
+        text: opt.text,
+      })),
+    })),
+  };
+}
+
 function prepareFollowUp(
   questions: readonly ClarifyingQuestion[],
   options: FollowUpCopyOptions,
@@ -47,8 +81,9 @@ function prepareFollowUp(
   const r = (text: string) => maybeRestore(text, options.piiEntries);
   const contextLabel = r(resolveContextLabel(options));
   const open = getOpenQuestionsSorted(questions);
-  const intro = options.intro?.trim() ? r(options.intro.trim()) :
-    open.some(q => !q.options.length)
+  const intro = options.intro?.trim()
+    ? r(options.intro.trim())
+    : open.some((q) => !q.options.length)
       ? 'Could you confirm these details? A short reply for each point is fine.'
       : defaultIntro;
   return { r, contextLabel, open, intro };
@@ -132,4 +167,52 @@ export function formatEmailFollowUp(
     '',
     'Thanks,',
   ].join('\n');
+}
+
+/**
+ * Format a clean copyable summary for the Brief Ready card.
+ * Always restores PII placeholders when `piiEntries` are provided.
+ */
+export function formatBriefSummary(
+  analysis: BriefAnalysis,
+  readiness: ReadinessBreakdown,
+  options: FollowUpCopyOptions = {},
+): string {
+  const r = (text: string) => maybeRestore(text, options.piiEntries);
+  const label = r(resolveContextLabel(options));
+  const confirmedFields = analysis.fields.filter(
+    (f) => isConfirmedOrigin(f.origin) && hasNonEmptyValue(f.value),
+  );
+  const activeChecklist = analysis.checklist.filter(
+    (c) => !c.excluded && isConfirmedOrigin(c.origin) && c.status === 'confirmed',
+  );
+  const excludedChecklist = analysis.checklist.filter((c) => c.excluded);
+
+  const lines: string[] = [
+    `BriefReady Summary — ${label}`,
+    `Readiness: ${readiness.score}% (${readiness.confirmedFields}/${readiness.totalFields} core fields confirmed)`,
+  ];
+
+  if (confirmedFields.length > 0) {
+    lines.push('', 'Confirmed Details:');
+    for (const f of confirmedFields) {
+      lines.push(`- ${r(f.label)}: ${r(f.value!)}`);
+    }
+  }
+
+  if (activeChecklist.length > 0) {
+    lines.push('', `In Scope (${activeChecklist.length}):`);
+    for (const item of activeChecklist) {
+      lines.push(`- ${r(item.label)}`);
+    }
+  }
+
+  if (excludedChecklist.length > 0) {
+    lines.push('', `Excluded (${excludedChecklist.length}):`);
+    for (const item of excludedChecklist) {
+      lines.push(`- ${r(item.label)}`);
+    }
+  }
+
+  return lines.join('\n');
 }

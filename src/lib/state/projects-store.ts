@@ -144,6 +144,7 @@ export function isProjectBlank(project: ClientProject): boolean {
   return (
     project.draftText.trim().length === 0 &&
     project.workspace.rawText.trim().length === 0 &&
+    project.workspace.sources.length === 0 &&
     project.workspace.analysis === null &&
     !project.titleCustomized
   );
@@ -501,15 +502,6 @@ export function projectsReducer(
       let changed = false;
       const isContentMutation =
         wsAction.type === 'LOAD_ANALYSIS' ||
-        wsAction.type === 'COMMIT_UPDATE' ||
-        wsAction.type === 'RESOLVE_PENDING_CONFLICT' ||
-        wsAction.type === 'UNDO_UPDATE' ||
-        wsAction.type === 'EDIT_FIELD' ||
-        wsAction.type === 'OVERRIDE_STATUS' ||
-        wsAction.type === 'EDIT_QUESTION' ||
-        wsAction.type === 'ADD_QUESTION' ||
-        wsAction.type === 'TOGGLE_DISMISS_QUESTION' ||
-        wsAction.type === 'MERGE_PHASE_B' ||
         wsAction.type === 'RESET_TO_PASTE';
 
       const projects = state.projects.map((project) => {

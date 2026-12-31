@@ -1,25 +1,30 @@
-import { DraftSchema, SourcesSchema, newDraft } from '../brief-draft';
 /**
  * SSR-safe `sessionStorage` persistence helpers.
  *
  * Session-only, zero permanent server storage, zero brief text in URLs.
+ * Automatically migrates legacy single-`rawText` sessions to append-only
+ * `sources: [{ id: 'src-1', ... }]`. Strips `undo` snapshot if quota is tight.
  * Call from client `useEffect` / event handlers only.
  */
 import { MAX_BRIEF_CHARS } from '@/lib/constants';
 import {
   BriefAnalysisSchema,
+  CopiedQuestionsSnapshotSchema,
   PhaseBStatusSchema,
   ProjectTypeSchema,
   ResponseSourceSchema,
+  SourceEntrySchema,
+  TurnRecordSchema,
   VerificationMetaSchema,
+  WorkspaceLoopStatusSchema,
   isRecord,
 } from '@/lib/contracts';
 import type { PiiEntry } from '@/lib/pii';
-import type { WorkspacePaneId, WorkspaceState } from './workspace-reducer';
+import { isBriefEstimateReady } from '@/lib/readiness';
+import type { WorkspaceState } from './workspace-reducer';
 
 export const SESSION_STORAGE_KEY = 'briefready.session.v1';
 
-const VALID_PANES = new Set<WorkspacePaneId>(['source', 'brief', 'questions']);
 const VALID_PII_KINDS = new Set<PiiEntry['kind']>([
   'email',
   'phone',
@@ -48,53 +53,37 @@ function isValidPiiEntry(value: unknown): value is PiiEntry {
   );
 }
 
-function parseAnalysisField(raw: unknown): { ok: true; value: WorkspaceState['analysis'] } | { ok: false } {
+function parseAnalysisField(
+  raw: unknown,
+): { ok: true; value: WorkspaceState['analysis'] } | { ok: false } {
   if (raw === null || raw === undefined) return { ok: true, value: null };
-  // Strip legacy synthetic `review: true` questions BEFORE Zod strips unknown keys.
   const candidate =
     isRecord(raw) && Array.isArray(raw.questions)
       ? {
           ...raw,
-          questions: raw.questions.filter((q) => !(isRecord(q) && q.review === true)),
+          questions: raw.questions.filter(
+            (q) => !(isRecord(q) && q.review === true),
+          ),
         }
       : raw;
   const parsed = BriefAnalysisSchema.safeParse(candidate);
   return parsed.success ? { ok: true, value: parsed.data } : { ok: false };
 }
 
-function parseUndoSnapshot(raw: unknown): WorkspaceState['undo'] {
-  if (!isRecord(raw)) return undefined;
-  const parsedAnalysis = parseAnalysisField(raw.analysis);
-  if (!parsedAnalysis.ok) return undefined;
-  if (raw.verificationMeta !== null && raw.verificationMeta !== undefined) {
-    if (!VerificationMetaSchema.safeParse(raw.verificationMeta).success) return undefined;
+function parseStringArray(raw: unknown): string[] {
+  if (!Array.isArray(raw)) return [];
+  return raw.filter((item): item is string => typeof item === 'string');
+}
+
+function parseStagedSelections(raw: unknown): Record<string, string> {
+  if (!isRecord(raw)) return {};
+  const out: Record<string, string> = {};
+  for (const [key, value] of Object.entries(raw)) {
+    if (typeof value === 'string' && value.length > 0) {
+      out[key] = value;
+    }
   }
-  if (!Array.isArray(raw.piiEntries) || !raw.piiEntries.every(isValidPiiEntry)) {
-    return undefined;
-  }
-  const parsedSources = SourcesSchema.safeParse(raw.sources);
-  const parsedDraft = DraftSchema.safeParse(raw.updateDraft);
-  if (!parsedSources.success || !parsedDraft.success) return undefined;
-  let phaseBStatus: WorkspaceState['phaseBStatus'] = null;
-  if (raw.phaseBStatus !== null && raw.phaseBStatus !== undefined) {
-    const parsedStatus = PhaseBStatusSchema.safeParse(raw.phaseBStatus);
-    if (!parsedStatus.success) return undefined;
-    phaseBStatus = parsedStatus.data;
-  }
-  return {
-    analysis: parsedAnalysis.value,
-    verificationMeta:
-      raw.verificationMeta !== null && raw.verificationMeta !== undefined
-        ? VerificationMetaSchema.parse(raw.verificationMeta)
-        : null,
-    sources: parsedSources.data.map((s, i) => ({
-      ...s,
-      label: s.label ?? (i === 0 ? 'Original brief' : `Update ${i}`),
-    })),
-    piiEntries: raw.piiEntries,
-    phaseBStatus,
-    updateDraft: parsedDraft.data,
-  };
+  return out;
 }
 
 export function parseWorkspaceState(raw: unknown): WorkspaceState | null {
@@ -108,8 +97,7 @@ export function parseWorkspaceState(raw: unknown): WorkspaceState | null {
   if (
     typeof raw.piiEnabled !== 'boolean' ||
     typeof raw.maskUrls !== 'boolean' ||
-    typeof raw.maskNames !== 'boolean' ||
-    typeof raw.showMasked !== 'boolean'
+    typeof raw.maskNames !== 'boolean'
   ) {
     return null;
   }
@@ -146,47 +134,88 @@ export function parseWorkspaceState(raw: unknown): WorkspaceState | null {
     phaseBStatus = parsedStatus.data;
   }
 
-  const activeItemId =
-    typeof raw.activeItemId === 'string' ? raw.activeItemId : null;
   const activeSampleId =
     typeof raw.activeSampleId === 'string' ? raw.activeSampleId : null;
-  const activePane: WorkspacePaneId =
-    typeof raw.activePane === 'string' &&
-    VALID_PANES.has(raw.activePane as WorkspacePaneId)
-      ? (raw.activePane as WorkspacePaneId)
-      : 'source';
 
-  const parsedSources = SourcesSchema.safeParse(raw.sources).data;
-  const migratedSources = parsedSources
-    ? parsedSources.map((s, i) => ({
-        ...s,
-        label: s.label ?? (i === 0 ? 'Original brief' : `Update ${i}`),
-      }))
-    : [{ id: 'original', label: 'Original brief', text: raw.rawText }];
+  // Migrate legacy rawText-only sessions to append-only sources[0] = src-1.
+  let sources: WorkspaceState['sources'] = [];
+  if (Array.isArray(raw.sources)) {
+    const parsedSources = raw.sources.map((s) => SourceEntrySchema.safeParse(s));
+    if (parsedSources.some((r) => !r.success)) return null;
+    sources = parsedSources.map((r) => r.data!);
+  } else if (raw.rawText.length > 0 || analysis !== null) {
+    sources = [
+      {
+        id: 'src-1',
+        label: 'Source 1: Original brief',
+        text: raw.rawText,
+        submittedAt: '1970-01-01T00:00:00.000Z',
+        piiEntries: raw.piiEntries,
+      },
+    ];
+  }
 
-  const undo = parseUndoSnapshot(raw.undo);
+  const turns = Array.isArray(raw.turns)
+    ? raw.turns
+        .map((t) => TurnRecordSchema.safeParse(t))
+        .filter((r) => r.success)
+        .map((r) => r.data)
+    : [];
+
+  const dismissedGapIds = parseStringArray(raw.dismissedGapIds);
+  const askedGapIds = parseStringArray(raw.askedGapIds);
+
+  const parsedLoop = WorkspaceLoopStatusSchema.safeParse(raw.loopStatus);
+  const loopStatus: WorkspaceState['loopStatus'] = parsedLoop.success
+    ? parsedLoop.data
+    : analysis
+      ? isBriefEstimateReady(analysis, { dismissedGapIds })
+        ? 'ready'
+        : 'open'
+      : 'idle';
+
+  const readyNote = typeof raw.readyNote === 'string' ? raw.readyNote : null;
+  const questionsError =
+    typeof raw.questionsError === 'string' ? raw.questionsError : null;
+  const composerText =
+    typeof raw.composerText === 'string' ? raw.composerText : '';
+  const stagedSelections = parseStagedSelections(raw.stagedSelections);
+
+  const parsedSnapshot =
+    raw.copiedQuestionsSnapshot !== null &&
+    raw.copiedQuestionsSnapshot !== undefined
+      ? CopiedQuestionsSnapshotSchema.safeParse(raw.copiedQuestionsSnapshot)
+      : null;
+  const copiedQuestionsSnapshot = parsedSnapshot?.success
+    ? parsedSnapshot.data
+    : null;
+
+  const revision = isNonNegInt(raw.revision) ? raw.revision : 0;
+
   return {
-    revision:
-      typeof raw.revision === 'number' && Number.isSafeInteger(raw.revision)
-        ? raw.revision
-        : 0,
-    updateDraft: DraftSchema.safeParse(raw.updateDraft).data ?? newDraft(),
-    sources: migratedSources,
-    ...(undo ? { undo } : {}),
     rawText: raw.rawText,
+    sources,
     piiEntries: raw.piiEntries,
     piiEnabled: raw.piiEnabled,
     maskUrls: raw.maskUrls,
     maskNames: raw.maskNames,
-    showMasked: raw.showMasked,
     projectTypeOverride,
     analysis,
     verificationMeta,
     source,
     phaseBStatus,
-    activeItemId,
-    activePane,
     activeSampleId,
+    turns,
+    dismissedGapIds,
+    askedGapIds,
+    loopStatus,
+    readyNote,
+    questionsError,
+    composerText,
+    stagedSelections,
+    copiedQuestionsSnapshot,
+    undo: null,
+    revision,
   };
 }
 
@@ -207,18 +236,24 @@ export function loadSessionState(): WorkspaceState | null {
 }
 
 /**
- * Persist workspace state to `sessionStorage`. Safe no-op during SSR or quota failure.
+ * Persist workspace state to `sessionStorage`. Strips `undo` snapshot first
+ * (and retries stripped if quota is tight). Safe no-op during SSR.
  */
 export function saveSessionState(state: WorkspaceState): void {
   if (typeof window === 'undefined') return;
   try {
-    window.sessionStorage.setItem(SESSION_STORAGE_KEY, JSON.stringify(state));
+    const withoutUndo = state.undo ? { ...state, undo: null } : state;
+    window.sessionStorage.setItem(
+      SESSION_STORAGE_KEY,
+      JSON.stringify(withoutUndo),
+    );
   } catch {
-    // Retry without the undo snapshot if sessionStorage quota is tight.
     try {
       window.sessionStorage.setItem(
         SESSION_STORAGE_KEY,
-        JSON.stringify(state, (key, value) => (key === 'undo' ? undefined : value)),
+        JSON.stringify(state, (key, value) =>
+          key === 'undo' ? undefined : value,
+        ),
       );
     } catch {
       // Ignore storage quota or private-mode security errors

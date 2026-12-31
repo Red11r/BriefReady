@@ -3,7 +3,7 @@
  *
  * Guarantees:
  * - Zero dangling ID references across spans, fields, checklist, ambiguous items,
- *   missing items, conflicts, and clarifying questions.
+ *   missing items, conflicts, clarifying questions, and pending conflicts.
  * - Unresolved, `needs_review`, and `ai_suggestion` items are excluded from
  *   `confirmedFieldIds` and tracked explicitly in `unresolvedItemIds`.
  * - Output is validated via `BriefExportSchema.parse()`.
@@ -12,16 +12,24 @@ import {
   BriefExportSchema,
   type BriefAnalysis,
   type BriefExport,
+  type ExportSource,
+  type PendingConflict,
   type ProjectType,
   type ResponseSource,
+  type SourceEntry,
+  type TurnRecord,
   type VerificationMeta,
 } from './contracts';
+import { buildMaskedDisplay } from './pii';
 import {
+  activeGaps,
   hasNonEmptyValue,
   isConfirmedOrigin,
   isQuestionResolved,
-  activeGaps,
+  type ReadinessBreakdown,
 } from './readiness';
+
+export type ExportSourceMode = 'masked' | 'original' | 'metadata_only';
 
 export interface SerializeBriefInput {
   analysis: BriefAnalysis;
@@ -30,10 +38,42 @@ export interface SerializeBriefInput {
   projectType: ProjectType | null;
   readinessScore: number;
   exportedAt?: string;
+  // Optional additive Round 2 fields
+  sources?: readonly SourceEntry[];
+  sourceMode?: ExportSourceMode;
+  turns?: readonly TurnRecord[];
+  readinessBreakdown?: ReadinessBreakdown;
+  dismissedGapIds?: readonly string[];
 }
 
 function uniqueIds(ids: readonly string[]): string[] {
   return Array.from(new Set(ids));
+}
+
+function serializeExportSources(
+  sources: readonly SourceEntry[],
+  mode: ExportSourceMode,
+): ExportSource[] {
+  return sources.map((entry) => {
+    const base: ExportSource = {
+      id: entry.id,
+      label: entry.label,
+      submittedAt: entry.submittedAt,
+      charCount: entry.text.length,
+      ...(entry.warning !== undefined ? { warning: entry.warning } : {}),
+    };
+
+    if (mode === 'metadata_only') {
+      return base;
+    }
+
+    if (mode === 'original') {
+      return { ...base, text: entry.text };
+    }
+
+    const masked = buildMaskedDisplay(entry.text, [], entry.piiEntries);
+    return { ...base, text: masked.text };
+  });
 }
 
 /**
@@ -48,6 +88,11 @@ export function serializeBriefExport(input: SerializeBriefInput): BriefExport {
     projectType,
     readinessScore,
     exportedAt,
+    sources: inputSources,
+    sourceMode = 'masked',
+    turns,
+    readinessBreakdown,
+    dismissedGapIds,
   } = input;
 
   const validSpanIds = new Set(analysis.spans.map((span) => span.id));
@@ -56,6 +101,7 @@ export function serializeBriefExport(input: SerializeBriefInput): BriefExport {
       .filter((span) => span.verificationStatus !== 'unverified')
       .map((span) => span.id),
   );
+  const validQuestionIds = new Set(analysis.questions.map((q) => q.id));
   const validItemIds = new Set<string>([
     ...analysis.fields.map((item) => item.id),
     ...analysis.checklist.map((item) => item.id),
@@ -164,8 +210,8 @@ export function serializeBriefExport(input: SerializeBriefInput): BriefExport {
       validOptionIds.has(question.selectedOptionId);
     const hasCustomText =
       hasNonEmptyValue(question.clientResponse) ||
-      (question.responseStatus === 'answered_custom' ||
-        question.responseStatus === 'needs_confirmation');
+      question.responseStatus === 'answered_custom' ||
+      question.responseStatus === 'needs_confirmation';
     const keepResolvedValue = hasValidSelection || hasCustomText;
 
     const nextStatus: BriefAnalysis['questions'][number]['responseStatus'] =
@@ -178,8 +224,12 @@ export function serializeBriefExport(input: SerializeBriefInput): BriefExport {
 
     return {
       ...question,
-      settledGapIds: question.settledGapIds?.filter(id => validGapIds.has(id)),
-      answerSpanIds: question.answerSpanIds?.filter(id => verifiedSpanIds.has(id)),
+      settledGapIds: question.settledGapIds?.filter((id) =>
+        validGapIds.has(id),
+      ),
+      answerSpanIds: question.answerSpanIds?.filter((id) =>
+        verifiedSpanIds.has(id),
+      ),
       linkedGapIds: uniqueIds(
         question.linkedGapIds.filter((id) => validGapIds.has(id)),
       ),
@@ -194,6 +244,19 @@ export function serializeBriefExport(input: SerializeBriefInput): BriefExport {
     };
   });
 
+  const pendingConflicts: PendingConflict[] | undefined =
+    analysis.pendingConflicts?.map((pc) => ({
+      ...pc,
+      incomingSpanId:
+        pc.incomingSpanId !== null && verifiedSpanIds.has(pc.incomingSpanId)
+          ? pc.incomingSpanId
+          : null,
+      questionIds: uniqueIds(
+        pc.questionIds.filter((id) => validQuestionIds.has(id)),
+      ),
+      gapIds: uniqueIds(pc.gapIds.filter((id) => validGapIds.has(id))),
+    }));
+
   const missingItems = analysis.missingItems.map((item) => ({ ...item }));
 
   const confirmedFieldIds = uniqueIds(
@@ -205,7 +268,10 @@ export function serializeBriefExport(input: SerializeBriefInput): BriefExport {
       .map((field) => field.id),
   );
 
-  const pending = activeGaps({ ...analysis, fields, checklist, ambiguousItems, conflicts, questions });
+  const pending = activeGaps(
+    { ...analysis, fields, checklist, ambiguousItems, conflicts, questions },
+    { dismissedGapIds },
+  );
   const unresolvedItemIds = uniqueIds([
     ...fields
       .filter(
@@ -218,9 +284,10 @@ export function serializeBriefExport(input: SerializeBriefInput): BriefExport {
     ...checklist
       .filter(
         (item) =>
-          item.status !== 'confirmed' ||
-          item.origin === 'needs_review' ||
-          item.origin === 'ai_suggestion',
+          !item.excluded &&
+          (item.status !== 'confirmed' ||
+            item.origin === 'needs_review' ||
+            item.origin === 'ai_suggestion'),
       )
       .map((item) => item.id),
     ...pending.ambiguousItems
@@ -232,7 +299,9 @@ export function serializeBriefExport(input: SerializeBriefInput): BriefExport {
 
   const openQuestionIds = uniqueIds(
     pending.questions
-      .filter((question) => !question.dismissed && !isQuestionResolved(question))
+      .filter(
+        (question) => !question.dismissed && !isQuestionResolved(question),
+      )
       .map((question) => question.id),
   );
 
@@ -261,6 +330,12 @@ export function serializeBriefExport(input: SerializeBriefInput): BriefExport {
         ),
       ),
     },
+    ...(inputSources
+      ? { sources: serializeExportSources(inputSources, sourceMode) }
+      : {}),
+    ...(turns ? { turns: turns.map((t) => ({ ...t })) } : {}),
+    ...(pendingConflicts !== undefined ? { pendingConflicts } : {}),
+    ...(readinessBreakdown ? { readinessBreakdown: { ...readinessBreakdown } } : {}),
   };
 
   return BriefExportSchema.parse(exportPayload);
@@ -274,9 +349,11 @@ export interface KnowledgeGraphSummary {
   unverifiedSpans: number;
   fields: number;
   checklist: number;
+  excludedChecklist: number;
   missing: number;
   ambiguous: number;
   conflicts: number;
+  pendingConflicts: number;
   questions: number;
   answeredQuestions: number;
 }
@@ -292,6 +369,8 @@ export function computeKnowledgeGraphSummary(
     (s) => s.verificationStatus !== 'unverified',
   ).length;
   const unverifiedSpans = analysis.spans.length - verifiedSpans;
+  const excludedChecklist = analysis.checklist.filter((c) => c.excluded).length;
+  const pendingConflicts = analysis.pendingConflicts?.length ?? 0;
   const activeQuestions = analysis.questions.filter((q) => !q.dismissed);
   const answeredQuestions = activeQuestions.filter(isQuestionResolved).length;
 
@@ -331,6 +410,7 @@ export function computeKnowledgeGraphSummary(
     analysis.missingItems.length +
     analysis.ambiguousItems.length +
     analysis.conflicts.length +
+    pendingConflicts +
     activeQuestions.length;
 
   return {
@@ -341,9 +421,11 @@ export function computeKnowledgeGraphSummary(
     unverifiedSpans,
     fields: analysis.fields.length,
     checklist: analysis.checklist.length,
+    excludedChecklist,
     missing: analysis.missingItems.length,
     ambiguous: analysis.ambiguousItems.length,
     conflicts: analysis.conflicts.length,
+    pendingConflicts,
     questions: activeQuestions.length,
     answeredQuestions,
   };

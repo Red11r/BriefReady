@@ -45,7 +45,7 @@ export function callSarvamPhaseA(
 }
 
 /**
- * Run arbitrary strict JSON Schema extraction on Sarvam (used by Phase A and `/api/update`).
+ * Run arbitrary strict JSON Schema extraction on Sarvam.
  */
 export function extractWithSarvam<T>(
   input: SarvamCallInput,

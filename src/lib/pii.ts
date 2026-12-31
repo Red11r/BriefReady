@@ -547,13 +547,15 @@ export function remapAnalysisToOriginal(
     questions: analysis.questions.map((question) => ({
       ...question,
       prompt: restore(question.prompt),
-      whyItMatters: restore(question.whyItMatters),
+      ...(question.whyItMatters !== undefined
+        ? { whyItMatters: restore(question.whyItMatters) }
+        : {}),
       resolvedValue:
         question.resolvedValue === null ? null : restore(question.resolvedValue),
       options: question.options.map((opt) => ({
         ...opt,
         text: restore(opt.text),
-        impact: restore(opt.impact),
+        ...(opt.impact !== undefined ? { impact: restore(opt.impact) } : {}),
       })),
     })),
   };

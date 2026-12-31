@@ -12,7 +12,7 @@ import {
 const LANDMARK_SELECTOR = '[data-pet-perch]';
 const FALLBACK_SELECTOR = 'button, a[href], [role="tablist"]';
 const FALLBACK_EXCLUDED_CONTAINER =
-  '.site-header, [data-pet-ignore], aside.desktop-sidebar, nav.projects-nav, [data-pet-perch="ribbon"], [data-pet-perch="bar"], [data-pet-perch="bar-side"], #pane-source, #pane-brief, #pane-questions';
+  '.site-header, [data-pet-ignore], aside.desktop-sidebar, nav.projects-nav, [data-pet-perch="ribbon"], [data-pet-perch="pane-ribbon"], [data-pet-perch="bar"], [data-pet-perch="bar-side"], #pane-source, #pane-brief, #pane-questions, #pane-panel-source, #pane-panel-brief, #pane-panel-questions';
 const MIN_FALLBACK_WIDTH = 48;
 const MAX_PERCHES = 32;
 
@@ -178,9 +178,14 @@ function isCandidateAllowed(
   isExplicitLandmark: boolean,
   getStyle: () => CSSStyleDeclaration,
 ): boolean {
-  const disabled =
-    (el as HTMLButtonElement).disabled === true ||
-    el.getAttribute('aria-disabled') === 'true';
+  // Keep explicit `data-pet-perch="cta"` buttons (e.g. `Update brief`) perchable
+  // even while disabled; arbitrary disabled fallback buttons remain excluded.
+  const allowDisabled =
+    isExplicitLandmark && el.getAttribute('data-pet-perch') === 'cta';
+  const disabled = allowDisabled
+    ? false
+    : (el as HTMLButtonElement).disabled === true ||
+      el.getAttribute('aria-disabled') === 'true';
   // Explicit data-pet-perch landmarks (e.g. tilted 404 / NonProjectState cards)
   // are often wrapped in decorative aria-hidden="true" containers.
   const ariaHidden = isExplicitLandmark
@@ -266,10 +271,10 @@ function pushPerchForElement(
   const clipped = clipRectToAncestors(toPetRect(rawRect), clips);
   if (!clipped) return;
 
-  // Bottom rim landmark (e.g., #brief-paste-input) avoids covering line 1 of text.
+  // Bottom rim landmark (e.g., composer box bottom border) stays stable when input grows upward.
   if (kind === 'rim-bottom') {
     const y = clipped.bottom;
-    if (y < 24 || y > vh - 12 || clipped.right - clipped.left < 32) return;
+    if (y < 24 || y > vh - 8 || clipped.right - clipped.left < 32) return;
     out.push({
       id: getStablePerchId(el, kind),
       x1: clipped.left,
@@ -357,6 +362,36 @@ export function collectPerches(): { perches: PetPerch[]; hasTiltedCard: boolean 
         y2: Math.min(bar.y2, side.y2),
       };
       perches.splice(sideIdx, 1);
+    }
+  }
+
+  // Merge collinear `pane-ribbon` segments across Source / Brief / Questions
+  // into one continuous horizontal perch so pets glide cleanly between panes.
+  for (let i = 0; i < perches.length; i++) {
+    let current = perches[i];
+    if (!current || current.kind !== 'pane-ribbon') continue;
+    let merged = true;
+    while (merged) {
+      merged = false;
+      for (let j = perches.length - 1; j > i; j--) {
+        const b = perches[j];
+        if (!b || b.kind !== 'pane-ribbon') continue;
+        const sameRow = Math.abs(current.y1 - b.y1) <= 2;
+        const touching =
+          Math.abs(current.x2 - b.x1) <= 4 || Math.abs(b.x2 - current.x1) <= 4;
+        if (sameRow && touching) {
+          current = {
+            ...current,
+            x1: Math.min(current.x1, b.x1),
+            x2: Math.max(current.x2, b.x2),
+            y1: Math.min(current.y1, b.y1),
+            y2: Math.min(current.y2, b.y2),
+          };
+          perches[i] = current;
+          perches.splice(j, 1);
+          merged = true;
+        }
+      }
     }
   }
 

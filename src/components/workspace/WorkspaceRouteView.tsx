@@ -2,7 +2,6 @@
 
 import {
   ArrowRight,
-  Export,
   ShieldCheck,
   SidebarSimple,
   WarningCircle,
@@ -15,17 +14,12 @@ import {
   useState,
   type KeyboardEvent,
 } from 'react';
-import { FallbackBadge } from '@/components/ui/FallbackBadge';
 import { ProjectTypeSelect } from '@/components/ui/ProjectTypeSelect';
-import { StatusBadge } from '@/components/ui/StatusBadge';
 import { NonProjectState } from '@/components/workspace/NonProjectState';
 import { ProjectsSidebar } from '@/components/workspace/ProjectsSidebar';
+import { TriPaneWorkspace } from '@/components/workspace/results/TriPaneWorkspace';
 import { StagedLoader } from '@/components/workspace/StagedLoader';
 import { useWorkspace } from '@/components/workspace/WorkspaceProvider';
-import { BriefComposer } from './BriefComposer';
-import { sourceText } from '@/lib/brief-draft';
-import { activeGaps } from '@/lib/readiness';
-import { WorkspaceShell } from '@/components/workspace/WorkspaceShell';
 import { MAX_BRIEF_CHARS } from '@/lib/constants';
 import { maskPii } from '@/lib/pii';
 import { SAMPLES } from '@/lib/samples';
@@ -33,7 +27,6 @@ import { SAMPLES } from '@/lib/samples';
 export function WorkspaceRouteView() {
   const {
     state,
-    updates,
     dispatch,
     projects,
     activeProject,
@@ -58,17 +51,12 @@ export function WorkspaceRouteView() {
     activeMaskedCount,
     analyzeError,
     errorBannerNode,
-    isRetryingQuestions,
-    retryError,
     runLiveAnalyze,
     handleCancelAnalyze,
     handleSelectSample,
     handleClearSession,
-    handleRetryQuestions,
-    openExport,
   } = useWorkspace();
 
-  const visibleAnalysis = useMemo(() => state.analysis && activeGaps(state.analysis), [state.analysis]);
   const [mobileSidebarOpen, setMobileSidebarOpen] = useState(false);
   const [titleDraft, setTitleDraft] = useState(activeProject.title);
   const [isEditingTitle, setIsEditingTitle] = useState(false);
@@ -97,9 +85,6 @@ export function WorkspaceRouteView() {
 
   const isResultView =
     !isAnalyzing && inWorkspace && Boolean(state.analysis?.isProjectRequest);
-  const hasConflicts =
-    isResultView && (visibleAnalysis?.conflicts.length ?? 0) > 0;
-  const isManualFallback = isResultView && state.source === 'fallback';
 
   const deferredDraftText = useDeferredValue(draftText);
 
@@ -218,7 +203,6 @@ export function WorkspaceRouteView() {
           <textarea
             ref={textareaRef}
             id="brief-paste-input"
-            data-pet-perch="rim-bottom"
             value={draftText}
             onChange={(e) => setDraftText(e.target.value)}
             onKeyDown={handleTextareaKeyDown}
@@ -286,10 +270,7 @@ export function WorkspaceRouteView() {
                     aria-hidden="true"
                     className="shrink-0"
                   />
-                  <span>
-                    Approaching {maxCharsLabel} limit &middot; &ge;&nbsp;8,000
-                    chars use Adaption overflow.
-                  </span>
+                  <span>Approaching {maxCharsLabel} limit.</span>
                 </p>
               ) : null}
             </div>
@@ -341,66 +322,14 @@ export function WorkspaceRouteView() {
     );
   } else {
     mainBody = (
-      <div className="flex min-h-0 min-w-0 flex-1 flex-col">
-        {analyzeError && (
-          <div className="w-full shrink-0 border-b border-line px-4 py-3 sm:px-6">
+      <>
+        {analyzeError ? (
+          <div className="shrink-0 border-b border-line bg-void px-4 py-3 sm:px-6">
             {errorBannerNode}
           </div>
-        )}
-        <WorkspaceShell
-          key={activeProjectId}
-          rawText={sourceText(state.sources)}
-          sources={state.sources}
-          analysis={visibleAnalysis!}
-          verificationMeta={state.verificationMeta!}
-          phaseBStatus={state.phaseBStatus}
-          piiEntries={state.piiEntries}
-          showMasked={state.showMasked}
-          onToggleShowMasked={(showMasked) =>
-            dispatch({ type: 'SET_SHOW_MASKED', payload: { showMasked } })
-          }
-          projectTypeOverride={state.projectTypeOverride}
-          activeItemId={state.activeItemId}
-          onSelectItem={(itemId) =>
-            dispatch({ type: 'SET_ACTIVE_ITEM', payload: { itemId } })
-          }
-          activePane={state.activePane}
-          onChangePane={(pane) =>
-            dispatch({ type: 'SET_ACTIVE_PANE', payload: { pane } })
-          }
-          onEditField={(fieldId, value) =>
-            dispatch({ type: 'EDIT_FIELD', payload: { fieldId, value } })
-          }
-          onConfirmItem={(target, id) =>
-            dispatch({ type: 'OVERRIDE_STATUS', payload: { target, id } })
-          }
-          onStageOption={(questionId, optionId) => {
-            updates.clearError();
-            dispatch({ type: 'STAGE_OPTION', questionId, optionId });
-          }}
-          onEditQuestion={(payload) =>
-            dispatch({ type: 'EDIT_QUESTION', payload })
-          }
-          onAddQuestion={(payload) =>
-            dispatch({ type: 'ADD_QUESTION', payload })
-          }
-          onToggleDismissQuestion={(questionId, dismissed) =>
-            dispatch({
-              type: 'TOGGLE_DISMISS_QUESTION',
-              payload: { questionId, dismissed },
-            })
-          }
-          choices={state.updateDraft.choices}
-          onResolveConflict={updates.resolveConflict}
-          disabled={Boolean(updates.pending)}
-          onRetryQuestions={() => {
-            void handleRetryQuestions();
-          }}
-          isRetryingQuestions={isRetryingQuestions}
-          retryError={retryError}
-        />
-        <BriefComposer key={`composer-${activeProjectId}`} />
-      </div>
+        ) : null}
+        <TriPaneWorkspace />
+      </>
     );
   }
 
@@ -461,24 +390,6 @@ export function WorkspaceRouteView() {
                     }
                   />
                 </div>
-              </>
-            )}
-
-            {isResultView && (
-              <>
-                {isManualFallback && (
-                  <FallbackBadge
-                    label="Manual / Fallback"
-                    size="md"
-                    className="hidden md:inline-flex"
-                  />
-                )}
-
-                {hasConflicts && (
-                  <span className="hidden shrink-0 md:inline-flex">
-                    <StatusBadge variant="scope_clash" size="sm" />
-                  </span>
-                )}
               </>
             )}
           </div>
@@ -542,16 +453,6 @@ export function WorkspaceRouteView() {
                 {charCount.toLocaleString('en-US')} / {maxCharsLabel}
               </span>
             </div>
-          ) : isResultView ? (
-            <button
-              type="button"
-              onClick={openExport}
-              className="inline-flex h-8 shrink-0 items-center gap-1.5 rounded-full bg-accent px-3.5 text-xs font-semibold text-accent-fg transition-opacity hover:opacity-90 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ink sm:px-4"
-            >
-              <Export size={13} weight="bold" aria-hidden="true" />
-              <span className="hidden sm:inline">Export brief.json</span>
-              <span className="sm:hidden">Export</span>
-            </button>
           ) : null}
         </header>
 

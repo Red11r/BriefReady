@@ -6,16 +6,16 @@ Client brief clarity workspace (Team Unstable — NSUT, Round 2). Canonical scop
 
 - **Zero silent assumptions:** Missing facts go in Missing/TBC — never invent features, budget, timeline, or stack.
 - **Unverifiable quote → never green:** Failed exact/normalized verification downgrades to `needs_review` (`Unverified`), excluded from Readiness confirmed counts.
-- **Client-side PII masking before network calls:** Mask emails/strict phones in the browser (default ON; URL masking opt-in) with offset-safe reversible placeholders (`origStart/End` ↔ `maskedStart/End`). Re-mask outgoing gap text on Phase B retries.
+- **Client-side PII masking before network calls:** Mask emails/strict phones in the browser (default ON; URL masking opt-in) with offset-safe reversible placeholders (`origStart/End` ↔ `maskedStart/End`). Re-mask outgoing dynamic text before Phase B calls.
 - **Session-only:** No DB, no auth, no brief text in URLs. Memory + `sessionStorage` with **Clear session**.
 - **Human overrides:** Edits/confirmations tag `origin: 'user_override'` (`Confirmed by user`), visually distinct from `quote` / `ai_suggestion` / `needs_review`. Every badge uses color + icon + label.
 - **Honest fallback labeling:** Cached samples show `Demo fallback`; custom failures return retryable honest errors + manual-brief path.
-- **Untrusted input isolation:** Fence client text as untrusted data; Phase B receives verified structured gaps only (no raw chat text, spans, raw field values, or raw conflict claims).
+- **Untrusted input isolation:** Fence client text as untrusted data; Phase B receives **PII-masked structured brief state** (confirmed core values, checklist, clashes, active gaps, `dismissedGapIds`) — still **no raw chat text, no spans/verbatim quotes, no raw conflict claims, no unmasked PII**. Re-mask outgoing dynamic text before Phase B calls.
 
 ## Stack & Guardrails
 
 - **Pinned baseline:** Next.js `16.5.3` (App Router), React `19`, Tailwind CSS `4.3.5` (`@tailwindcss/postcss`), TS `5`, Zod `4.6.7`, Vitest `5.1.2`.
-- **LLM guardrails:** Keep `reasoning_effort: 'none'` for `sarvam-105b` and `'low'` + higher `max_tokens` for `glm5.3-flash` (does not accept `'none'`); keep `max_tokens` for Adaption vLLM; short-circuit `glm5.3-flash` on `401/402/403` from `sarvam-105b`. Full routing order, model defaults, and privacy caveats → [docs/plan.md](docs/plan.md).
+- **LLM guardrails:** Keep `reasoning_effort: 'low'` + higher `max_tokens` for `glm5.3-flash` (primary; does not accept `'none'`) and `'none'` for `sarvam-105b` (fallback); keep `max_tokens` for Adaption vLLM; short-circuit `sarvam-105b` on `401/402/403` from `glm5.3-flash`. Full routing order, model defaults, and privacy caveats → [docs/plan.md](docs/plan.md).
 - **Node.js runtime only:** Do **not** set `export const runtime = 'edge'`. Export `maxDuration = 60` on API routes; cap server budget `≤30s` (`22s` Phase A or `18s` update + `≤1.5s` Prism + `<50ms` verify + `8s` Phase B) inside a `34s` client abort.
 - **Turbopack & Tailwind v4:** No custom `webpack` config. Use `@import "tailwindcss";`, `@theme {}`, and `@layer base` resets in `globals.css` (no `tailwind.config.js`).
 - **Zod v4 strict schemas:** Use native `z.toJSONSchema()` (no `zod-to-json-schema`). Avoid `z.date()`, `z.map()`, `z.set()`. All object fields `required` (`.nullable()`, not `.optional()`) with `additionalProperties: false`.

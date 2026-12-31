@@ -1,94 +1,115 @@
 /**
  * Pure workspace state & reducer — zero React imports, zero side effects.
  *
- * Manual edits, option answers, and conflict resolutions ALWAYS tag
- * `origin: 'user_override'` so they remain visually distinct from `quote`,
- * `ai_suggestion`, and `needs_review`.
+ * Keeps committed brief analysis strictly separate from staged draft state
+ * (`composerText`, `stagedSelections`, `copiedQuestionsSnapshot`). Supports
+ * append-only multi-source evidence (`sources`), 1-step in-memory `undo`,
+ * revision-guarded commits, inline edits (`user_override`), exclusions,
+ * conflict resolution, and question lifecycle actions.
  */
+import { resolvePendingConflict } from '@/lib/brief-merge';
 import type {
   BriefAnalysis,
   ClarifyingQuestion,
+  CopiedQuestionsSnapshot,
+  FieldKey,
   PhaseBStatus,
   ProjectType,
-  QuestionOption,
   ResponseSource,
+  SourceEntry,
+  SourceWarning,
+  TurnRecord,
   VerificationMeta,
+  WorkspaceLoopStatus,
 } from '@/lib/contracts';
 import type { PiiEntry } from '@/lib/pii';
-import { newDraft, type Draft, type Sources } from '../brief-draft';
-import {
-  reconcileFields,
-  resolvePendingConflictInAnalysis,
-  type applyUpdate,
-} from '../apply-update';
-import { isQuestionResolved } from '../readiness';
-import { recheckClashes } from '../scope-clash';
+import { isBriefEstimateReady, isQuestionResolved } from '@/lib/readiness';
+import { recheckClashes } from '@/lib/scope-clash';
 
-export type WorkspacePaneId = 'source' | 'brief' | 'questions';
+const FIELD_LABELS: Record<FieldKey, string> = {
+  goal: 'Goal',
+  audience: 'Audience',
+  platform: 'Platform',
+  deliverables: 'Deliverables',
+  budget: 'Budget',
+  timeline: 'Timeline',
+  tech_stack: 'Tech stack',
+  constraints: 'Constraints',
+};
 
-export type OverrideTarget = 'field' | 'checklist' | 'ambiguous';
-
-export type UpdateResult = NonNullable<ReturnType<typeof applyUpdate>>;
+export interface WorkspaceUndoSnapshot {
+  analysis: BriefAnalysis;
+  sources: SourceEntry[];
+  piiEntries: PiiEntry[];
+  turns: TurnRecord[];
+  dismissedGapIds: string[];
+  askedGapIds: string[];
+  loopStatus: WorkspaceLoopStatus;
+  readyNote: string | null;
+  composerText: string;
+  stagedSelections: Record<string, string>;
+}
 
 export interface WorkspaceState {
-  revision: number;
-  updateDraft: Draft;
-  sources: Sources;
-  summary?: string;
-  undo?: Pick<
-    WorkspaceState,
-    | 'analysis'
-    | 'verificationMeta'
-    | 'sources'
-    | 'piiEntries'
-    | 'phaseBStatus'
-    | 'updateDraft'
-  >;
+  // Legacy-compatible original brief mirror (synced with sources[0].text)
   rawText: string;
+  // Append-only evidence sources (Source 1: Original brief, Source 2: Follow-up, ...)
+  sources: SourceEntry[];
+  // Cumulative collision-free PII entries across all sources
   piiEntries: PiiEntry[];
   piiEnabled: boolean;
   maskUrls: boolean;
   maskNames: boolean;
-  showMasked: boolean;
   projectTypeOverride: ProjectType | null;
+  // Committed truth
   analysis: BriefAnalysis | null;
   verificationMeta: VerificationMeta | null;
   source: ResponseSource | null;
   phaseBStatus: PhaseBStatus | null;
-  activeItemId: string | null;
-  activePane: WorkspacePaneId;
   activeSampleId: string | null;
+  turns: TurnRecord[];
+  dismissedGapIds: string[];
+  askedGapIds: string[];
+  loopStatus: WorkspaceLoopStatus;
+  readyNote: string | null;
+  questionsError: string | null;
+  // Staged draft (separate from committed truth)
+  composerText: string;
+  stagedSelections: Record<string, string>;
+  copiedQuestionsSnapshot: CopiedQuestionsSnapshot | null;
+  // 1-step in-memory undo snapshot (stripped on storage quota failure)
+  undo: WorkspaceUndoSnapshot | null;
+  // Monotonic counter incremented on every committed analysis mutation
+  revision: number;
 }
 
 export const INITIAL_WORKSPACE_STATE: WorkspaceState = {
-  revision: 0,
-  updateDraft: newDraft(),
-  sources: [],
   rawText: '',
+  sources: [],
   piiEntries: [],
   piiEnabled: true,
   maskUrls: false,
   maskNames: false,
-  showMasked: false,
   projectTypeOverride: null,
   analysis: null,
   verificationMeta: null,
   source: null,
   phaseBStatus: null,
-  activeItemId: null,
-  activePane: 'source',
   activeSampleId: null,
+  turns: [],
+  dismissedGapIds: [],
+  askedGapIds: [],
+  loopStatus: 'idle',
+  readyNote: null,
+  questionsError: null,
+  composerText: '',
+  stagedSelections: {},
+  copiedQuestionsSnapshot: null,
+  undo: null,
+  revision: 0,
 };
 
 export type WorkspaceAction =
-  | { type: 'SET_UPDATE_TEXT'; text: string }
-  | { type: 'STAGE_OPTION'; questionId: string; optionId: string | null }
-  | { type: 'COMMIT_UPDATE'; result: UpdateResult; revision: number }
-  | {
-      type: 'RESOLVE_PENDING_CONFLICT';
-      payload: { conflictId: string; choice: 'keep' | 'use_incoming'; now?: string };
-    }
-  | { type: 'UNDO_UPDATE' }
   | {
       type: 'LOAD_ANALYSIS';
       payload: {
@@ -100,72 +121,114 @@ export type WorkspaceAction =
         piiEntries?: PiiEntry[];
         activeSampleId?: string | null;
         projectTypeOverride?: ProjectType | null;
+        sourceWarning?: SourceWarning | null;
+        submittedAt?: string;
       };
     }
   | {
-      type: 'EDIT_FIELD';
+      type: 'COMMIT_UPDATE';
       payload: {
-        fieldId: string;
+        analysis: BriefAnalysis;
+        sourceEntry?: SourceEntry | null;
+        newPiiEntries?: PiiEntry[];
+        turnRecord?: TurnRecord | null;
+        verificationMeta?: VerificationMeta;
+        clearDraft?: boolean;
+      };
+    }
+  | {
+      type: 'SET_LOOP_STATUS';
+      payload: {
+        loopStatus: WorkspaceLoopStatus;
+        readyNote?: string | null;
+        questionsError?: string | null;
+      };
+    }
+  | {
+      type: 'MERGE_QUESTIONS';
+      payload: {
+        questions: ClarifyingQuestion[];
+        phaseBStatus: PhaseBStatus;
+        loopStatus: 'open' | 'ready';
+        readyNote?: string | null;
+        askedGapIds?: string[];
+      };
+    }
+  | {
+      type: 'SET_COMPOSER_TEXT';
+      payload: { text: string };
+    }
+  | {
+      type: 'TOGGLE_STAGED_OPTION';
+      payload: { questionId: string; optionId: string };
+    }
+  | {
+      type: 'REMOVE_STAGED_OPTION';
+      payload: { questionId: string };
+    }
+  | {
+      type: 'CLEAR_STAGED_DRAFT';
+    }
+  | {
+      type: 'SET_COPIED_SNAPSHOT';
+      payload: { snapshot: CopiedQuestionsSnapshot | null };
+    }
+  | {
+      type: 'UPDATE_FIELD';
+      payload: {
+        fieldKey: FieldKey;
+        label?: string;
         value: string | null;
+        currencyConfirmed?: boolean;
       };
     }
   | {
-      type: 'OVERRIDE_STATUS';
+      type: 'CONFIRM_FIELD';
+      payload: { fieldId: string };
+    }
+  | {
+      type: 'TOGGLE_CHECKLIST_EXCLUDED';
+      payload: { itemId: string; excluded?: boolean };
+    }
+  | {
+      type: 'CONFIRM_CHECKLIST_ITEM';
+      payload: { itemId: string };
+    }
+  | {
+      type: 'ADD_CHECKLIST_ITEM';
+      payload: { label: string; category?: string };
+    }
+  | {
+      type: 'RESOLVE_PENDING_CONFLICT';
       payload: {
-        target: OverrideTarget;
-        id: string;
+        conflictId: string;
+        decision: 'keep_current' | 'use_new';
+        now?: string;
       };
     }
   | {
-      type: 'EDIT_QUESTION';
-      payload: {
-        questionId: string;
-        prompt: string;
-        whyItMatters: string;
-        options?: QuestionOption[];
-      };
+      type: 'DISMISS_QUESTION';
+      payload: { questionId: string; dismissGaps?: boolean };
     }
   | {
-      type: 'ADD_QUESTION';
-      payload: {
-        id: string;
-        prompt: string;
-        whyItMatters: string;
-        linkedGapIds?: string[];
-        options?: QuestionOption[];
-      };
+      type: 'DISMISS_GAP';
+      payload: { gapId: string };
     }
   | {
-      type: 'TOGGLE_DISMISS_QUESTION';
-      payload: {
-        questionId: string;
-        dismissed?: boolean;
-      };
+      type: 'REOPEN_QUESTION';
+      payload: { questionId: string };
+    }
+  | {
+      type: 'DISMISS_SOURCE_WARNING';
+      payload: { sourceId: string };
+    }
+  | {
+      type: 'UNDO_LAST_UPDATE';
     }
   | {
       type: 'SET_PROJECT_TYPE';
       payload: {
         projectType: ProjectType | null;
-      };
-    }
-  | {
-      type: 'SET_ACTIVE_ITEM';
-      payload: {
-        itemId: string | null;
-      };
-    }
-  | {
-      type: 'SET_ACTIVE_PANE';
-      payload: {
-        pane: WorkspacePaneId;
-      };
-    }
-  | {
-      type: 'MERGE_PHASE_B';
-      revision?: number;
-      payload: {
-        questions: ClarifyingQuestion[];
-        phaseBStatus: PhaseBStatus;
       };
     }
   | {
@@ -181,10 +244,6 @@ export type WorkspaceAction =
       payload: { enabled: boolean };
     }
   | {
-      type: 'SET_SHOW_MASKED';
-      payload: { showMasked: boolean };
-    }
-  | {
       type: 'RESET_TO_PASTE';
     }
   | {
@@ -194,10 +253,59 @@ export type WorkspaceAction =
 export function createInitialWorkspaceState(): WorkspaceState {
   return {
     ...INITIAL_WORKSPACE_STATE,
-    updateDraft: newDraft(),
     sources: [],
     piiEntries: [],
+    turns: [],
+    dismissedGapIds: [],
+    askedGapIds: [],
+    stagedSelections: {},
   };
+}
+
+function captureUndo(state: WorkspaceState): WorkspaceUndoSnapshot | null {
+  if (!state.analysis) return null;
+  return {
+    analysis: state.analysis,
+    sources: state.sources,
+    piiEntries: state.piiEntries,
+    turns: state.turns,
+    dismissedGapIds: state.dismissedGapIds,
+    askedGapIds: state.askedGapIds,
+    loopStatus: state.loopStatus,
+    readyNote: state.readyNote,
+    composerText: state.composerText,
+    stagedSelections: { ...state.stagedSelections },
+  };
+}
+
+function uniqueStrings(values: readonly string[]): string[] {
+  return Array.from(new Set(values));
+}
+
+function deriveLoopStatus(
+  analysis: BriefAnalysis,
+  dismissedGapIds: readonly string[],
+): WorkspaceLoopStatus {
+  const hasOpenQuestions = analysis.questions.some(
+    (q) => !q.dismissed && !isQuestionResolved(q),
+  );
+  if (hasOpenQuestions) return 'open';
+  return isBriefEstimateReady(analysis, { dismissedGapIds }) ? 'ready' : 'open';
+}
+
+function mergePiiEntries(
+  existing: readonly PiiEntry[],
+  incoming: readonly PiiEntry[] | undefined,
+): PiiEntry[] {
+  if (!incoming || incoming.length === 0) return [...existing];
+  const seen = new Set(existing.map((e) => e.placeholder));
+  const out = [...existing];
+  for (const entry of incoming) {
+    if (seen.has(entry.placeholder)) continue;
+    seen.add(entry.placeholder);
+    out.push(entry);
+  }
+  return out;
 }
 
 export function workspaceReducer(
@@ -205,96 +313,6 @@ export function workspaceReducer(
   action: WorkspaceAction,
 ): WorkspaceState {
   switch (action.type) {
-    case 'SET_UPDATE_TEXT':
-      return {
-        ...state,
-        updateDraft: { ...state.updateDraft, text: action.text },
-      };
-
-    case 'STAGE_OPTION': {
-      if (
-        action.optionId !== null &&
-        !state.analysis?.questions.some(
-          (q) =>
-            !q.dismissed &&
-            q.id === action.questionId &&
-            q.options.some((o) => o.id === action.optionId),
-        )
-      ) {
-        return state;
-      }
-      const choices = new Map(Object.entries(state.updateDraft.choices));
-      if (action.optionId === null) choices.delete(action.questionId);
-      else choices.set(action.questionId, action.optionId);
-      return {
-        ...state,
-        updateDraft: {
-          ...state.updateDraft,
-          choices: Object.fromEntries(choices),
-        },
-      };
-    }
-
-    case 'COMMIT_UPDATE': {
-      if (action.revision !== state.revision) return state;
-      return {
-        ...state,
-        ...action.result,
-        revision: state.revision + 1,
-        undo: {
-          analysis: state.analysis,
-          verificationMeta: state.verificationMeta,
-          sources: state.sources,
-          piiEntries: state.piiEntries,
-          phaseBStatus: state.phaseBStatus,
-          updateDraft: state.updateDraft,
-        },
-        activeItemId: null,
-        phaseBStatus: 'skipped',
-      };
-    }
-
-    case 'RESOLVE_PENDING_CONFLICT': {
-      if (!state.analysis) return state;
-      const { conflictId, choice, now = new Date().toISOString() } = action.payload;
-      const nextAnalysis = resolvePendingConflictInAnalysis(
-        state.analysis,
-        conflictId,
-        choice,
-        now,
-      );
-      if (nextAnalysis === state.analysis) return state;
-      return {
-        ...state,
-        analysis: nextAnalysis,
-        revision: state.revision + 1,
-        undo: undefined,
-        summary:
-          choice === 'keep'
-            ? 'Kept previous value.'
-            : 'Updated brief with the new value.',
-      };
-    }
-
-    case 'UNDO_UPDATE': {
-      if (!state.undo) return state;
-      return {
-        ...state,
-        ...state.undo,
-        undo: undefined,
-        revision: state.revision + 1,
-        summary: 'Update undone. Your draft is restored.',
-        activeItemId: null,
-      };
-    }
-
-    case 'MERGE_PHASE_B': {
-      if (action.revision !== undefined && action.revision !== state.revision) {
-        return state;
-      }
-      return mergePhaseB(state, action.payload.questions, action.payload.phaseBStatus);
-    }
-
     case 'LOAD_ANALYSIS': {
       const {
         rawText,
@@ -305,196 +323,520 @@ export function workspaceReducer(
         piiEntries = [],
         activeSampleId = null,
         projectTypeOverride = null,
+        sourceWarning = null,
+        submittedAt = new Date().toISOString(),
       } = action.payload;
-      const { undo: _undo, summary: _summary, ...rest } = state;
-      void _undo;
-      void _summary;
-      return {
-        ...rest,
-        revision: state.revision + 1,
-        rawText,
-        updateDraft: newDraft(),
-        sources: [{ id: 'original', label: 'Original brief', text: rawText }],
+
+      const firstSource: SourceEntry = {
+        id: 'src-1',
+        label: 'Source 1: Original brief',
+        text: rawText,
+        submittedAt,
         piiEntries: [...piiEntries],
-        showMasked: false,
+        warning: sourceWarning,
+      };
+      const askedGapIds = uniqueStrings(
+        analysis.questions.flatMap((q) => q.linkedGapIds),
+      );
+      const nextLoopStatus = deriveLoopStatus(analysis, []);
+
+      return {
+        ...state,
+        rawText,
+        sources: [firstSource],
+        piiEntries: [...piiEntries],
         projectTypeOverride,
         analysis,
         verificationMeta,
         source,
         phaseBStatus,
-        activeItemId: null,
-        activePane: 'brief',
         activeSampleId,
+        turns: [],
+        dismissedGapIds: [],
+        askedGapIds,
+        loopStatus: nextLoopStatus,
+        readyNote: null,
+        questionsError: null,
+        composerText: '',
+        stagedSelections: {},
+        copiedQuestionsSnapshot: null,
+        undo: null,
+        revision: state.revision + 1,
       };
     }
 
-    case 'EDIT_FIELD': {
-      if (!state.analysis) return state;
-      const { fieldId, value } = action.payload;
-      const normalizedValue =
-        value === null || value.trim().length === 0 ? null : value;
-      const field = state.analysis.fields.find((f) => f.id === fieldId);
-      if (!field) return state;
+    case 'COMMIT_UPDATE': {
+      const {
+        analysis,
+        sourceEntry = null,
+        newPiiEntries,
+        turnRecord = null,
+        verificationMeta,
+        clearDraft = true,
+      } = action.payload;
 
-      const nextAnalysis = structuredClone(state.analysis);
-      const target = nextAnalysis.fields.find((f) => f.id === fieldId)!;
-      target.value = normalizedValue;
-      target.spanIds = [];
-      target.origin = 'user_override';
-      nextAnalysis.pendingConflicts = (nextAnalysis.pendingConflicts ?? []).filter(
-        (c) => c.targetId !== fieldId,
+      const undo = captureUndo(state);
+      const nextSources = sourceEntry
+        ? [...state.sources, sourceEntry]
+        : state.sources;
+      const nextPiiEntries = mergePiiEntries(
+        state.piiEntries,
+        newPiiEntries ?? sourceEntry?.piiEntries,
       );
-      reconcileFields(nextAnalysis, new Set([target.key]));
+      const nextTurns = turnRecord ? [...state.turns, turnRecord] : state.turns;
 
-      return bumpAnalysisRevision(state, nextAnalysis);
-    }
-
-    case 'OVERRIDE_STATUS': {
-      if (!state.analysis) return state;
-      const { target, id } = action.payload;
-      const nextAnalysis = structuredClone(state.analysis);
-      let changed = false;
-
-      if (target === 'field') {
-        const field = nextAnalysis.fields.find((f) => f.id === id);
-        if (field) {
-          field.origin = 'user_override';
-          reconcileFields(nextAnalysis, new Set([field.key]));
-          changed = true;
-        }
-      } else if (target === 'checklist') {
-        const item = nextAnalysis.checklist.find((c) => c.id === id);
-        if (item) {
-          item.origin = 'user_override';
-          item.status = 'confirmed';
-          nextAnalysis.conflicts = recheckClashes(nextAnalysis, new Set(['checklist']));
-          changed = true;
-        }
-      } else if (target === 'ambiguous') {
-        const item = nextAnalysis.ambiguousItems.find((a) => a.id === id);
-        if (item) {
-          item.origin = 'user_override';
-          changed = true;
-        }
-      }
-
-      return changed ? bumpAnalysisRevision(state, nextAnalysis) : state;
-    }
-
-    case 'EDIT_QUESTION': {
-      if (!state.analysis) return state;
-      const { questionId, options } = action.payload;
-      const prompt = action.payload.prompt.trim();
-      const whyItMatters = action.payload.whyItMatters.trim();
-      if (!prompt) return state;
-
-      let changed = false;
-      const questions = state.analysis.questions.map((question) => {
-        if (question.id !== questionId) return question;
-        changed = true;
-        const nextOptions = options
-          ? options.map((opt) => ({
-              ...opt,
-              effects: undefined,
-              text: opt.text.trim() || opt.text,
-              impact: opt.impact.trim() || 'Impact pending confirmation.',
-            }))
-          : question.options;
-        const updatedResolvedValue =
-          question.selectedOptionId !== null &&
-          question.responseStatus !== 'answered_custom'
-            ? (nextOptions.find((o) => o.id === question.selectedOptionId)?.text ??
-              question.resolvedValue)
-            : question.resolvedValue;
-
-        return {
-          ...question,
-          prompt,
-          whyItMatters: whyItMatters || question.whyItMatters,
-          options: nextOptions,
-          resolvedValue: updatedResolvedValue,
-          origin: 'user_override' as const,
-        };
-      });
-
-      if (!changed) return state;
-      const choices = { ...state.updateDraft.choices };
-      delete choices[questionId];
       return {
         ...state,
-        analysis: { ...state.analysis, questions },
+        sources: nextSources,
+        piiEntries: nextPiiEntries,
+        analysis,
+        verificationMeta: verificationMeta ?? state.verificationMeta,
+        turns: nextTurns,
+        composerText: clearDraft ? '' : state.composerText,
+        stagedSelections: clearDraft ? {} : state.stagedSelections,
+        questionsError: null,
+        undo,
         revision: state.revision + 1,
-        undo: undefined,
-        summary: undefined,
-        updateDraft: { ...state.updateDraft, choices },
       };
     }
 
-    case 'ADD_QUESTION': {
+    case 'SET_LOOP_STATUS':
+      return {
+        ...state,
+        loopStatus: action.payload.loopStatus,
+        readyNote:
+          action.payload.readyNote !== undefined
+            ? action.payload.readyNote
+            : state.readyNote,
+        questionsError:
+          action.payload.questionsError !== undefined
+            ? action.payload.questionsError
+            : action.payload.loopStatus === 'error'
+              ? state.questionsError
+              : null,
+      };
+
+    case 'MERGE_QUESTIONS': {
       if (!state.analysis) return state;
-      const prompt = action.payload.prompt.trim();
-      if (!prompt) return state;
-      const whyItMatters =
-        action.payload.whyItMatters.trim() || 'Added manually during brief review.';
-      const existingIds = new Set(state.analysis.questions.map((q) => q.id));
-      let nextId = action.payload.id.trim() || 'custom-q-1';
-      let suffix = 2;
-      while (existingIds.has(nextId)) {
-        nextId = `${action.payload.id.trim() || 'custom-q'}-${suffix++}`;
-      }
-      const maxRank = state.analysis.questions.reduce(
-        (max, q) => Math.max(max, q.rank),
-        0,
+      const {
+        questions: incoming,
+        phaseBStatus,
+        loopStatus,
+        readyNote = null,
+        askedGapIds: extraAsked = [],
+      } = action.payload;
+
+      // Preserve answered, needs_confirmation, dismissed, and custom questions.
+      const kept = state.analysis.questions.filter(
+        (q) =>
+          q.isCustom ||
+          q.dismissed ||
+          isQuestionResolved(q) ||
+          q.responseStatus === 'needs_confirmation',
       );
-      const newQuestion: ClarifyingQuestion = {
-        id: nextId,
-        rank: maxRank + 1,
-        prompt,
-        whyItMatters,
-        linkedGapIds: action.payload.linkedGapIds ?? [],
-        options: action.payload.options ?? [],
-        selectedOptionId: null,
-        resolvedValue: null,
-        origin: 'user_override',
-        isCustom: true,
-        clientResponse: null,
-        responseStatus: 'open',
-        respondedAt: null,
-        dismissed: false,
+      const existingOpenById = new Map(
+        state.analysis.questions
+          .filter((q) => !kept.includes(q))
+          .map((q) => [q.id, q]),
+      );
+      const usedIds = new Set(kept.map((q) => q.id));
+      const makeUniqueQuestion = (q: ClarifyingQuestion): ClarifyingQuestion => {
+        if (!usedIds.has(q.id)) {
+          usedIds.add(q.id);
+          return q;
+        }
+        let suffix = 2;
+        while (usedIds.has(`${q.id}-${suffix}`)) {
+          suffix += 1;
+        }
+        const nextId = `${q.id}-${suffix}`;
+        usedIds.add(nextId);
+        return {
+          ...q,
+          id: nextId,
+          options: q.options.map((opt) => ({
+            ...opt,
+            id: `${nextId}-${opt.label.toLowerCase()}`,
+          })),
+        };
       };
-      return bumpAnalysisRevision(state, {
-        ...state.analysis,
-        questions: [...state.analysis.questions, newQuestion],
-      });
+
+      const appended: ClarifyingQuestion[] = [];
+      for (const q of incoming) {
+        // Skip duplicate question covering an already-dismissed gap only (if ALL linked gaps dismissed)
+        if (
+          q.linkedGapIds.length > 0 &&
+          q.linkedGapIds.every((id) => state.dismissedGapIds.includes(id))
+        ) {
+          continue;
+        }
+        // Keep existing open question object if already present (preserves staged selection)
+        const existingOpen = existingOpenById.get(q.id);
+        if (existingOpen && !usedIds.has(existingOpen.id)) {
+          usedIds.add(existingOpen.id);
+          appended.push(existingOpen);
+          continue;
+        }
+        // Never drop a fresh follow-up question just because the LLM reused an ID
+        // like "q-1" or "q-currency" from an already-answered or dismissed question.
+        appended.push(makeUniqueQuestion(q));
+      }
+
+      const nextQuestions = [...kept, ...appended];
+      const nextAsked = uniqueStrings([
+        ...state.askedGapIds,
+        ...extraAsked,
+        ...appended.flatMap((q) => q.linkedGapIds),
+      ]);
+
+      return {
+        ...state,
+        analysis: {
+          ...state.analysis,
+          questions: nextQuestions,
+        },
+        phaseBStatus,
+        loopStatus,
+        readyNote,
+        questionsError: null,
+        askedGapIds: nextAsked,
+      };
     }
 
-    case 'TOGGLE_DISMISS_QUESTION': {
+    case 'SET_COMPOSER_TEXT':
+      if (state.composerText === action.payload.text) return state;
+      return { ...state, composerText: action.payload.text };
+
+    case 'TOGGLE_STAGED_OPTION': {
+      const { questionId, optionId } = action.payload;
+      const current = state.stagedSelections[questionId];
+      const next = { ...state.stagedSelections };
+      if (current === optionId) {
+        delete next[questionId];
+      } else {
+        next[questionId] = optionId;
+      }
+      return { ...state, stagedSelections: next };
+    }
+
+    case 'REMOVE_STAGED_OPTION': {
+      if (!(action.payload.questionId in state.stagedSelections)) return state;
+      const next = { ...state.stagedSelections };
+      delete next[action.payload.questionId];
+      return { ...state, stagedSelections: next };
+    }
+
+    case 'CLEAR_STAGED_DRAFT':
+      if (
+        state.composerText === '' &&
+        Object.keys(state.stagedSelections).length === 0
+      ) {
+        return state;
+      }
+      return { ...state, composerText: '', stagedSelections: {} };
+
+    case 'SET_COPIED_SNAPSHOT':
+      return { ...state, copiedQuestionsSnapshot: action.payload.snapshot };
+
+    case 'UPDATE_FIELD': {
       if (!state.analysis) return state;
-      const { questionId, dismissed } = action.payload;
-      let changed = false;
-      const questions = state.analysis.questions.map((question) => {
-        if (question.id !== questionId) return question;
-        const nextDismissed = dismissed ?? !question.dismissed;
-        if (Boolean(question.dismissed) === nextDismissed) return question;
-        changed = true;
-        return { ...question, dismissed: nextDismissed };
-      });
-      if (!changed) return state;
-      return bumpAnalysisRevision(state, { ...state.analysis, questions });
+      const { fieldKey, label, value, currencyConfirmed } = action.payload;
+      const undo = captureUndo(state);
+      const trimmed = value === null ? null : value.trim();
+      const idx = state.analysis.fields.findIndex((f) => f.key === fieldKey);
+      const fields = [...state.analysis.fields];
+
+      if (idx !== -1) {
+        fields[idx] = {
+          ...fields[idx],
+          value: trimmed && trimmed.length > 0 ? trimmed : null,
+          origin: 'user_override',
+          ...(currencyConfirmed !== undefined ? { currencyConfirmed } : {}),
+        };
+      } else {
+        fields.push({
+          id: `f-${fieldKey}`,
+          key: fieldKey,
+          label: label ?? FIELD_LABELS[fieldKey],
+          value: trimmed && trimmed.length > 0 ? trimmed : null,
+          origin: 'user_override',
+          spanIds: [],
+          ...(currencyConfirmed !== undefined ? { currencyConfirmed } : {}),
+        });
+      }
+
+      const draft = { ...state.analysis, fields };
+      const conflicts = recheckClashes(draft, new Set([fieldKey]));
+      const nextAnalysis = { ...draft, conflicts };
+
+      return {
+        ...state,
+        analysis: nextAnalysis,
+        loopStatus: deriveLoopStatus(nextAnalysis, state.dismissedGapIds),
+        undo,
+        revision: state.revision + 1,
+      };
+    }
+
+    case 'CONFIRM_FIELD': {
+      if (!state.analysis) return state;
+      const target = state.analysis.fields.find(
+        (f) => f.id === action.payload.fieldId,
+      );
+      if (!target) return state;
+      const undo = captureUndo(state);
+      const fields = state.analysis.fields.map((f) =>
+        f.id === action.payload.fieldId
+          ? { ...f, origin: 'user_override' as const }
+          : f,
+      );
+      const nextAnalysis = { ...state.analysis, fields };
+      return {
+        ...state,
+        analysis: nextAnalysis,
+        loopStatus: deriveLoopStatus(nextAnalysis, state.dismissedGapIds),
+        undo,
+        revision: state.revision + 1,
+      };
+    }
+
+    case 'TOGGLE_CHECKLIST_EXCLUDED': {
+      if (!state.analysis) return state;
+      const target = state.analysis.checklist.find(
+        (c) => c.id === action.payload.itemId,
+      );
+      if (!target) return state;
+      const undo = captureUndo(state);
+      const nextExcluded =
+        action.payload.excluded !== undefined
+          ? action.payload.excluded
+          : !target.excluded;
+      const checklist = state.analysis.checklist.map((c) =>
+        c.id === action.payload.itemId
+          ? {
+              ...c,
+              excluded: nextExcluded,
+              origin: 'user_override' as const,
+            }
+          : c,
+      );
+      const draft = { ...state.analysis, checklist };
+      const conflicts = recheckClashes(draft, new Set(['checklist']));
+      const nextAnalysis = { ...draft, conflicts };
+      return {
+        ...state,
+        analysis: nextAnalysis,
+        loopStatus: deriveLoopStatus(nextAnalysis, state.dismissedGapIds),
+        undo,
+        revision: state.revision + 1,
+      };
+    }
+
+    case 'CONFIRM_CHECKLIST_ITEM': {
+      if (!state.analysis) return state;
+      const target = state.analysis.checklist.find(
+        (c) => c.id === action.payload.itemId,
+      );
+      if (!target) return state;
+      const undo = captureUndo(state);
+      const checklist = state.analysis.checklist.map((c) =>
+        c.id === action.payload.itemId
+          ? {
+              ...c,
+              origin: 'user_override' as const,
+              status: 'confirmed' as const,
+              excluded: false,
+            }
+          : c,
+      );
+      const draft = { ...state.analysis, checklist };
+      const conflicts = recheckClashes(draft, new Set(['checklist']));
+      const nextAnalysis = { ...draft, conflicts };
+      return {
+        ...state,
+        analysis: nextAnalysis,
+        undo,
+        revision: state.revision + 1,
+      };
+    }
+
+    case 'ADD_CHECKLIST_ITEM': {
+      if (!state.analysis) return state;
+      const label = action.payload.label.trim();
+      if (!label) return state;
+      const undo = captureUndo(state);
+      const used = new Set(state.analysis.checklist.map((c) => c.id));
+      let id = `chk-user-${state.analysis.checklist.length + 1}`;
+      let n = 2;
+      while (used.has(id)) {
+        id = `chk-user-${state.analysis.checklist.length + n}`;
+        n += 1;
+      }
+      const checklist = [
+        ...state.analysis.checklist,
+        {
+          id,
+          label,
+          category: action.payload.category?.trim() || 'Scope',
+          origin: 'user_override' as const,
+          spanIds: [],
+          status: 'confirmed' as const,
+          excluded: false,
+        },
+      ];
+      const draft = { ...state.analysis, checklist };
+      const conflicts = recheckClashes(draft, new Set(['checklist']));
+      const nextAnalysis = { ...draft, conflicts };
+      return {
+        ...state,
+        analysis: nextAnalysis,
+        undo,
+        revision: state.revision + 1,
+      };
+    }
+
+    case 'RESOLVE_PENDING_CONFLICT': {
+      if (!state.analysis) return state;
+      const undo = captureUndo(state);
+      const { analysis: nextAnalysis } = resolvePendingConflict(
+        state.analysis,
+        action.payload.conflictId,
+        action.payload.decision,
+        { dismissedGapIds: state.dismissedGapIds, now: action.payload.now },
+      );
+      return {
+        ...state,
+        analysis: nextAnalysis,
+        loopStatus: deriveLoopStatus(nextAnalysis, state.dismissedGapIds),
+        undo,
+        revision: state.revision + 1,
+      };
+    }
+
+    case 'DISMISS_QUESTION': {
+      if (!state.analysis) return state;
+      const target = state.analysis.questions.find(
+        (q) => q.id === action.payload.questionId,
+      );
+      if (!target) return state;
+      const undo = captureUndo(state);
+      const dismissGaps = action.payload.dismissGaps ?? true;
+      const questions = state.analysis.questions.map((q) =>
+        q.id === target.id ? { ...q, dismissed: true } : q,
+      );
+      const nextDismissed = dismissGaps
+        ? uniqueStrings([...state.dismissedGapIds, ...target.linkedGapIds])
+        : state.dismissedGapIds;
+      const nextStaged = { ...state.stagedSelections };
+      delete nextStaged[target.id];
+      const nextAnalysis = { ...state.analysis, questions };
+      return {
+        ...state,
+        analysis: nextAnalysis,
+        dismissedGapIds: nextDismissed,
+        stagedSelections: nextStaged,
+        loopStatus: deriveLoopStatus(nextAnalysis, nextDismissed),
+        undo,
+        revision: state.revision + 1,
+      };
+    }
+
+    case 'DISMISS_GAP': {
+      if (!state.analysis) return state;
+      if (state.dismissedGapIds.includes(action.payload.gapId)) return state;
+      const undo = captureUndo(state);
+      const nextDismissed = [...state.dismissedGapIds, action.payload.gapId];
+      return {
+        ...state,
+        dismissedGapIds: nextDismissed,
+        loopStatus: deriveLoopStatus(state.analysis, nextDismissed),
+        undo,
+        revision: state.revision + 1,
+      };
+    }
+
+    case 'REOPEN_QUESTION': {
+      if (!state.analysis) return state;
+      const target = state.analysis.questions.find(
+        (q) => q.id === action.payload.questionId,
+      );
+      if (!target) return state;
+      const undo = captureUndo(state);
+      const questions = state.analysis.questions.map((q) =>
+        q.id === target.id
+          ? {
+              ...q,
+              selectedOptionId: null,
+              resolvedValue: null,
+              clientResponse: null,
+              responseStatus: 'open' as const,
+              answerOrigin: undefined,
+              answerSpanIds: undefined,
+              settledGapIds: [],
+              respondedAt: null,
+              dismissed: false,
+              prismNote: undefined,
+            }
+          : q,
+      );
+      // Restore linked gaps if no other still-dismissed question suppresses them.
+      const stillDismissedGaps = new Set(
+        questions.filter((q) => q.dismissed).flatMap((q) => q.linkedGapIds),
+      );
+      const restoredGapIds = new Set(
+        target.linkedGapIds.filter((id) => !stillDismissedGaps.has(id)),
+      );
+      const nextDismissedGapIds = target.dismissed
+        ? state.dismissedGapIds.filter((id) => !restoredGapIds.has(id))
+        : state.dismissedGapIds;
+      const nextAnalysis = { ...state.analysis, questions };
+      return {
+        ...state,
+        analysis: nextAnalysis,
+        dismissedGapIds: nextDismissedGapIds,
+        loopStatus: deriveLoopStatus(nextAnalysis, nextDismissedGapIds),
+        readyNote: null,
+        undo,
+        revision: state.revision + 1,
+      };
+    }
+
+    case 'DISMISS_SOURCE_WARNING': {
+      const nextSources = state.sources.map((src) =>
+        src.id === action.payload.sourceId && src.warning
+          ? { ...src, warning: { ...src.warning, dismissed: true } }
+          : src,
+      );
+      return { ...state, sources: nextSources };
+    }
+
+    case 'UNDO_LAST_UPDATE': {
+      if (!state.undo) return state;
+      const snap = state.undo;
+      return {
+        ...state,
+        analysis: snap.analysis,
+        sources: snap.sources,
+        rawText: snap.sources[0]?.text ?? state.rawText,
+        piiEntries: snap.piiEntries,
+        turns: snap.turns,
+        dismissedGapIds: snap.dismissedGapIds,
+        askedGapIds: snap.askedGapIds,
+        loopStatus: snap.loopStatus,
+        readyNote: snap.readyNote,
+        composerText: snap.composerText,
+        stagedSelections: { ...snap.stagedSelections },
+        questionsError: null,
+        undo: null,
+        revision: state.revision + 1,
+      };
     }
 
     case 'SET_PROJECT_TYPE':
       return {
         ...state,
         projectTypeOverride: action.payload.projectType,
-        revision: state.revision + 1,
       };
-
-    case 'SET_ACTIVE_ITEM':
-      return { ...state, activeItemId: action.payload.itemId };
-
-    case 'SET_ACTIVE_PANE':
-      return { ...state, activePane: action.payload.pane };
 
     case 'SET_PII_ENABLED':
       return { ...state, piiEnabled: action.payload.enabled };
@@ -505,133 +847,31 @@ export function workspaceReducer(
     case 'SET_MASK_NAMES':
       return { ...state, maskNames: action.payload.enabled };
 
-    case 'SET_SHOW_MASKED':
-      return { ...state, showMasked: action.payload.showMasked };
-
     case 'RESET_TO_PASTE':
       return {
         ...state,
-        revision: state.revision + 1,
-        undo: undefined,
-        summary: undefined,
         rawText: '',
-        updateDraft: newDraft(),
         sources: [],
         piiEntries: [],
-        showMasked: false,
         analysis: null,
         verificationMeta: null,
         source: null,
         phaseBStatus: null,
-        activeItemId: null,
-        activePane: 'source',
         activeSampleId: null,
+        turns: [],
+        dismissedGapIds: [],
+        askedGapIds: [],
+        loopStatus: 'idle',
+        readyNote: null,
+        questionsError: null,
+        composerText: '',
+        stagedSelections: {},
+        copiedQuestionsSnapshot: null,
+        undo: null,
+        revision: state.revision + 1,
       };
 
     case 'CLEAR_SESSION':
       return createInitialWorkspaceState();
   }
-}
-
-function bumpAnalysisRevision(
-  state: WorkspaceState,
-  analysis: BriefAnalysis,
-): WorkspaceState {
-  const choices = Object.entries(state.updateDraft.choices).filter(([id, option]) =>
-    analysis.questions.some(
-      (q) =>
-        q.id === id &&
-        !q.dismissed &&
-        q.options.some((o) => o.id === option) &&
-        state.analysis?.questions.find((prev) => prev.id === q.id)?.resolvedValue ===
-          q.resolvedValue,
-    ),
-  );
-  return {
-    ...state,
-    analysis,
-    revision: state.revision + 1,
-    undo: undefined,
-    summary: undefined,
-    updateDraft: {
-      ...state.updateDraft,
-      choices: Object.fromEntries(choices),
-    },
-  };
-}
-
-function mergePhaseB(
-  state: WorkspaceState,
-  incomingQuestions: ClarifyingQuestion[],
-  phaseBStatus: PhaseBStatus,
-): WorkspaceState {
-  if (!state.analysis) return state;
-
-  const existingById = new Map<string, ClarifyingQuestion>();
-  const coveredGapIds = new Set<string>();
-  const existingPrompts = new Set<string>();
-  const normalizePrompt = (prompt: string) =>
-    prompt.trim().toLowerCase().replace(/[^a-z0-9]+/g, ' ').trim();
-
-  for (const existing of state.analysis.questions) {
-    existingById.set(existing.id, existing);
-    const normPrompt = normalizePrompt(existing.prompt);
-    if (normPrompt) existingPrompts.add(normPrompt);
-    // Treat both open and already-answered questions as covering their gaps so
-    // retries/regenerations never re-ask the same topic under a new ID.
-    if (!existing.dismissed) {
-      const ids = isQuestionResolved(existing)
-        ? (existing.settledGapIds ?? existing.linkedGapIds)
-        : existing.linkedGapIds;
-      for (const id of ids) coveredGapIds.add(id);
-    }
-  }
-
-  const mergedById = new Map<string, ClarifyingQuestion>(existingById);
-  const seenIncomingIds = new Set<string>();
-  for (const incoming of incomingQuestions) {
-    if (seenIncomingIds.has(incoming.id)) continue;
-    seenIncomingIds.add(incoming.id);
-    const existing = existingById.get(incoming.id);
-    if (!existing) {
-      const normPrompt = normalizePrompt(incoming.prompt);
-      if (normPrompt && existingPrompts.has(normPrompt)) continue;
-      if (
-        incoming.linkedGapIds.length > 0 &&
-        incoming.linkedGapIds.every((id) => coveredGapIds.has(id))
-      ) {
-        continue;
-      }
-      if (normPrompt) existingPrompts.add(normPrompt);
-      for (const id of incoming.linkedGapIds) coveredGapIds.add(id);
-      mergedById.set(incoming.id, incoming);
-      continue;
-    }
-    if (
-      existing.origin === 'user_override' ||
-      existing.isCustom ||
-      existing.dismissed ||
-      existing.selectedOptionId !== null ||
-      existing.resolvedValue !== null ||
-      existing.responseStatus === 'answered_custom' ||
-      existing.responseStatus === 'answered_option'
-    ) {
-      continue;
-    }
-    mergedById.set(incoming.id, {
-      ...incoming,
-      selectedOptionId: existing.selectedOptionId,
-      resolvedValue: existing.resolvedValue,
-    });
-  }
-
-  const questions = Array.from(mergedById.values()).sort((a, b) => a.rank - b.rank);
-  return {
-    ...state,
-    phaseBStatus,
-    analysis: {
-      ...state.analysis,
-      questions,
-    },
-  };
 }
