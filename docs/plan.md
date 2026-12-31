@@ -50,7 +50,7 @@
 - **Verifier (`verifier.ts`):** Exact `indexOf` → normalized `normToOrig` (CRLF, whitespace, lowercase, smart quotes/dashes, zero-width chars) → sorted non-overlapping render runs. Any item referencing an unverified/missing span downgrades to `needs_review` (`Unverified`).
 - **PII (`pii.ts`):** Offset-safe reversible `piiEntries`, URL exclusion zone when `maskUrls: false`, ID/budget guards, collision-free placeholders.
 - **Readiness / Graph / Clash:** Pure selectors (`tbc`/`ai_suggestion`/`needs_review` excluded from confirmed counts; `graph.ts` prunes dangling IDs and downgrades span-less `quote` items; 4 Scope-Clash rules keep raw claims verbatim).
-- **R1 → R2 deltas:** Zod v4 + cached `z.toJSONSchema()` (no LangChain); highlight+scroll mandatory (SVG Bezier Lean); flat `brief.json` + static Knowledge Graph preview graphic now vs interactive React Flow in R3; editable questions + shared brief updates planned in R2; explicit `Unverified` downgrade badge; reversible PII + opt-in URLs + `sessionStorage` only; 3-provider `$0` fallback + `Demo fallback`.
+- **R1 → R2 deltas:** Zod v4 + cached `z.toJSONSchema()` (no LangChain); highlight+scroll mandatory (SVG Bezier Lean); flat `brief.json` + static Knowledge Graph preview graphic now vs interactive React Flow in R3; editable questions + shared brief updates in R2; explicit `Unverified` downgrade badge; reversible PII + opt-in URLs + `sessionStorage` only; 3-provider `$0` fallback + `Demo fallback`.
 
 <details>
 <summary>Earlier pipeline audit (historical findings before the question and reliability work)</summary>
@@ -73,7 +73,7 @@ See [tasks.md](tasks.md) for completed fixes. The results plan below supersedes 
 
 ## Results workspace implementation plan
 
-**Planned change.** A user can select several answers, paste a client message, or do both and press **Update brief** once. The brief stays readable throughout. Every update should make it easy to see what changed, what still blocks an estimate and where the evidence came from.
+A user can select several answers, paste a client message, or do both and press **Update brief** once. The brief stays readable throughout. Every update should make it easy to see what changed, what still blocks an estimate and where the evidence came from.
 
 ### 1. Establish one project state
 
@@ -134,7 +134,7 @@ Keep interactive/LLM-heavy R3 upgrades out of R2 code, but show **clearly badged
 | # | R2 Baseline | R3 Upgrade | Target Metric |
 | --- | --- | --- | --- |
 | 1 | Quote verifier + 4 rule-based Scope-Clash checks (+ R3 note) | **Multi-Signal Scope-Clash & Eval Engine:** contradiction graph, fuzzy repair hints, 25+ messy-brief regression suite | Hallucination catch rate, precision/recall |
-| 2 | Batch answers + verified shared updates (planned) | **Diff-Gated Multi-Turn Reply Loop:** stance tags, Accept/Reject/Edit diff, versioned changelog + undo | Zero silent overwrites on ambiguous replies |
+| 2 | Batch answers + verified shared updates | **Diff-Gated Multi-Turn Reply Loop:** stance tags, Accept/Reject/Edit diff, versioned changelog + undo | Zero silent overwrites on ambiguous replies |
 | 3 | Flat valid `brief.json` + static Knowledge Graph SVG preview (+ R3 export tabs) | **Interactive Dependency Graph & Handoff Pack:** `@xyflow/react@13.1.0` DAG, critical-path highlight, `PRD.md` / `SPEC.md` / GitHub Issues | Validated exports + blocker-path highlight |
 
 ## Edge-Case Matrix (QA Criteria)
@@ -165,5 +165,5 @@ Keep interactive/LLM-heavy R3 upgrades out of R2 code, but show **clearly badged
 
 ## Decisions Status
 
-- **Resolved:** `8,000`-char overflow threshold & 3-provider routing; `GROQ_FALLBACK_MODEL=openai/gpt-oss-20b` default (avoids Groq's 1,000 OTPM cap on `qwen/qwen3.8-27b`; env-swappable); 4 frozen sample fixtures in `src/lib/samples/`; shared results updates planned to replace individual reply boxes; keep `brief.json` `schemaVersion: '1.0'` with additive defaulted fields; R3 placeholders limited to `BriefExportDrawer` (static Knowledge Graph SVG preview graphic with live node/edge counts + disabled `PRD.md` / `SPEC.md` / `GitHub Issues` preview tabs; no diff/eval teasers in main 3 panes; interactive `@xyflow/react@13.1.0` DAG stays R3).
-- **Open:** Implement and verify the results plan before final visual polish and Round 2 PDF screenshots.
+- **Resolved:** `8,000`-char overflow threshold & 3-provider routing; `GROQ_FALLBACK_MODEL=openai/gpt-oss-20b` default (avoids Groq's 1,000 OTPM cap on `qwen/qwen3.8-27b`; env-swappable); 4 frozen sample fixtures in `src/lib/samples/`; shared results updates replace individual reply boxes; keep `brief.json` `schemaVersion: '1.0'` with additive defaulted fields; R3 placeholders limited to `BriefExportDrawer` (static Knowledge Graph SVG preview graphic with live node/edge counts + disabled `PRD.md` / `SPEC.md` / `GitHub Issues` preview tabs; no diff/eval teasers in main 3 panes; interactive `@xyflow/react@13.1.0` DAG stays R3).
+- **Open:** Check live update extraction before final visual polish and Round 2 PDF screenshots.

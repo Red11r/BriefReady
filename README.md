@@ -7,9 +7,9 @@ Client brief clarity workspace that turns messy WhatsApp/email briefs into verif
 ## 30-Second Smoke Test
 
 1. Open the app (no login, zero DB). Optionally toggle **PII Mask** (ON by default; URL masking opt-in) or **AI Disclosure**.
-2. Click any built-in sample chip (`Demo fallback` badge, instant `$0`).
+2. Choose a sample, then click **Analyze brief**.
 3. Inspect the 3 panes: **Source** (verified/ambiguous highlights + Missing/TBC tray), **Brief** (Readiness %, Scope-Clash, editable fields/checklist), **Questions** (blocker-ranked A/B/C).
-4. Pick an A/B/C option or edit a field → origin tags `Confirmed by user` and Readiness % rises.
+4. Select answers, paste a reply in the shared input, or do both. Press **Update brief**. Verify the new fields and review any conflicts. **Undo last update** restores the previous brief and draft until another edit or reload.
 5. Click **Copy for Client** (WhatsApp/Email) or open **Export `brief.json`**.
 
 ## Local Setup
@@ -39,7 +39,7 @@ Configure optional keys in `.env` (never commit `.env`): `GROQ_API_KEY`, `ADAPTI
 
 ```text
 src/
-  app/                         # App Router shell, globals.css, /api/analyze, /api/questions
+  app/                         # App Router shell, globals.css, /api/analyze, /api/update, /api/questions
   components/
     header/                    # AppHeader, PII toggles, legend, AiDisclosureModal
     landing/                   # LandingView (15k char cap, 4 sample chips)

@@ -16,7 +16,7 @@ import { useEffect, useMemo, useRef, useState } from 'react';
 import { StatusBadge } from '@/components/ui/StatusBadge';
 import { scrollWithinPane } from '@/components/workspace/scroll-within-pane';
 import type { BriefAnalysis, ChecklistStatus, ProjectType } from '@/lib/contracts';
-import { computeReadiness, getReadinessTone, type ReadinessTone } from '@/lib/readiness';
+import { computeReadiness, getReadinessTone, isQuestionResolved, type ReadinessTone } from '@/lib/readiness';
 
 export interface BriefPaneProps {
   analysis: BriefAnalysis;
@@ -81,6 +81,11 @@ export function BriefPane({
     [analysis, projectType],
   );
 
+  const uncertain = analysis.ambiguousItems.filter(item =>
+    item.origin === 'needs_review' && analysis.spans.some(s => s.id === item.spanId && s.sourceId));
+  const decisions = analysis.questions.filter(q =>
+    isQuestionResolved(q) && !q.review && q.resolvedValue &&
+    !analysis.fields.some(f => f.value === q.resolvedValue));
   const meterColorClass = METER_TONE_CLASSES[getReadinessTone(readiness.score)];
 
   useEffect(() => {
@@ -136,7 +141,7 @@ export function BriefPane({
               id="heading-brief"
               className="font-display text-lg font-medium tracking-[-0.02em] text-ink"
             >
-              Verified Brief
+              Project brief
             </h2>
           </div>
           <div className="flex items-center gap-1.5 text-ink">
@@ -176,7 +181,7 @@ export function BriefPane({
             {readiness.confirmedChecklist}/{readiness.totalChecklist} checklist
           </span>
           <span>·</span>
-          <span>{readiness.openBlockers} blockers</span>
+          <span>{readiness.openBlockers} {readiness.openBlockers === 1 ? 'blocker' : 'blockers'}</span>
           {readiness.conflictCount > 0 && (
             <span className="inline-flex items-center gap-1 font-medium text-badge-clash-fg">
               <Lightning
@@ -264,6 +269,19 @@ export function BriefPane({
               );
             })}
           </ul>
+        </div>
+      )}
+
+      {uncertain.length > 0 && (
+        <div className="space-y-2 text-xs">
+          <h3 className="inline-flex items-center gap-1 font-semibold text-badge-unverified-fg">
+            <WarningCircle size={15} /> Needs clarification
+          </h3>
+          {uncertain.map(item => (
+            <button type="button" key={item.id} onClick={() => onSelectItem(item.spanId)}
+              className="block break-words text-left hover:underline">{item.term}</button>
+          ))}
+          <p className="text-ink-muted">Add a clear answer below to update the brief.</p>
         </div>
       )}
 
@@ -398,6 +416,34 @@ export function BriefPane({
         )}
       </div>
 
+      {analysis.missingItems.length > 0 && (
+        <div className="space-y-2 border-t border-line pt-4">
+          <h3 className="text-xs font-semibold">Still needed</h3>
+          <div className="flex flex-wrap gap-1.5">
+            {analysis.missingItems.map(item => (
+              <button key={item.id} type="button" onClick={() => onSelectItem(item.id)}
+                className="inline-flex items-center gap-1 rounded-lg border border-line px-2 py-1.5 text-left text-xs hover:bg-surface">
+                {item.severity === 'blocker' && <WarningCircle size={14} className="shrink-0 text-badge-clash-fg" aria-label="Blocker" />}
+                {item.label}
+              </button>
+            ))}
+          </div>
+        </div>
+      )}
+      {decisions.length > 0 && (
+        <div className="space-y-3 border-t border-line pt-4">
+          <h3 className="text-xs font-semibold">Decisions</h3>
+          {decisions.map(q => (
+            <button type="button" key={q.id} className="block w-full space-y-1 text-left text-xs hover:underline"
+              onClick={() => onSelectItem(q.answerSpanIds?.[0] ?? q.id)}>
+              <span className="block text-ink-muted">{q.prompt}</span>
+              <span className="block break-words font-medium">{q.resolvedValue}</span>
+              <StatusBadge variant={q.answerOrigin ?? 'user_override'} size="sm" />
+            </button>
+          ))}
+        </div>
+      )}
+
       {/* Checklist */}
       <div className="space-y-2 border-t border-line pt-5">
         <h3 className="flex items-center gap-1.5 text-xs font-semibold text-ink">
@@ -440,7 +486,7 @@ export function BriefPane({
                       className="min-w-0 flex-1 text-left focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ink"
                     >
                       <p className="text-xs font-medium text-ink">
-                        {item.label}
+                        {item.excluded ? 'Out of scope · ' : ''}{item.label}
                       </p>
                       <p className="mt-1 flex flex-wrap items-center gap-x-2 text-[11px] text-ink-muted">
                         <span>{item.category}</span>

@@ -501,6 +501,8 @@ export function projectsReducer(
       let changed = false;
       const isContentMutation =
         wsAction.type === 'LOAD_ANALYSIS' ||
+        wsAction.type === 'COMMIT_UPDATE' ||
+        wsAction.type === 'UNDO_UPDATE' ||
         wsAction.type === 'EDIT_FIELD' ||
         wsAction.type === 'OVERRIDE_STATUS' ||
         wsAction.type === 'RESOLVE_QUESTION' ||
@@ -665,7 +667,7 @@ export function loadProjectsState(): ProjectsState | null {
 export function saveProjectsState(state: ProjectsState): void {
   if (typeof window === 'undefined') return;
   try {
-    window.sessionStorage.setItem(PROJECTS_STORAGE_KEY, JSON.stringify(state));
+    window.sessionStorage.setItem(PROJECTS_STORAGE_KEY, JSON.stringify(state, (key, value) => key === 'undo' ? undefined : value));
   } catch {
     // Ignore storage quota or private-mode security errors
   }

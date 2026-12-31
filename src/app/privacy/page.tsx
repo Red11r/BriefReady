@@ -36,6 +36,12 @@ const LOCAL_PROTECTIONS = [
       'Off by default because links can carry project or scope context. Flip Link masking anytime inside Settings.',
   },
   {
+    title: 'Brief updates',
+    state: 'On submit',
+    tone: 'text-ink-muted',
+    detail: 'Only the new message and matching context such as open question prompts and labels go to extraction. They use the same masking settings. Prior messages stay in this tab.',
+  },
+  {
     title: 'Phase B retries',
     state: 'Re-masked',
     tone: 'text-badge-override-fg',
@@ -56,7 +62,7 @@ const DETERMINISTIC_ITEMS = [
 const AI_ITEMS = [
   'Phase A: extracts structured claims from PII-masked text fenced as untrusted data',
   'Phase B: ranks A/B/C blocker questions from verified structured gaps only',
-  'Never touches raw contact details when masking is enabled',
+  'Text updates use your masking settings. Check for any sensitive details before submitting.',
   'Never receives raw chat text, spans, or raw conflict claims in Phase B',
 ] as const;
 
@@ -272,7 +278,7 @@ export default function PrivacyPage() {
                 </div>
               </div>
 
-              <div className="mt-8 grid border-y border-line md:grid-cols-3 md:divide-x md:divide-line">
+              <div className="mt-8 grid border-y border-line md:grid-cols-4 md:divide-x md:divide-line">
                 {LOCAL_PROTECTIONS.map((item) => (
                   <div
                     key={item.title}

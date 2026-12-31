@@ -22,6 +22,9 @@ import { NonProjectState } from '@/components/workspace/NonProjectState';
 import { ProjectsSidebar } from '@/components/workspace/ProjectsSidebar';
 import { StagedLoader } from '@/components/workspace/StagedLoader';
 import { useWorkspace } from '@/components/workspace/WorkspaceProvider';
+import { BriefComposer } from './BriefComposer';
+import { sourceText } from '@/lib/brief-draft';
+import { activeGaps } from '@/lib/readiness';
 import { WorkspaceShell } from '@/components/workspace/WorkspaceShell';
 import { MAX_BRIEF_CHARS } from '@/lib/constants';
 import { maskPii } from '@/lib/pii';
@@ -30,6 +33,7 @@ import { SAMPLES } from '@/lib/samples';
 export function WorkspaceRouteView() {
   const {
     state,
+    updates,
     dispatch,
     projects,
     activeProject,
@@ -64,6 +68,7 @@ export function WorkspaceRouteView() {
     openExport,
   } = useWorkspace();
 
+  const visibleAnalysis = useMemo(() => state.analysis && activeGaps(state.analysis), [state.analysis]);
   const [mobileSidebarOpen, setMobileSidebarOpen] = useState(false);
   const [titleDraft, setTitleDraft] = useState(activeProject.title);
   const [isEditingTitle, setIsEditingTitle] = useState(false);
@@ -93,7 +98,7 @@ export function WorkspaceRouteView() {
   const isResultView =
     !isAnalyzing && inWorkspace && Boolean(state.analysis?.isProjectRequest);
   const hasConflicts =
-    isResultView && (state.analysis?.conflicts.length ?? 0) > 0;
+    isResultView && (visibleAnalysis?.conflicts.length ?? 0) > 0;
   const isManualFallback = isResultView && state.source === 'fallback';
 
   const deferredDraftText = useDeferredValue(draftText);
@@ -343,8 +348,9 @@ export function WorkspaceRouteView() {
           </div>
         )}
         <WorkspaceShell
-          rawText={state.rawText}
-          analysis={state.analysis!}
+          key={activeProjectId}
+          rawText={sourceText(state.sources)}
+          analysis={visibleAnalysis!}
           verificationMeta={state.verificationMeta!}
           phaseBStatus={state.phaseBStatus}
           piiEntries={state.piiEntries}
@@ -367,12 +373,10 @@ export function WorkspaceRouteView() {
           onConfirmItem={(target, id) =>
             dispatch({ type: 'OVERRIDE_STATUS', payload: { target, id } })
           }
-          onResolveQuestion={(questionId, optionId) =>
-            dispatch({
-              type: 'RESOLVE_QUESTION',
-              payload: { questionId, optionId },
-            })
-          }
+          onStageOption={(questionId, optionId) => {
+            updates.clearError();
+            dispatch({ type: 'STAGE_OPTION', questionId, optionId });
+          }}
           onEditQuestion={(payload) =>
             dispatch({ type: 'EDIT_QUESTION', payload })
           }
@@ -385,27 +389,16 @@ export function WorkspaceRouteView() {
               payload: { questionId, dismissed },
             })
           }
-          onSetClientResponse={(questionId, response) =>
-            dispatch({
-              type: 'SET_CLIENT_RESPONSE',
-              payload: { questionId, response },
-            })
-          }
-          onConfirmClientResponse={(questionId) =>
-            dispatch({
-              type: 'CONFIRM_CLIENT_RESPONSE',
-              payload: { questionId },
-            })
-          }
-          onApplyResponseToField={(payload) =>
-            dispatch({ type: 'APPLY_RESPONSE_TO_FIELD', payload })
-          }
+          choices={state.updateDraft.choices}
+          onCopied={(questions) => dispatch({ type: 'SNAPSHOT_COPY', questions })}
+          disabled={Boolean(updates.pending)}
           onRetryQuestions={() => {
             void handleRetryQuestions();
           }}
           isRetryingQuestions={isRetryingQuestions}
           retryError={retryError}
         />
+        <BriefComposer key={`composer-${activeProjectId}`} />
       </div>
     );
   }

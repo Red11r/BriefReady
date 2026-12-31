@@ -35,7 +35,7 @@ function getOpenQuestionsSorted(
   questions: readonly ClarifyingQuestion[],
 ): ClarifyingQuestion[] {
   return [...questions]
-    .filter((q) => !q.dismissed && !isQuestionResolved(q))
+    .filter((q) => !q.dismissed && !q.review && !isQuestionResolved(q))
     .sort((a, b) => a.rank - b.rank);
 }
 
@@ -47,7 +47,10 @@ function prepareFollowUp(
   const r = (text: string) => maybeRestore(text, options.piiEntries);
   const contextLabel = r(resolveContextLabel(options));
   const open = getOpenQuestionsSorted(questions);
-  const intro = options.intro?.trim() ? r(options.intro.trim()) : defaultIntro;
+  const intro = options.intro?.trim() ? r(options.intro.trim()) :
+    open.some(q => !q.options.length)
+      ? 'Could you confirm these details? A short reply for each point is fine.'
+      : defaultIntro;
   return { r, contextLabel, open, intro };
 }
 

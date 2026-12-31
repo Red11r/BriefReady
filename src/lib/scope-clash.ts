@@ -6,6 +6,7 @@
  * preserving verbatim raw claims (never silently reconciles or overwrites).
  */
 import type {
+  BriefAnalysis,
   BriefField,
   ChecklistItem,
   ConflictClaim,
@@ -521,4 +522,24 @@ export function detectScopeClashes(input: ScopeClashInput): ScopeClashResult {
     conflicts,
     clashRuleCount: CLASH_RULE_COUNT,
   };
+}
+
+/** Re-evaluate current commitments only. Historical messages may contain superseded amounts. */
+export function recheckClashes(a: BriefAnalysis, changed: ReadonlySet<string>) {
+  const fields = a.fields.filter(f => (f.origin === 'user_override' || f.origin === 'quote') && f.value);
+  const checklist = a.checklist.filter(c => c.status === 'confirmed' && !c.excluded);
+  const scopeChanged = changed.has('goal') || changed.has('deliverables') || changed.has('checklist');
+  const existingConflicts = a.conflicts.filter(c => {
+    switch (c.type) {
+      case 'budget_vs_scope':
+        return !changed.has('budget') && !(scopeChanged && c.id === 'rule-cf-budget-scope');
+      case 'timeline_vs_scope':
+        return !changed.has('timeline') && !(scopeChanged && c.id === 'rule-cf-timeline-scope');
+      case 'platform_vs_constraint':
+        return !changed.has('platform') && !changed.has('constraints');
+      default:
+        return true;
+    }
+  });
+  return detectScopeClashes({ analyzedText: '', fields, checklist, spans: a.spans, existingConflicts }).conflicts;
 }

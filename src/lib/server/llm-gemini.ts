@@ -168,8 +168,12 @@ async function runGeminiStructured<T>(options: {
 export function callGeminiPhaseA(
   input: GeminiPhaseInput,
 ): Promise<PhaseAExtraction> {
+  return extractWithGemini(input, PhaseAExtractionSchema);
+}
+
+export function extractWithGemini<T>(input: GeminiPhaseInput, schema: z.ZodType<T>): Promise<T> {
   return runGeminiStructured({
-    schema: PhaseAExtractionSchema,
+    schema,
     systemPrompt: input.systemPrompt,
     userMessage: input.userMessage,
     model: input.model,

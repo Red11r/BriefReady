@@ -12,12 +12,12 @@ import {
   type CSSProperties,
   type KeyboardEvent,
 } from 'react';
+import { isQuestionResolved, visibleQuestions } from '@/lib/readiness';
 import { BriefPane } from '@/components/brief-pane/BriefPane';
 import { QuestionsPane } from '@/components/questions-pane/QuestionsPane';
 import { SourcePane } from '@/components/source-pane/SourcePane';
 import type {
   BriefAnalysis,
-  FieldKey,
   PhaseBStatus,
   ProjectType,
   QuestionOption,
@@ -41,7 +41,7 @@ export interface WorkspaceShellProps {
   onChangePane: (pane: WorkspacePaneId) => void;
   onEditField: (fieldId: string, value: string | null) => void;
   onConfirmItem: (target: OverrideTarget, id: string) => void;
-  onResolveQuestion: (questionId: string, optionId: string | null) => void;
+  onStageOption: (questionId: string, optionId: string | null) => void;
   onEditQuestion?: (payload: {
     questionId: string;
     prompt: string;
@@ -55,14 +55,9 @@ export interface WorkspaceShellProps {
     linkedGapIds?: string[];
   }) => void;
   onToggleDismissQuestion?: (questionId: string, dismissed?: boolean) => void;
-  onSetClientResponse?: (questionId: string, response: string) => void;
-  onConfirmClientResponse?: (questionId: string) => void;
-  onApplyResponseToField?: (payload: {
-    questionId: string;
-    fieldKey: FieldKey;
-    fieldLabel: string;
-    value: string;
-  }) => void;
+  choices: Record<string, string>;
+  disabled: boolean;
+  onCopied: (questions: BriefAnalysis['questions']) => void;
   onRetryQuestions: () => void;
   isRetryingQuestions?: boolean;
   retryError?: string | null;
@@ -83,13 +78,11 @@ export function WorkspaceShell({
   onChangePane,
   onEditField,
   onConfirmItem,
-  onResolveQuestion,
+  onStageOption,
   onEditQuestion,
   onAddQuestion,
   onToggleDismissQuestion,
-  onSetClientResponse,
-  onConfirmClientResponse,
-  onApplyResponseToField,
+  choices, disabled, onCopied,
   onRetryQuestions,
   isRetryingQuestions = false,
   retryError = null,
@@ -120,6 +113,13 @@ export function WorkspaceShell({
     onChangePane(nextPane);
   }
 
+  function followEvidence(id: string | null) {
+    onSelectItem(id);
+    if (isDesktop || !id) return;
+    if (analysis.spans.some(s => s.id === id)) selectPane('source');
+    else if (analysis.questions.some(q => q.id === id || q.linkedGapIds.includes(id))) selectPane('questions');
+  }
+
   const tabs: ReadonlyArray<{
     id: WorkspacePaneId;
     label: string;
@@ -141,7 +141,7 @@ export function WorkspaceShell({
     {
       id: 'questions',
       label: 'Questions',
-      count: analysis.questions.length,
+      count: visibleQuestions(analysis).filter(q => !q.dismissed && !isQuestionResolved(q)).length,
       Icon: ChatCircleText,
     },
   ];
@@ -221,7 +221,7 @@ export function WorkspaceShell({
 
       {/* Full-width unboxed 3-pane atmospheric canvas divided by fine hairlines */}
       <main
-        className="grid min-h-0 w-full flex-1 overflow-x-clip lg:grid-cols-3 lg:grid-rows-[minmax(0,1fr)] lg:divide-x lg:divide-line lg:overflow-clip"
+        className="grid min-h-0 w-full flex-1 overflow-x-clip lg:grid-cols-[minmax(0,0.88fr)_minmax(0,1fr)_minmax(0,1.12fr)] lg:grid-rows-[minmax(0,1fr)] lg:divide-x lg:divide-line lg:overflow-clip"
         style={
           {
             '--pane-slide-x': `${slideDir * 14}px`,
@@ -264,7 +264,7 @@ export function WorkspaceShell({
             analysis={analysis}
             projectType={effectiveProjectType}
             activeItemId={activeItemId}
-            onSelectItem={onSelectItem}
+            onSelectItem={followEvidence}
             onEditField={onEditField}
             onConfirmItem={onConfirmItem}
           />
@@ -286,14 +286,14 @@ export function WorkspaceShell({
             phaseBStatus={phaseBStatus}
             piiEntries={piiEntries}
             activeItemId={activeItemId}
-            onSelectItem={onSelectItem}
-            onResolveQuestion={onResolveQuestion}
+            onSelectItem={followEvidence}
+            onStageOption={onStageOption}
             onEditQuestion={onEditQuestion}
             onAddQuestion={onAddQuestion}
             onToggleDismissQuestion={onToggleDismissQuestion}
-            onSetClientResponse={onSetClientResponse}
-            onConfirmClientResponse={onConfirmClientResponse}
-            onApplyResponseToField={onApplyResponseToField}
+            choices={choices}
+            disabled={disabled}
+            onCopied={onCopied}
             onRetryQuestions={onRetryQuestions}
             isRetryingQuestions={isRetryingQuestions}
             retryError={retryError}

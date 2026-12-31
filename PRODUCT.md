@@ -41,7 +41,7 @@ Unlike generic AI brief summarizers, BriefReady enforces deterministic trust bou
   - **Adaption Labs** (`qwen4-35b-a3b`, `deepseek-v4.1-flash-1017`): Feb 24, 2026 policy routes inputs/outputs through third-party sub-processors with no explicit zero-data-retention or general API non-training clause stated; retention up to 3 months post-account termination.
   - **Gemini Free Tier** (`gemini-3.5-flash-lite`): Google may review or use prompts to improve models; by default receives only verified structured gaps on Phase B (raw masked brief only on overflow/outage fallback).
 - **Non-project handling:** Junk/non-project input sets `isProjectRequest: false` and renders a clean empty state with zero fabricated specs.
-- **Round 2 scope boundary:** No DB, no auth, no shareable custom URLs, no live React Flow DAG (static schematic preview graphic with real node/edge counts only), no multi-turn diff/changelog UI, no live Markdown/GitHub exports (deferred to Round 3). Editable clarifying questions and per-question client response input are part of Round 2 core.
+- **Round 2 scope boundary:** No DB, no auth, no shareable custom URLs, no live React Flow DAG (static schematic preview graphic with real node/edge counts only), no multi-turn diff/changelog UI, no live Markdown/GitHub exports (deferred to Round 3). Select answers and paste context in one shared update form. Clear, verified answers update the brief automatically. Conflicting choices require review.
 
 ## Brand Commitments
 

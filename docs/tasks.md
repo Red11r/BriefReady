@@ -2,15 +2,13 @@
 
 Open Round 2 items only. Completed Phase 0–4 build tasks are pruned; canonical architecture, routing, privacy caveats, edge-case criteria, and submission checklist live in [plan.md](plan.md).
 
-## Results workspace · next implementation
+## Results workspace
 
-Follow the [results plan](plan.md#results-workspace-implementation-plan) in order. The completed per-question response work below describes the current baseline.
+The [shared update workflow](plan.md#results-workspace-implementation-plan) supersedes the older per-question inputs described below.
 
-- [ ] **State and migration** — Add per-project drafts, source IDs, answer evidence and per-gap resolution. Test old sessions, all four fixtures and agreement between Readiness, export, copy and active gaps.
-- [ ] **Selections** — Stage, clear and submit choices together. Test local field and checklist changes, exclusions, ambiguous option mappings and multi-gap clashes without a provider.
-- [ ] **Shared updates** — Replace individual reply boxes with one form. Add bounded masked update extraction, quote verification and a single merged commit. Test English and Hinglish, conflicting inputs, partial answers, new requirements, injection and PII offsets.
-- [ ] **Question refresh and recovery** — Generate only for uncovered gaps. Test retries, duplicate submissions, stale responses, project switching, Clear session and one-step undo. Check masking on both network paths.
-- [ ] **Results integration** — Verify the [acceptance scenarios](plan.md#acceptance-scenarios), keyboard and mobile behavior, evidence navigation and unchanged initial analysis. Align product and privacy copy with what ships. Run `npm run check`.
+- [x] Batch selections, masked message updates, verified automatic answers, review of conflicting values, follow-up refresh, source history, session migration and one-step undo.
+- [x] Offline tests and desktop/mobile Chromium checks with simulated provider responses, including project switching, cancellation and recovery.
+- [ ] Check live update extraction on English and Hinglish messages before deployment. Include partial answers, corrections and provider outages.
 
 ## Open Polish & Verification
 
@@ -36,7 +34,7 @@ Follow the [results plan](plan.md#results-workspace-implementation-plan) in orde
     - [x] Build UI for editing/adding/soft-dismissing clarifying questions, pasting/typing per-question client responses (default `needs_confirmation` → explicit **Confirm answer**), and optional **Apply to `<field>`** button.
     - [x] Add **Knowledge Graph (`Round 3 Preview`)** schematic graphic tab and disabled `PRD.md` / `SPEC.md` / `GitHub Issues` preview tabs in `BriefExportDrawer` (real live node/edge counts, zero fake interactive DAG or fake downloads; keep main 3 panes clean).
 - [ ] **UI / Workspace polish**
-  - [ ] Review and refine sidebar project **rename**, **deletion**, and **add project** flows.
+  - [x] Review and refine sidebar project **rename**, **deletion**, and **add project** flows.
   - [ ] Work on the **workspace top bar** layout, states, and polish.
   - [ ] Work on the **result page** layout, hierarchy, and polish.
 - [x] **Interactive pixel pets** *(implemented & verified at 1280px/390px light+dark; default `Mochi`, explicit `'off'` persisted in `briefready.pet`, route-scoped moods, `-1.4°→0°` tilted card tracking, continuous bottom bar + sidebar perches, instant scroll detach/glide, arrival hop)*

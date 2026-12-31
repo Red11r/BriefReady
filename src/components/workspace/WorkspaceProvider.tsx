@@ -48,7 +48,8 @@ import {
   restorePlaceholders,
   type PiiEntry,
 } from '@/lib/pii';
-import { computeReadiness } from '@/lib/readiness';
+import { computeReadiness, hasUnresolvedGaps, remainingSlots, uncoveredGaps } from '@/lib/readiness';
+import { useBriefUpdates } from './useBriefUpdates';
 import { getSampleById, SAMPLES } from '@/lib/samples';
 import {
   clearProjectsState,
@@ -244,11 +245,13 @@ function buildPhaseBRetryPayload(
       })),
       checklist: analysis.checklist.map((item) => ({
         ...item,
+        category: maskText(item.category),
         label: maskText(item.label),
       })),
       missingItems: analysis.missingItems.map((item) => ({
         ...item,
         label: maskText(item.label),
+        field: maskText(item.field),
         reason: maskText(item.reason),
       })),
       ambiguousItems: analysis.ambiguousItems.map((item) => ({
@@ -270,6 +273,7 @@ function buildPhaseBRetryPayload(
 }
 
 export interface WorkspaceContextValue {
+  updates: ReturnType<typeof useBriefUpdates>;
   state: WorkspaceState;
   dispatch: (action: WorkspaceAction) => void;
   projects: ClientProject[];
@@ -438,8 +442,8 @@ export function WorkspaceProvider({ children }: { children: ReactNode }) {
     (projectId: string) => {
       stopProjectRetryRequest(projectId);
       updateProjectRun(projectId, (prev) =>
-        prev.isRetryingQuestions
-          ? { ...prev, isRetryingQuestions: false }
+        prev.isRetryingQuestions || prev.retryError
+          ? { ...prev, isRetryingQuestions: false, retryError: null }
           : prev,
       );
     },
@@ -1082,8 +1086,13 @@ export function WorkspaceProvider({ children }: { children: ReactNode }) {
     triggerPetHop();
   }, [cancelRetryQuestions, handleCancelAnalyze, triggerPetHop]);
 
-  const handleRetryQuestions = useCallback(async () => {
-    if (!state.analysis) return;
+  const handleRetryQuestions = useCallback(async (
+    analysis = state.analysis, revision = state.revision, deadline = Date.now() + CLIENT_ABORT_MS,
+  ) => {
+    if (!analysis) return;
+    const gaps = uncoveredGaps(analysis);
+    const slots = remainingSlots(analysis);
+    if (!slots || !hasUnresolvedGaps(gaps) || deadline - Date.now() < 3000) return;
     const targetProjectId = activeProject.id;
     const handles = getOrCreateRunHandles(
       runHandlesMapRef.current,
@@ -1096,7 +1105,7 @@ export function WorkspaceProvider({ children }: { children: ReactNode }) {
     handles.retryAbortController = controller;
     handles.retryTimer = setTimeout(
       () => controller.abort(),
-      CLIENT_ABORT_MS,
+      Math.max(0, deadline - Date.now()),
     );
 
     updateProjectRun(targetProjectId, (prev) => ({
@@ -1109,7 +1118,7 @@ export function WorkspaceProvider({ children }: { children: ReactNode }) {
       // Strictly send verified structured gaps only — NO rawText, NO spans,
       // NO field values, NO raw conflict claims, and re-masked outgoing text.
       const { body, restoreEntries } = buildPhaseBRetryPayload(
-        state.analysis,
+        gaps,
         effectiveProjectType,
         state.piiEnabled,
         state.maskUrls,
@@ -1166,14 +1175,29 @@ export function WorkspaceProvider({ children }: { children: ReactNode }) {
             }))
           : parsed.data.questions;
 
+      // Provider question IDs often restart at q-1. Preserve all existing decisions.
+      const used = new Set([...analysis.questions, ...analysis.fields, ...analysis.checklist,
+        ...analysis.missingItems, ...analysis.conflicts, ...analysis.ambiguousItems].map(item => item.id));
+      let rank = Math.max(0, ...analysis.questions.map(q => q.rank));
+      const covered = new Set<string>();
+      const questions = restoredQuestions.flatMap(q => {
+        if (!q.linkedGapIds.some(id => !covered.has(id))) return [];
+        q.linkedGapIds.forEach(id => covered.add(id));
+        let id = q.id;
+        let suffix = 0;
+        while (used.has(id)) id = q.id + '-' + (++suffix);
+        used.add(id);
+        return [{ ...q, id, rank: ++rank }];
+      }).slice(0, slots);
       dispatchProjects({
         type: 'WORKSPACE_ACTION',
         payload: {
           projectId: targetProjectId,
           action: {
             type: 'MERGE_PHASE_B',
+            revision,
             payload: {
-              questions: restoredQuestions,
+              questions,
               phaseBStatus: parsed.data.phaseBStatus,
             },
           },
@@ -1205,11 +1229,15 @@ export function WorkspaceProvider({ children }: { children: ReactNode }) {
     activeProject.id,
     effectiveProjectType,
     state.analysis,
+    state.revision,
     state.maskNames,
     state.maskUrls,
     state.piiEnabled,
     updateProjectRun,
   ]);
+
+  const updates = useBriefUpdates(activeProject, projectsState.projects, dispatchProjects,
+    handleRetryQuestions, cancelRetryQuestions);
 
   const inWorkspace = state.analysis !== null && state.verificationMeta !== null;
   const hasAnySavedContent = useMemo(
@@ -1285,6 +1313,7 @@ export function WorkspaceProvider({ children }: { children: ReactNode }) {
       handleSelectSample,
       handleClearSession,
       handleRetryQuestions,
+      updates,
       openExport: () => setExportOpen(true),
     }),
     [
@@ -1319,6 +1348,7 @@ export function WorkspaceProvider({ children }: { children: ReactNode }) {
       handleSelectSample,
       handleClearSession,
       handleRetryQuestions,
+      updates,
     ],
   );
 

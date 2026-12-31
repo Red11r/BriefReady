@@ -1,3 +1,4 @@
+import { DraftSchema, SourcesSchema, newDraft } from '../brief-draft';
 /**
  * SSR-safe `sessionStorage` persistence helpers.
  *
@@ -110,6 +111,9 @@ export function parseWorkspaceState(raw: unknown): WorkspaceState | null {
       : 'source';
 
   return {
+    revision: typeof raw.revision === 'number' && Number.isSafeInteger(raw.revision) ? raw.revision : 0,
+    updateDraft: DraftSchema.safeParse(raw.updateDraft).data ?? newDraft(),
+    sources: SourcesSchema.safeParse(raw.sources).data ?? [{ id: 'original', text: raw.rawText }],
     rawText: raw.rawText,
     piiEntries: raw.piiEntries,
     piiEnabled: raw.piiEnabled,
@@ -149,7 +153,7 @@ export function loadSessionState(): WorkspaceState | null {
 export function saveSessionState(state: WorkspaceState): void {
   if (typeof window === 'undefined') return;
   try {
-    window.sessionStorage.setItem(SESSION_STORAGE_KEY, JSON.stringify(state));
+    window.sessionStorage.setItem(SESSION_STORAGE_KEY, JSON.stringify(state, (key, value) => key === 'undo' ? undefined : value));
   } catch {
     // Ignore storage quota or private-mode security errors
   }

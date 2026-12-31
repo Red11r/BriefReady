@@ -1,3 +1,4 @@
+import { optionEffects } from '../option-effects';
 /**
  * Server-side timeout-budgeted orchestrator for BriefReady analysis.
  *
@@ -387,27 +388,24 @@ function isEmptyProjectExtraction(extraction: PhaseAExtraction): boolean {
   );
 }
 
-async function runPhaseACandidates(options: {
+export async function runExtraction<T>(options: {
   request: AnalyzeRequest;
   env: ServerEnv;
   now: () => number;
   signal?: AbortSignal;
   phaseADeadline: number;
-  groqPhaseA: typeof callGroqPhaseA;
-  adaptionPhaseA: typeof callAdaptionPhaseA;
-  geminiPhaseA: typeof callGeminiPhaseA;
-}): Promise<PhaseAExtraction> {
+  systemPrompt: string;
+  userMessage: string;
+  groqPhaseA: (input: Parameters<typeof callGroqPhaseA>[0]) => Promise<T>;
+  adaptionPhaseA: (input: Parameters<typeof callAdaptionPhaseA>[0]) => Promise<T>;
+  geminiPhaseA: (input: Parameters<typeof callGeminiPhaseA>[0]) => Promise<T>;
+  normalize: (raw: T) => T;
+  unusable: (extraction: T) => boolean;
+}): Promise<T> {
   const {
-    request,
-    env,
-    now,
-    signal,
-    phaseADeadline,
-    groqPhaseA,
-    adaptionPhaseA,
-    geminiPhaseA,
+    request, env, now, signal, phaseADeadline, groqPhaseA, adaptionPhaseA,
+    geminiPhaseA, systemPrompt, userMessage,
   } = options;
-  const userMessage = buildPhaseAUserMessage(request.rawText, request.projectType);
 
   const isOverflow =
     (request.originalTextLength ?? request.rawText.length) >= env.overflowChars;
@@ -476,10 +474,10 @@ async function runPhaseACandidates(options: {
       : remainingPhaseA;
 
     try {
-      let rawExtraction: PhaseAExtraction;
+      let rawExtraction: T;
       if (candidate === 'gemini') {
         rawExtraction = await geminiPhaseA({
-          systemPrompt: PHASE_A_SYSTEM_PROMPT,
+          systemPrompt,
           userMessage,
           model: env.geminiModel,
           timeoutMs,
@@ -491,7 +489,7 @@ async function runPhaseACandidates(options: {
         candidate === 'adaption-fallback'
       ) {
         rawExtraction = await adaptionPhaseA({
-          systemPrompt: PHASE_A_SYSTEM_PROMPT,
+          systemPrompt,
           userMessage,
           model:
             candidate === 'adaption-primary'
@@ -505,7 +503,7 @@ async function runPhaseACandidates(options: {
         const isPrimary = candidate === 'groq-primary';
         const model = isPrimary ? env.groqPrimaryModel : env.groqFallbackModel;
         rawExtraction = await groqPhaseA({
-          systemPrompt: PHASE_A_SYSTEM_PROMPT,
+          systemPrompt,
           userMessage,
           model,
           timeoutMs,
@@ -514,10 +512,10 @@ async function runPhaseACandidates(options: {
         });
       }
 
-      const extraction = normalizePhaseAExtraction(rawExtraction);
+      const extraction = options.normalize(rawExtraction);
 
       // Guard against LLM shortcutting a real project request with empty arrays.
-      if (isEmptyProjectExtraction(extraction)) {
+      if (options.unusable(extraction)) {
         errors.push(
           new LlmProviderError({
             provider,
@@ -638,6 +636,12 @@ async function runPhaseBCandidates(options: {
       }
 
       const questions = normalizePhaseBQuestions(rawQuestions, validGapIds);
+      for (const q of questions) {
+        for (const opt of q.options) {
+          const effects = optionEffects(payloadInput, q.linkedGapIds, opt);
+          if (effects.length) opt.effects = effects;
+        }
+      }
       // Gaps exist (checked above), so an empty questions array is treated as unusable — rotate.
       if (questions.length === 0) {
         continue;
@@ -698,7 +702,11 @@ export async function runAnalyzePipeline(
 
   // Phase A: structured fact & verbatim-quote extraction
   deps?.onPhase?.({ type: 'phase', phase: 'extracting' });
-  const extraction = await runPhaseACandidates({
+  const extraction = await runExtraction<PhaseAExtraction>({
+    userMessage: buildPhaseAUserMessage(request.rawText, request.projectType),
+    systemPrompt: PHASE_A_SYSTEM_PROMPT,
+    normalize: normalizePhaseAExtraction,
+    unusable: isEmptyProjectExtraction,
     request,
     env,
     now,

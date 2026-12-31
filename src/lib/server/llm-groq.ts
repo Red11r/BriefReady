@@ -1,3 +1,4 @@
+import type { z } from 'zod';
 /**
  * Groq structured-output LLM adapter via `openai@7.x` (`api.groq.com/openai/v1`).
  *
@@ -44,13 +45,17 @@ export interface GroqPhaseBInput {
 export function callGroqPhaseA(
   input: GroqPhaseAInput,
 ): Promise<PhaseAExtraction> {
+  return extractWithGroq(input, PhaseAExtractionSchema);
+}
+
+export function extractWithGroq<T>(input: GroqPhaseAInput, schema: z.ZodType<T>): Promise<T> {
   const isGptOss = input.model.includes('gpt-oss');
   return runOpenAiStructured({
     provider: 'groq',
     providerLabel: 'Groq',
     baseURL: GROQ_BASE_URL,
     schemaName: 'briefready_phase_a_extraction',
-    schema: PhaseAExtractionSchema,
+    schema,
     systemPrompt: input.systemPrompt,
     userMessage: input.userMessage,
     model: input.model,

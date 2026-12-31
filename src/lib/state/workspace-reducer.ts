@@ -1,3 +1,5 @@
+import { newDraft, snapshotCopy, type Draft, type Sources } from '../brief-draft';
+import { reconcileFields, type mergeUpdate } from '../merge-update';
 /**
  * Pure workspace state & reducer — zero React imports, zero side effects.
  *
@@ -21,7 +23,14 @@ export type WorkspacePaneId = 'source' | 'brief' | 'questions';
 
 export type OverrideTarget = 'field' | 'checklist' | 'ambiguous';
 
+type UpdateResult = NonNullable<ReturnType<typeof mergeUpdate>>;
 export interface WorkspaceState {
+  revision: number;
+  updateDraft: Draft;
+  sources: Sources;
+  summary?: string;
+  undo?: Pick<WorkspaceState, 'analysis' | 'verificationMeta' | 'sources' | 'piiEntries' |
+    'phaseBStatus' | 'updateDraft'>;
   rawText: string;
   piiEntries: PiiEntry[];
   piiEnabled: boolean;
@@ -39,6 +48,9 @@ export interface WorkspaceState {
 }
 
 export const INITIAL_WORKSPACE_STATE: WorkspaceState = {
+  revision: 0,
+  updateDraft: newDraft(),
+  sources: [],
   rawText: '',
   piiEntries: [],
   piiEnabled: true,
@@ -56,6 +68,12 @@ export const INITIAL_WORKSPACE_STATE: WorkspaceState = {
 };
 
 export type WorkspaceAction =
+  | { type: 'SET_UPDATE_TEXT'; text: string }
+  | { type: 'STAGE_OPTION'; questionId: string; optionId: string | null }
+  | { type: 'SNAPSHOT_COPY'; questions: ClarifyingQuestion[] }
+  | { type: 'COMMIT_UPDATE'; result: UpdateResult; revision: number }
+  | { type: 'UNDO_UPDATE' }
+
   | {
       type: 'LOAD_ANALYSIS';
       payload: {
@@ -161,6 +179,7 @@ export type WorkspaceAction =
     }
   | {
       type: 'MERGE_PHASE_B';
+      revision?: number;
       payload: {
         questions: ClarifyingQuestion[];
         phaseBStatus: PhaseBStatus;
@@ -200,6 +219,53 @@ export function workspaceReducer(
   state: WorkspaceState,
   action: WorkspaceAction,
 ): WorkspaceState {
+  if (action.type === 'SET_UPDATE_TEXT') {
+    return { ...state, updateDraft: { ...state.updateDraft, text: action.text } };
+  }
+  if (action.type === 'SNAPSHOT_COPY') {
+    return { ...state, updateDraft: snapshotCopy(state.updateDraft, action.questions) };
+  }
+  if (action.type === 'STAGE_OPTION') {
+    if (action.optionId !== null && !state.analysis?.questions.some(q =>
+      !q.dismissed && q.id === action.questionId && q.options.some(o => o.id === action.optionId))) return state;
+    const choices = new Map(Object.entries(state.updateDraft.choices));
+    if (action.optionId === null) choices.delete(action.questionId);
+    else choices.set(action.questionId, action.optionId);
+    return { ...state, updateDraft: { ...state.updateDraft, choices: Object.fromEntries(choices) } };
+  }
+  if (action.type === 'COMMIT_UPDATE') {
+    if (action.revision !== state.revision) return state;
+    return { ...state, ...action.result, revision: state.revision + 1,
+      undo: { analysis: state.analysis, verificationMeta: state.verificationMeta,
+        sources: state.sources, piiEntries: state.piiEntries, phaseBStatus: state.phaseBStatus,
+        updateDraft: state.updateDraft },
+      activeItemId: null, phaseBStatus: 'skipped' };
+  }
+  if (action.type === 'UNDO_UPDATE') {
+    if (!state.undo) return state;
+    return { ...state, ...state.undo, undo: undefined, revision: state.revision + 1,
+      summary: 'Update undone. Your draft is restored.', activeItemId: null };
+  }
+  if (action.type === 'MERGE_PHASE_B' && action.revision !== undefined && action.revision !== state.revision) return state;
+  const next = reduceWorkspace(state, action);
+  if (next === state || action.type === 'MERGE_PHASE_B' ||
+      (state.analysis === next.analysis && state.projectTypeOverride === next.projectTypeOverride)) return next;
+  if (next.analysis && (action.type === 'EDIT_FIELD' || action.type === 'OVERRIDE_STATUS')) {
+    const field = next.analysis.fields.find(f => f.id === (action.type === 'EDIT_FIELD' ? action.payload.fieldId : action.payload.id));
+    if (field) {
+      next.analysis = structuredClone(next.analysis);
+      reconcileFields(next.analysis, new Set([field.key]));
+    }
+  }
+  const choices = Object.entries(next.updateDraft.choices).filter(([id, option]) =>
+    !(action.type === 'EDIT_QUESTION' && action.payload.questionId === id) &&
+    next.analysis?.questions.some(q => q.id === id && !q.dismissed && q.options.some(o => o.id === option)
+      && state.analysis?.questions.find(previous => previous.id === q.id)?.resolvedValue === q.resolvedValue));
+  return { ...next, revision: state.revision + 1, undo: undefined, summary: undefined,
+    updateDraft: { ...next.updateDraft, choices: Object.fromEntries(choices) } };
+}
+
+function reduceWorkspace(state: WorkspaceState, action: WorkspaceAction): WorkspaceState {
   switch (action.type) {
     case 'LOAD_ANALYSIS': {
       const {
@@ -216,6 +282,8 @@ export function workspaceReducer(
       return {
         ...state,
         rawText,
+        updateDraft: newDraft(),
+        sources: [{ id: 'original', text: rawText }],
         piiEntries: [...piiEntries],
         showMasked: false,
         projectTypeOverride,
@@ -224,7 +292,7 @@ export function workspaceReducer(
         source,
         phaseBStatus,
         activeItemId: null,
-        activePane: 'source',
+        activePane: 'brief',
         activeSampleId,
       };
     }
@@ -242,6 +310,7 @@ export function workspaceReducer(
         return {
           ...field,
           value: normalizedValue,
+          spanIds: [],
           origin: 'user_override' as const,
         };
       });
@@ -379,6 +448,7 @@ export function workspaceReducer(
         const nextOptions = options
           ? options.map((opt) => ({
               ...opt,
+              effects: undefined,
               text: opt.text.trim() || opt.text,
               impact: opt.impact.trim() || 'Impact pending confirmation.',
             }))
@@ -597,7 +667,7 @@ export function workspaceReducer(
 
       for (const existing of state.analysis.questions) {
         existingById.set(existing.id, existing);
-        if (!existing.dismissed) {
+        if (!existing.dismissed && existing.resolvedValue == null) {
           const sig = gapSignature(existing.linkedGapIds);
           if (sig) coveredGapSignatures.add(sig);
         }
@@ -676,6 +746,8 @@ export function workspaceReducer(
       return {
         ...state,
         rawText: '',
+        updateDraft: newDraft(),
+        sources: [],
         piiEntries: [],
         showMasked: false,
         analysis: null,
@@ -691,5 +763,6 @@ export function workspaceReducer(
     case 'CLEAR_SESSION': {
       return createInitialWorkspaceState();
     }
+    default: return state;
   }
 }

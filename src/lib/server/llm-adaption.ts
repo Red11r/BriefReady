@@ -1,3 +1,4 @@
+import type { z } from 'zod';
 /**
  * Adaption Labs structured-output LLM adapter via `openai@7.x` (`api.prod.adaptionlabs.ai/api/v1`).
  *
@@ -33,12 +34,16 @@ export interface AdaptionCallInput {
 export function callAdaptionPhaseA(
   input: AdaptionCallInput,
 ): Promise<PhaseAExtraction> {
+  return extractWithAdaption(input, PhaseAExtractionSchema);
+}
+
+export function extractWithAdaption<T>(input: AdaptionCallInput, schema: z.ZodType<T>): Promise<T> {
   return runOpenAiStructured({
     provider: 'adaption',
     providerLabel: 'Adaption',
     baseURL: ADAPTION_BASE_URL,
     schemaName: 'briefready_phase_a_extraction',
-    schema: PhaseAExtractionSchema,
+    schema,
     systemPrompt: input.systemPrompt,
     userMessage: input.userMessage,
     model: input.model,

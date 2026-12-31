@@ -24,6 +24,14 @@ export function getReadinessTone(score: number): ReadinessTone {
   return 'clash';
 }
 
+/** While a decision is disputed, show only its review choices. */
+export function visibleQuestions(analysis: BriefAnalysis) {
+  const reviews = analysis.questions.filter(q => q.review && !isQuestionResolved(q));
+  const disputed = new Set(reviews.flatMap(q => q.linkedGapIds));
+  return analysis.questions.filter(q => q.review || q.dismissed || isQuestionResolved(q) ||
+    !q.linkedGapIds.length || !q.linkedGapIds.every(id => disputed.has(id)));
+}
+
 export interface ReadinessBreakdown {
   score: number;
   confirmedFields: number;
@@ -132,6 +140,44 @@ export function hasUnresolvedGaps(analysis: {
   );
 }
 
+/** Keep the historical records for evidence links, expose only outstanding work. */
+export function activeGaps(analysis: BriefAnalysis): BriefAnalysis {
+  const settled = new Set(analysis.questions.filter(isQuestionResolved)
+    .flatMap(q => q.settledGapIds ?? q.linkedGapIds));
+  const confirmed = new Set(analysis.fields
+    .filter(f => hasNonEmptyValue(f.value) && (f.origin === 'user_override' ||
+      (f.origin === 'quote' && analysis.spans.some(s => s.sourceId && f.spanIds.includes(s.id)))))
+    .map(f => String(f.key)));
+  return {
+    ...analysis,
+    missingItems: analysis.missingItems.filter(m => !settled.has(m.id) && !confirmed.has(m.field)),
+    ambiguousItems: analysis.ambiguousItems.filter(a => !settled.has(a.id) && a.origin !== 'user_override'),
+    conflicts: analysis.conflicts.filter(c => !settled.has(c.id)),
+  };
+}
+
+export function uncoveredGaps(analysis: BriefAnalysis): BriefAnalysis {
+  const active = activeGaps(analysis);
+  const covered = new Set(analysis.questions.filter(q => !isQuestionResolved(q))
+    .flatMap(q => q.linkedGapIds));
+  const uncovered = (item: { id: string }) => !covered.has(item.id);
+  return {
+    ...active,
+    missingItems: active.missingItems.filter(uncovered),
+    // Never promote an unmatched model quote into question context.
+    ambiguousItems: active.ambiguousItems.filter(item => uncovered(item) &&
+      active.spans.some(span => span.id === item.spanId && span.verificationStatus !== 'unverified')),
+    conflicts: active.conflicts.filter(uncovered),
+    fields: active.fields.filter(f => uncovered(f) && (!isConfirmedOrigin(f.origin) || !hasNonEmptyValue(f.value))),
+    checklist: active.checklist.filter(c => uncovered(c) && (!isConfirmedOrigin(c.origin) || c.status !== 'confirmed')),
+  };
+}
+
+export function remainingSlots(analysis: BriefAnalysis) {
+  return Math.max(0, 4 - analysis.questions.filter(q =>
+    !q.isCustom && !q.review && !q.dismissed && !isQuestionResolved(q)).length);
+}
+
 /**
  * Compute deterministic Readiness % and breakdown from a `BriefAnalysis`.
  */
@@ -143,11 +189,12 @@ export function computeReadiness(
   const _effectiveProjectType = projectType ?? analysis.detectedProjectType;
   void _effectiveProjectType;
 
-  const totalFields = analysis.fields.length;
+  analysis = activeGaps(analysis);
+  const totalFields = Object.keys(FIELD_WEIGHTS).length;
   const confirmedFieldEntries = analysis.fields.filter(
     (field) => isConfirmedOrigin(field.origin) && hasNonEmptyValue(field.value),
   );
-  const confirmedFields = confirmedFieldEntries.length;
+  const confirmedFields = new Set(confirmedFieldEntries.map(f => f.key)).size;
 
   const totalChecklist = analysis.checklist.length;
   const confirmedChecklist = analysis.checklist.filter(
@@ -180,31 +227,7 @@ export function computeReadiness(
   ).length;
   const unverifiedCount = downgradedItemIds.size + orphanUnverifiedSpanCount;
 
-  // Gap IDs resolved by a confirmed clarifying question answer (option or confirmed custom reply)
-  const resolvedGapIds = new Set<string>();
-  for (const question of analysis.questions) {
-    if (isQuestionResolved(question)) {
-      for (const gapId of question.linkedGapIds) {
-        resolvedGapIds.add(gapId);
-      }
-    }
-  }
-
-  // Field keys explicitly overridden by the user
-  const overriddenFieldKeys = new Set<string>();
-  for (const field of analysis.fields) {
-    if (field.origin === 'user_override' && hasNonEmptyValue(field.value)) {
-      overriddenFieldKeys.add(field.key);
-    }
-  }
-
-  const openBlockerItems = analysis.missingItems.filter(
-    (item) =>
-      item.severity === 'blocker' &&
-      !resolvedGapIds.has(item.id) &&
-      !overriddenFieldKeys.has(item.field),
-  );
-  const openBlockers = openBlockerItems.length;
+  const openBlockers = analysis.missingItems.filter(item => item.severity === 'blocker').length;
 
   if (!analysis.isProjectRequest) {
     return {
@@ -238,7 +261,6 @@ export function computeReadiness(
 
   let conflictPenalty = 0;
   for (const conflict of analysis.conflicts) {
-    if (resolvedGapIds.has(conflict.id)) continue;
     if (conflict.severity === 'blocker') {
       conflictPenalty += BLOCKER_CONFLICT_PENALTY;
     } else if (conflict.severity === 'warning') {

@@ -3,7 +3,6 @@
 import {
   ArrowClockwise,
   ArrowCounterClockwise,
-  ArrowRight,
   ChatCircleText,
   Check,
   CheckCircle,
@@ -25,16 +24,14 @@ import {
   formatWhatsAppFollowUp,
 } from '@/lib/copy-templates';
 import {
-  FieldKeySchema,
   type BriefAnalysis,
   type ClarifyingQuestion,
-  type FieldKey,
   type PhaseBStatus,
   type ProjectType,
   type QuestionOption,
 } from '@/lib/contracts';
 import type { PiiEntry } from '@/lib/pii';
-import { hasUnresolvedGaps, isQuestionResolved } from '@/lib/readiness';
+import { hasUnresolvedGaps, isQuestionResolved, remainingSlots, uncoveredGaps, visibleQuestions as relevantQuestions } from '@/lib/readiness';
 
 export interface QuestionsPaneProps {
   analysis: BriefAnalysis;
@@ -43,7 +40,7 @@ export interface QuestionsPaneProps {
   piiEntries: readonly PiiEntry[];
   activeItemId: string | null;
   onSelectItem: (itemId: string | null) => void;
-  onResolveQuestion: (questionId: string, optionId: string | null) => void;
+  onStageOption: (questionId: string, optionId: string | null) => void;
   onEditQuestion?: (payload: {
     questionId: string;
     prompt: string;
@@ -57,50 +54,15 @@ export interface QuestionsPaneProps {
     linkedGapIds?: string[];
   }) => void;
   onToggleDismissQuestion?: (questionId: string, dismissed?: boolean) => void;
-  onSetClientResponse?: (questionId: string, response: string) => void;
-  onConfirmClientResponse?: (questionId: string) => void;
-  onApplyResponseToField?: (payload: {
-    questionId: string;
-    fieldKey: FieldKey;
-    fieldLabel: string;
-    value: string;
-  }) => void;
+  choices: Record<string, string>;
+  disabled: boolean;
+  onCopied: (questions: ClarifyingQuestion[]) => void;
   onRetryQuestions: () => void;
   isRetryingQuestions?: boolean;
   retryError?: string | null;
 }
 
 type CopyChannel = 'whatsapp' | 'email';
-
-const FIELD_LABELS: Record<FieldKey, string> = {
-  goal: 'Project Goal',
-  audience: 'Target Audience',
-  platform: 'Platform',
-  deliverables: 'Deliverables',
-  budget: 'Budget',
-  timeline: 'Timeline',
-  tech_stack: 'Tech Stack',
-  constraints: 'Constraints',
-};
-
-function findApplyTargetField(
-  question: ClarifyingQuestion,
-  analysis: BriefAnalysis,
-): { key: FieldKey; label: string } | null {
-  for (const gapId of question.linkedGapIds) {
-    const field = analysis.fields.find((f) => f.id === gapId);
-    if (field) return { key: field.key, label: field.label };
-
-    const missing = analysis.missingItems.find((m) => m.id === gapId);
-    if (missing) {
-      const parsedKey = FieldKeySchema.safeParse(missing.field);
-      if (parsedKey.success) {
-        return { key: parsedKey.data, label: FIELD_LABELS[parsedKey.data] };
-      }
-    }
-  }
-  return null;
-}
 
 function isQuestionActive(
   question: ClarifyingQuestion,
@@ -157,13 +119,11 @@ export function QuestionsPane({
   piiEntries,
   activeItemId,
   onSelectItem,
-  onResolveQuestion,
+  onStageOption,
   onEditQuestion,
   onAddQuestion,
   onToggleDismissQuestion,
-  onSetClientResponse,
-  onConfirmClientResponse,
-  onApplyResponseToField,
+  choices, disabled, onCopied,
   onRetryQuestions,
   isRetryingQuestions = false,
   retryError = null,
@@ -182,14 +142,16 @@ export function QuestionsPane({
   const [newWhy, setNewWhy] = useState('');
   const [newGapId, setNewGapId] = useState('');
 
+  const [showResolved, setShowResolved] = useState(false);
   const [showDismissed, setShowDismissed] = useState(false);
 
   const sortedQuestions = useMemo(
     () =>
-      [...analysis.questions]
+      relevantQuestions(analysis)
         .filter((q) => !q.dismissed)
-        .sort((a, b) => a.rank - b.rank),
-    [analysis.questions],
+        .sort((a, b) => Number(isQuestionResolved(a)) - Number(isQuestionResolved(b)) ||
+          Number(Boolean(b.review)) - Number(Boolean(a.review)) || a.rank - b.rank),
+    [analysis],
   );
 
   const dismissedQuestions = useMemo(
@@ -205,6 +167,8 @@ export function QuestionsPane({
     [sortedQuestions],
   );
 
+  const resolvedCount = sortedQuestions.length - openCount;
+  const visibleQuestions = sortedQuestions.filter(q => showResolved || !isQuestionResolved(q));
   const gapOptions = useMemo(
     () => [
       ...analysis.conflicts.map((c) => ({ id: c.id, label: `Clash: ${c.title}` })),
@@ -223,7 +187,8 @@ export function QuestionsPane({
   const hasGaps = hasUnresolvedGaps(analysis);
 
   const showRetryBanner =
-    phaseBStatus === 'failed' || (phaseBStatus === 'skipped' && hasGaps);
+    !isRetryingQuestions && remainingSlots(analysis) > 0 && hasUnresolvedGaps(uncoveredGaps(analysis)) &&
+    (phaseBStatus === 'failed' || phaseBStatus === 'skipped' || Boolean(retryError));
 
   const formattedMessage = useMemo(() => {
     const opts = {
@@ -248,14 +213,14 @@ export function QuestionsPane({
     );
     if (!match) return;
     const el = containerRef.current.querySelector<HTMLElement>(
-      `[data-question-id="${match.id}"]`,
+      `[data-question-id="${CSS.escape(match.id)}"]`,
     );
     if (!el) return;
     scrollWithinPane(containerRef.current, el);
   }, [activeItemId, sortedQuestions, analysis]);
 
   function handleCopyMessage() {
-    void copy(formattedMessage, true);
+    void copy(formattedMessage, true).then(ok => { if (ok) onCopied(sortedQuestions); });
   }
 
   function startEditQuestion(question: ClarifyingQuestion) {
@@ -314,13 +279,13 @@ export function QuestionsPane({
               id="heading-questions"
               className="font-display text-lg font-medium tracking-[-0.02em] text-ink"
             >
-              Blocker Questions
+              Clarifications
             </h2>
           </div>
 
           <div className="flex items-center gap-2.5">
             <span className="tabular-nums text-xs font-medium text-ink-muted">
-              {openCount} open / {sortedQuestions.length}
+              {openCount} open
             </span>
             {onAddQuestion && !isAdding && (
               <button
@@ -443,12 +408,11 @@ export function QuestionsPane({
               <div className="min-w-0 flex-1">
                 <p className="text-xs font-semibold">
                   {phaseBStatus === 'failed'
-                    ? 'Questions generation failed (partial success)'
-                    : 'Questions were skipped for this run'}
+                    ? 'Couldn’t refresh questions'
+                    : 'More gaps to clarify'}
                 </p>
                 <p className="mt-1 text-[11px] leading-relaxed text-ink-muted">
-                  Your verified Source and Brief panes are intact. Retry Phase B
-                  using verified structured gaps only (zero raw chat sent).
+                  Your brief is saved. Generate follow-up questions for the remaining gaps.
                 </p>
                 {retryError && (
                   <p className="mt-1.5 text-[11px] font-medium text-badge-clash-fg">
@@ -480,15 +444,19 @@ export function QuestionsPane({
           </div>
         )}
 
-        {sortedQuestions.length === 0 ? (
+        {resolvedCount > 0 && (
+          <button type="button" aria-expanded={showResolved} onClick={() => setShowResolved(!showResolved)}
+            className="mt-3 inline-flex items-center gap-1.5 text-xs font-medium text-ink-muted hover:text-ink">
+            <CheckCircle size={14} /> {showResolved ? 'Hide' : 'Show'} {resolvedCount} answered
+          </button>
+        )}
+        {visibleQuestions.length === 0 ? (
           <p className="mt-4 text-xs leading-relaxed text-ink-muted">
-            {hasGaps
-              ? 'No active clarifying questions yet. Use Retry questions above or Add to write one manually.'
-              : 'No clarifying questions needed — zero open gaps flagged.'}
+            {hasGaps ? 'No active questions. You can add one or paste more context below.' : 'All caught up. Add context whenever the scope changes.'}
           </p>
         ) : (
           <ol className="divide-y divide-line">
-            {sortedQuestions.map((question, idx) => {
+            {visibleQuestions.map((question, idx) => {
               const isActive = isQuestionActive(
                 question,
                 activeItemId,
@@ -498,19 +466,9 @@ export function QuestionsPane({
               const isResolved = isQuestionResolved(question);
               const isPendingConfirmation =
                 question.responseStatus === 'needs_confirmation';
-              const isCustomAnswered =
-                question.responseStatus === 'answered_custom';
               const isUserEdited =
                 question.origin === 'user_override' || Boolean(question.isCustom);
-              const applyTarget = isResolved
-                ? findApplyTargetField(question, analysis)
-                : null;
-              const answerValueToApply = (
-                question.clientResponse ??
-                question.resolvedValue ??
-                ''
-              ).trim();
-
+              const staged = Object.hasOwn(choices, question.id) ? choices[question.id] : null;
               return (
                 <li
                   key={question.id}
@@ -652,13 +610,16 @@ export function QuestionsPane({
                                     aria-hidden="true"
                                   />
                                   <span>
-                                    {isCustomAnswered
-                                      ? 'Client reply confirmed'
-                                      : 'Answered'}
+                                    {question.answerOrigin === 'quote' ? 'From update' : 'Confirmed by user'}
                                   </span>
                                 </span>
                               )}
 
+                              {question.review && !isResolved && (
+                                <span className="inline-flex items-center gap-1 text-xs font-medium text-badge-clash-fg">
+                                  <WarningCircle size={14} /> Choose one to resolve
+                                </span>
+                              )}
                               {isPendingConfirmation && (
                                 <span className="inline-flex items-center gap-1 rounded-full border border-badge-unverified-border bg-badge-unverified-bg px-2 py-0.5 text-[10px] font-medium text-badge-unverified-fg">
                                   <WarningCircle
@@ -676,7 +637,7 @@ export function QuestionsPane({
                             </div>
 
                             <div className="flex items-center gap-2">
-                              {onEditQuestion && (
+                              {onEditQuestion && !question.review && !isResolved && (
                                 <button
                                   type="button"
                                   onClick={() => startEditQuestion(question)}
@@ -692,7 +653,7 @@ export function QuestionsPane({
                                 </button>
                               )}
 
-                              {onToggleDismissQuestion && (
+                              {onToggleDismissQuestion && !question.review && !isResolved && (
                                 <button
                                   type="button"
                                   onClick={() =>
@@ -710,11 +671,12 @@ export function QuestionsPane({
                                 </button>
                               )}
 
-                              {question.selectedOptionId !== null && (
+                              {staged !== null && (
                                 <button
                                   type="button"
+                                  disabled={disabled}
                                   onClick={() =>
-                                    onResolveQuestion(question.id, null)
+                                    onStageOption(question.id, null)
                                   }
                                   className="inline-flex items-center gap-0.5 text-[11px] font-medium text-ink-muted hover:text-ink focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ink"
                                 >
@@ -727,141 +689,35 @@ export function QuestionsPane({
                         </div>
                       </div>
 
-                      {/* A/B/C quick-pick options */}
-                      {question.options.length > 0 && (
-                        <div
-                          className="mt-3 space-y-1.5"
-                          role="group"
-                          aria-label={`Options for question ${idx + 1}`}
-                        >
-                          {question.options.map((option) => {
-                            const isSelected =
-                              question.selectedOptionId === option.id;
-                            return (
-                              <button
-                                key={option.id}
-                                type="button"
-                                aria-pressed={isSelected}
-                                onClick={() =>
-                                  onResolveQuestion(
-                                    question.id,
-                                    isSelected ? null : option.id,
-                                  )
-                                }
-                                className={`w-full rounded-xl border px-3 py-2.5 text-left transition-colors focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ink ${
-                                  isSelected
-                                    ? 'border-badge-override-border bg-badge-override-bg text-ink'
-                                    : 'border-line bg-surface-muted/70 text-ink hover:border-line-strong hover:bg-surface'
-                                }`}
-                              >
-                                <div className="flex items-start gap-2.5">
-                                  <span
-                                    className={`inline-flex h-4 w-4 shrink-0 items-center justify-center rounded-full border text-[10px] font-semibold ${
-                                      isSelected
-                                        ? 'border-badge-override-fg bg-badge-override-fg text-void'
-                                        : 'border-line-strong bg-transparent text-ink-muted'
-                                    }`}
-                                  >
-                                    {isSelected ? (
-                                      <Check
-                                        size={10}
-                                        weight="bold"
-                                        aria-hidden="true"
-                                      />
-                                    ) : (
-                                      option.label
-                                    )}
-                                  </span>
-                                  <div className="min-w-0 flex-1">
-                                    <span className="block break-words text-xs font-medium text-ink">
-                                      {option.text}
-                                    </span>
-                                    <span className="mt-0.5 block break-words text-[11px] text-ink-muted">
-                                      Impact: {option.impact}
-                                    </span>
-                                  </div>
-                                </div>
-                              </button>
-                            );
-                          })}
-                        </div>
+                      {isPendingConfirmation && question.clientResponse && (
+                        <p className="mt-2 text-xs text-ink-muted">Earlier draft reply: {question.clientResponse}</p>
                       )}
-
-                      {/* Per-question client response input (local-only, requires explicit confirm) */}
-                      {onSetClientResponse && (
-                        <div className="mt-3 rounded-xl border border-line bg-surface-muted/40 p-2.5">
-                          <label
-                            htmlFor={`client-reply-${question.id}`}
-                            className="block text-[10.5px] font-medium text-ink-subtle"
-                          >
-                            Client response (optional · stays local)
-                          </label>
-                          <textarea
-                            id={`client-reply-${question.id}`}
-                            rows={2}
-                            value={question.clientResponse ?? ''}
-                            onChange={(e) =>
-                              onSetClientResponse(question.id, e.target.value)
-                            }
-                            placeholder="Paste or type what the client replied…"
-                            className="mt-1.5 w-full resize-y rounded-lg border border-line bg-surface px-2.5 py-1.5 text-xs text-ink placeholder:text-ink-subtle focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ink"
-                          />
-                          <div className="mt-2 flex flex-wrap items-center gap-2">
-                            {isPendingConfirmation && onConfirmClientResponse && (
-                              <button
-                                type="button"
-                                onClick={() =>
-                                  onConfirmClientResponse(question.id)
-                                }
-                                className="inline-flex items-center gap-1 rounded-full border border-badge-override-border bg-badge-override-bg px-2.5 py-1 text-[11px] font-medium text-badge-override-fg transition hover:brightness-110 focus-visible:outline-2 focus-visible:outline-ink"
-                              >
-                                <Check
-                                  size={11}
-                                  weight="bold"
-                                  aria-hidden="true"
-                                />
-                                <span>Confirm answer</span>
-                              </button>
-                            )}
-
-                            {question.clientResponse && (
-                              <button
-                                type="button"
-                                onClick={() =>
-                                  onSetClientResponse(question.id, '')
-                                }
-                                className="inline-flex items-center gap-0.5 text-[11px] font-medium text-ink-muted hover:text-ink focus-visible:outline-2 focus-visible:outline-ink"
-                              >
-                                <X size={11} weight="bold" aria-hidden="true" />
-                                <span>Clear reply</span>
-                              </button>
-                            )}
-
-                            {applyTarget &&
-                              answerValueToApply &&
-                              onApplyResponseToField && (
-                                <button
-                                  type="button"
-                                  onClick={() =>
-                                    onApplyResponseToField({
-                                      questionId: question.id,
-                                      fieldKey: applyTarget.key,
-                                      fieldLabel: applyTarget.label,
-                                      value: answerValueToApply,
-                                    })
-                                  }
-                                  className="ml-auto inline-flex items-center gap-1 rounded-full border border-line-strong bg-surface px-2.5 py-1 text-[11px] font-medium text-ink transition hover:bg-surface-elevated focus-visible:outline-2 focus-visible:outline-ink"
-                                >
-                                  <span>Apply to {applyTarget.label}</span>
-                                  <ArrowRight
-                                    size={11}
-                                    weight="bold"
-                                    aria-hidden="true"
-                                  />
-                                </button>
-                              )}
-                          </div>
-                        </div>
+                      {isResolved && (
+                        <button type="button" className="mt-2 text-left text-sm text-ink hover:underline"
+                          onClick={() => onSelectItem(question.answerSpanIds?.[0] ?? question.id)}>
+                          {question.resolvedValue}
+                        </button>
+                      )}
+                      {question.options.length > 0 && (
+                        <fieldset disabled={disabled} className="mt-3 space-y-1.5">
+                          <legend className="sr-only">{question.prompt}</legend>
+                          {question.options.map(option => (
+                            <label key={option.id}
+                              className={`flex min-h-12 cursor-pointer items-start gap-2.5 rounded-xl border px-3 py-2.5 transition-colors focus-within:ring-2 focus-within:ring-ink ${
+                                staged === option.id ? 'border-ink bg-surface-elevated' : 'border-line hover:border-line-strong hover:bg-surface'
+                              }`}>
+                              <input type="radio" className="mt-0.5 shrink-0 accent-ink"
+                                name={`answer-${question.id}`} value={option.id}
+                                checked={staged === option.id}
+                                onChange={() => onStageOption(question.id, option.id)}
+                              />
+                              <span className="min-w-0 text-xs leading-relaxed">
+                                <span className="block break-words text-ink"><strong>{option.label}. </strong>{option.text}</span>
+                                {!question.review && <span className="mt-0.5 block text-[11px] text-ink-muted">{option.impact}</span>}
+                              </span>
+                            </label>
+                          ))}
+                        </fieldset>
                       )}
                     </>
                   )}
@@ -963,9 +819,10 @@ export function QuestionsPane({
           </div>
         </div>
 
+        <details className="mt-3 text-xs text-ink-muted"><summary className="cursor-pointer">Preview message</summary>
         <pre className="mt-3 max-h-60 overflow-auto whitespace-pre-wrap break-words rounded-2xl bg-surface-muted p-4 font-sans text-xs leading-relaxed text-ink/90">
           {formattedMessage}
-        </pre>
+        </pre></details>
 
         <div className="mt-3 flex flex-wrap items-center justify-between gap-2">
           <span className="text-[11px] text-ink-subtle">
@@ -984,8 +841,9 @@ export function QuestionsPane({
 
           <button
             type="button"
+            disabled={disabled || !sortedQuestions.some(q => !q.review && !isQuestionResolved(q))}
             onClick={handleCopyMessage}
-            className="inline-flex min-w-[8rem] items-center justify-center gap-1.5 rounded-full bg-accent px-4 py-1.5 text-xs font-semibold text-accent-fg transition-opacity hover:opacity-90 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ink"
+            className="disabled:opacity-45 inline-flex min-w-[8rem] items-center justify-center gap-1.5 rounded-full bg-accent px-4 py-1.5 text-xs font-semibold text-accent-fg transition-opacity hover:opacity-90 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ink"
           >
             {copyFeedback === 'copied' ? (
               <>

@@ -76,6 +76,7 @@ export type ConflictType = z.infer<typeof ConflictTypeSchema>;
 // ---------------------------------------------------------------------------
 
 export const SpanSchema = z.object({
+  sourceId: z.string().optional(),
   id: z.string().min(1),
   quote: z.string().min(1),
   start: z.number().int().nonnegative().nullable(),
@@ -116,6 +117,7 @@ export const BriefFieldSchema = z.object({
 export type BriefField = z.infer<typeof BriefFieldSchema>;
 
 export const ChecklistItemSchema = z.object({
+  excluded: z.boolean().optional(),
   id: z.string().min(1),
   label: z.string().min(1),
   category: z.string().min(1),
@@ -125,7 +127,15 @@ export const ChecklistItemSchema = z.object({
 });
 export type ChecklistItem = z.infer<typeof ChecklistItemSchema>;
 
+export const OptionEffectSchema = z.object({
+  target: z.string(),
+  action: z.enum(['set', 'include', 'exclude', 'answer']),
+  value: z.string(),
+});
+export type OptionEffect = z.infer<typeof OptionEffectSchema>;
+
 export const QuestionOptionSchema = z.object({
+  effects: z.array(OptionEffectSchema).optional(),
   id: z.string().min(1),
   label: QuestionOptionLabelSchema,
   text: z.string().min(1),
@@ -156,6 +166,10 @@ export const ClarifyingQuestionSchema = z.object({
   // Additive Round 2 fields (optional for backward compatibility with frozen samples & v1 sessions).
   origin: QuestionOriginSchema.optional(),
   isCustom: z.boolean().optional(),
+  answerOrigin: z.enum(['quote', 'user_override']).optional(),
+  answerSpanIds: z.array(z.string()).optional(),
+  settledGapIds: z.array(z.string()).optional(),
+  review: z.boolean().optional(),
   clientResponse: z.string().nullable().optional(),
   responseStatus: QuestionResponseStatusSchema.optional(),
   respondedAt: z.string().nullable().optional(),

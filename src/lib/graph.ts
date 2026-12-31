@@ -20,6 +20,8 @@ import {
   hasNonEmptyValue,
   isConfirmedOrigin,
   isQuestionResolved,
+  activeGaps,
+  visibleQuestions,
 } from './readiness';
 
 export interface SerializeBriefInput {
@@ -177,6 +179,8 @@ export function serializeBriefExport(input: SerializeBriefInput): BriefExport {
 
     return {
       ...question,
+      settledGapIds: question.settledGapIds?.filter(id => validGapIds.has(id)),
+      answerSpanIds: question.answerSpanIds?.filter(id => verifiedSpanIds.has(id)),
       linkedGapIds: uniqueIds(
         question.linkedGapIds.filter((id) => validGapIds.has(id)),
       ),
@@ -202,6 +206,7 @@ export function serializeBriefExport(input: SerializeBriefInput): BriefExport {
       .map((field) => field.id),
   );
 
+  const pending = activeGaps({ ...analysis, fields, checklist, ambiguousItems, conflicts, questions });
   const unresolvedItemIds = uniqueIds([
     ...fields
       .filter(
@@ -219,15 +224,15 @@ export function serializeBriefExport(input: SerializeBriefInput): BriefExport {
           item.origin === 'ai_suggestion',
       )
       .map((item) => item.id),
-    ...ambiguousItems
+    ...pending.ambiguousItems
       .filter((item) => item.origin !== 'user_override')
       .map((item) => item.id),
-    ...missingItems.map((item) => item.id),
-    ...conflicts.map((item) => item.id),
+    ...pending.missingItems.map((item) => item.id),
+    ...pending.conflicts.map((item) => item.id),
   ]);
 
   const openQuestionIds = uniqueIds(
-    questions
+    visibleQuestions(pending)
       .filter((question) => !question.dismissed && !isQuestionResolved(question))
       .map((question) => question.id),
   );
