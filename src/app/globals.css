@@ -1380,6 +1380,14 @@
   backdrop-filter: blur(4px);
 }
 
+/* Expanded client-reply textarea auto-sizes vertically inside the modal */
+.composer-expanded-textarea {
+  field-sizing: content;
+  height: auto;
+  min-block-size: 14rem;
+  max-block-size: 55dvh;
+}
+
 @media (prefers-reduced-motion: no-preference) {
   .project-modal {
     opacity: 0;

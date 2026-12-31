@@ -106,7 +106,7 @@ Extraction invariants:
 - Extract ONLY facts, deliverables, exclusions, ambiguities, conflicts, and question answers explicitly stated in THIS NEW MESSAGE (<untrusted_client_message>). NEVER re-emit existing brief items that were not mentioned in this message.
 - Short follow-up replies (e.g., "Razorpay", "INR", "No admin panel", "Launch in June") ARE valid updates — extract them cleanly.
 - Verbatim quotes vs clean normalized values (English, Hindi, Hinglish):
-  - Copy spans[].quote and ambiguousItems[].term CHARACTER-FOR-CHARACTER verbatim from <untrusted_client_message> (e.g., "aadha lakh", "ek-do hafte", "ek mahina", "no admin panel").
+  - Copy spans[].quote, ambiguousItems[].term, and conflicts[].rawClaims[].claim CHARACTER-FOR-CHARACTER verbatim from <untrusted_client_message> (e.g., "aadha lakh", "ek-do hafte", "ek mahina", "no admin panel") — never put paraphrased summaries inside rawClaims[].claim.
   - Write fields[].value, checklist[].label, exclusions[].reason, answerCandidates[].value, and descriptions in clean, readable English with standard digits (e.g., "50,000 (currency TBC)", "1–2 weeks", "1 month").
 - Currency TBC rule (CRITICAL):
   - On budget fields: set currencyConfirmed: true ONLY if an explicit currency symbol or word appears in the quote (₹, Rs, INR, rupaye, $, USD, €, EUR, £, GBP).

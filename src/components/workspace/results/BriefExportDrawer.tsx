@@ -14,6 +14,7 @@ import {
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { useCopyFeedback } from '@/components/ui/useCopyFeedback';
 import { useDialogLightDismiss } from '@/components/ui/useDialogLightDismiss';
+import { useSlidingIndicator } from '@/components/ui/useSlidingIndicator';
 import type {
   BriefAnalysis,
   ProjectType,
@@ -70,9 +71,21 @@ export function BriefExportDrawer({
   projectTitle,
 }: BriefExportDrawerProps) {
   const dialogRef = useRef<HTMLDialogElement | null>(null);
+  const modeGroupRef = useRef<HTMLDivElement | null>(null);
+  const maskedBtnRef = useRef<HTMLButtonElement | null>(null);
+  const originalBtnRef = useRef<HTMLButtonElement | null>(null);
   const [activeTab, setActiveTab] = useState<ExportTabId>('json');
   const [sourceMode, setSourceMode] = useState<'masked' | 'original'>('masked');
   const jsonCopy = useCopyFeedback();
+
+  const activeModeBtnRef =
+    sourceMode === 'masked' ? maskedBtnRef : originalBtnRef;
+  const modeIndicator = useSlidingIndicator(
+    modeGroupRef,
+    activeModeBtnRef,
+    `${sourceMode}-${open}-${activeTab}`,
+    'x',
+  );
 
   useDialogLightDismiss(dialogRef, open, onClose);
 
@@ -155,11 +168,11 @@ export function BriefExportDrawer({
             aria-hidden="true"
             className="shrink-0 text-ink-muted"
           />
-          <h2 className="truncate font-display text-[16px] font-medium tracking-[-0.015em] text-ink">
-            Export brief
+          <h2 className="truncate font-display text-[16px] font-medium leading-none tracking-[-0.015em] text-ink">
+            <span className="text-trim">Export brief</span>
           </h2>
-          <span className="rounded-full border border-line bg-surface-muted px-2 py-0.5 font-mono text-[10.5px] text-ink-muted">
-            v1.0
+          <span className="inline-flex h-5 items-center rounded-full border border-line bg-surface-muted px-2 font-mono text-[10.5px] leading-none text-ink-muted">
+            <span className="text-trim">v1.0</span>
           </span>
         </div>
 
@@ -188,22 +201,24 @@ export function BriefExportDrawer({
               role="tab"
               aria-selected={isActive}
               onClick={() => setActiveTab(tab.id)}
-              className={`inline-flex h-8 shrink-0 items-center gap-1.5 rounded-full px-3 text-[12px] font-medium transition-colors focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ink ${
+              className={`inline-flex h-8 shrink-0 items-center justify-center gap-1.5 rounded-full text-[12px] font-medium leading-none transition-colors focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ink ${
+                tab.round3 ? 'pl-3 pr-2' : 'px-3'
+              } ${
                 isActive
                   ? 'bg-accent text-accent-fg'
                   : 'text-ink-muted hover:bg-surface hover:text-ink'
               }`}
             >
-              <span>{tab.label}</span>
+              <span className="text-trim">{tab.label}</span>
               {tab.round3 ? (
                 <span
-                  className={`rounded-full px-1.5 py-0.5 font-mono text-[9.5px] font-semibold leading-none ${
+                  className={`inline-flex h-[18px] items-center justify-center rounded-full px-1.5 font-mono text-[9.5px] font-semibold leading-none ${
                     isActive
                       ? 'bg-accent-fg/15 text-accent-fg'
                       : 'border border-line bg-surface-muted text-ink-subtle'
                   }`}
                 >
-                  R3
+                  <span className="text-trim">R3</span>
                 </span>
               ) : null}
             </button>
@@ -214,38 +229,53 @@ export function BriefExportDrawer({
       {/* Tab content */}
       <div className="min-h-0 flex-1 overflow-y-auto p-5">
         {activeTab === 'json' ? (
-          <div className="flex h-full min-h-0 flex-col gap-4">
-            <div className="flex flex-wrap items-center justify-between gap-3">
-              {/* Privacy export toggle */}
+          <div className="flex h-full min-h-0 flex-col gap-3">
+            <div className="flex flex-wrap items-center justify-between gap-2.5">
+              {/* Privacy export toggle with stretchy sliding indicator */}
               <div
+                ref={modeGroupRef}
                 role="group"
                 aria-label="Export PII mode"
-                className="inline-flex rounded-full border border-line bg-void p-0.5 text-[11.5px]"
+                className="relative inline-flex items-center rounded-full border border-line bg-void p-0.5 text-[11.5px]"
               >
+                {modeIndicator && modeIndicator.size > 0 ? (
+                  <span
+                    aria-hidden="true"
+                    className="pointer-events-none absolute bottom-0.5 left-0 top-0.5 rounded-full bg-surface shadow-sm transition-[transform,width] duration-250 ease-[cubic-bezier(0.22,1,0.36,1)] motion-reduce:transition-none"
+                    style={{
+                      width: `${modeIndicator.size}px`,
+                      transform: `translate3d(${modeIndicator.offset}px, 0, 0)`,
+                    }}
+                  />
+                ) : null}
                 <button
+                  ref={maskedBtnRef}
                   type="button"
                   aria-pressed={sourceMode === 'masked'}
                   onClick={() => setSourceMode('masked')}
-                  className={`inline-flex items-center gap-1.5 rounded-full px-3 py-1 font-medium transition-colors focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ink ${
+                  title="Source text uses PII placeholders ([EMAIL_1], [PHONE_1])"
+                  className={`relative z-10 inline-flex h-7 items-center gap-1.5 rounded-full px-3 font-medium leading-none transition-colors duration-200 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ink ${
                     sourceMode === 'masked'
-                      ? 'bg-surface text-ink shadow-sm'
+                      ? 'text-ink'
                       : 'text-ink-muted hover:text-ink'
                   }`}
                 >
-                  <ShieldCheck size={13} weight="fill" aria-hidden="true" />
-                  <span>Masked placeholders</span>
+                  <ShieldCheck size={13} weight="fill" aria-hidden="true" className="shrink-0" />
+                  <span className="text-trim">Masked</span>
                 </button>
                 <button
+                  ref={originalBtnRef}
                   type="button"
                   aria-pressed={sourceMode === 'original'}
                   onClick={() => setSourceMode('original')}
-                  className={`inline-flex items-center gap-1.5 rounded-full px-3 py-1 font-medium transition-colors focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ink ${
+                  title="Includes original unmasked source text"
+                  className={`relative z-10 inline-flex h-7 items-center gap-1.5 rounded-full px-3 font-medium leading-none transition-colors duration-200 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ink ${
                     sourceMode === 'original'
-                      ? 'bg-surface text-ink shadow-sm'
+                      ? 'text-ink'
                       : 'text-ink-muted hover:text-ink'
                   }`}
                 >
-                  <span>Original text</span>
+                  <span className="text-trim">Original</span>
                 </button>
               </div>
 
@@ -253,7 +283,7 @@ export function BriefExportDrawer({
                 <button
                   type="button"
                   onClick={() => void jsonCopy.copy(exportedJson, true)}
-                  className="inline-flex h-8 items-center gap-1.5 rounded-full border border-line-strong bg-surface px-3.5 text-[12px] font-medium text-ink transition-colors hover:border-ink focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ink"
+                  className="inline-flex h-8 items-center gap-1.5 rounded-full border border-line-strong bg-surface px-3.5 text-[12px] font-medium leading-none text-ink transition-colors hover:border-ink focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ink"
                 >
                   {jsonCopy.copied ? (
                     <Check size={13} weight="bold" className="text-badge-verified-fg" aria-hidden="true" />
@@ -265,7 +295,7 @@ export function BriefExportDrawer({
                 <button
                   type="button"
                   onClick={handleDownloadJson}
-                  className="inline-flex h-8 items-center gap-1.5 rounded-full bg-accent px-3.5 text-[12px] font-semibold text-accent-fg transition-opacity hover:opacity-90 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ink"
+                  className="inline-flex h-8 items-center gap-1.5 rounded-full bg-accent px-3.5 text-[12px] font-semibold leading-none text-accent-fg transition-opacity hover:opacity-90 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ink"
                 >
                   <DownloadSimple size={13} weight="bold" aria-hidden="true" />
                   <span>Download</span>
@@ -273,33 +303,21 @@ export function BriefExportDrawer({
               </div>
             </div>
 
-            <div className="flex flex-wrap items-center justify-between gap-2 text-[11px] text-ink-muted">
-              <span>
-                {sourceMode === 'masked'
-                  ? 'Safe to share — source text uses PII placeholders ([EMAIL_1], [PHONE_1]).'
-                  : 'Contains original unmasked source text.'}
-              </span>
-              <span className="font-mono text-badge-verified-fg tabular-nums">
-                schemaVersion: 1.0 &middot; {graphSummary.totalNodes} nodes &middot;{' '}
-                {graphSummary.totalEdges} edges
-              </span>
-            </div>
-
             <pre className="min-h-[20rem] flex-1 overflow-auto rounded-xl border border-line bg-void p-4 font-mono text-[11.5px] leading-relaxed text-ink/90">
               {exportedJson}
             </pre>
           </div>
         ) : activeTab === 'graph' ? (
-          <div className="space-y-4">
+          <div className="rounded-2xl border border-line bg-void p-6">
             <div className="flex flex-wrap items-center justify-between gap-2">
-              <div className="flex items-center gap-2">
+              <div className="flex flex-wrap items-center gap-2">
                 <Graph size={18} weight="duotone" aria-hidden="true" className="text-ink-muted" />
                 <h3 className="font-display text-[17px] font-medium text-ink">
                   Knowledge Graph
                 </h3>
-                <span className="inline-flex items-center gap-1 rounded-full border border-badge-ai-border bg-badge-ai-bg px-2 py-0.5 text-[10.5px] font-medium text-badge-ai-fg">
-                  <Lock size={10} weight="bold" aria-hidden="true" />
-                  <span>Round 3 Preview</span>
+                <span className="inline-flex h-5 items-center gap-1 rounded-full border border-badge-ai-border bg-badge-ai-bg px-2 text-[10.5px] font-medium leading-none text-badge-ai-fg">
+                  <Lock size={10} weight="bold" aria-hidden="true" className="shrink-0" />
+                  <span className="text-trim">Planned for Round 3</span>
                 </span>
               </div>
               <span className="font-mono text-[11px] text-ink-muted tabular-nums">
@@ -307,17 +325,16 @@ export function BriefExportDrawer({
               </span>
             </div>
 
-            <p className="text-[12.5px] leading-relaxed text-ink-muted">
-              Planned for Round 3. Static schematic below uses live node and edge
-              counts from your current <code className="font-mono text-ink">brief.json</code>{' '}
-              ID graph.
+            <p className="mt-3 text-[13px] leading-relaxed text-ink-muted">
+              Static schematic using live counts from your current{' '}
+              <code className="font-mono text-ink">brief.json</code> graph.
             </p>
 
-            {/* Static 4-layer custom SVG schematic (zero fake pan/zoom controls) */}
-            <div className="overflow-x-auto rounded-2xl border border-line bg-void p-4">
+            {/* Inline 4-layer SVG schematic (zero nested box, zero fake pan/zoom controls) */}
+            <div className="mt-5 overflow-x-auto border-t border-line pt-5">
               <svg
                 viewBox="0 0 640 220"
-                className="h-auto w-full min-w-[480px]"
+                className="h-auto w-full min-w-[460px]"
                 role="img"
                 aria-label={`Static 4-layer brief knowledge graph schematic with ${graphSummary.totalNodes} nodes and ${graphSummary.totalEdges} edges`}
               >
@@ -464,30 +481,12 @@ export function BriefExportDrawer({
                 </g>
               </svg>
             </div>
-
-            <dl className="grid grid-cols-2 gap-2.5 sm:grid-cols-4">
-              <StatTile label="Total nodes" value={graphSummary.totalNodes} />
-              <StatTile label="Total edges" value={graphSummary.totalEdges} />
-              <StatTile label="Sources" value={sources.length} />
-              <StatTile label="Excluded scope" value={graphSummary.excludedChecklist} />
-            </dl>
           </div>
         ) : (
           <Round3PreviewPane tab={activeTab} />
         )}
       </div>
     </dialog>
-  );
-}
-
-function StatTile({ label, value }: { label: string; value: number }) {
-  return (
-    <div className="rounded-xl border border-line bg-void px-3 py-2.5">
-      <dt className="text-[10.5px] text-ink-subtle">{label}</dt>
-      <dd className="mt-1 font-display text-lg font-medium text-ink tabular-nums">
-        {value}
-      </dd>
-    </div>
   );
 }
 

@@ -2,6 +2,9 @@
 
 import {
   ArrowCounterClockwise,
+  ArrowElbowDownLeft,
+  ArrowsInSimple,
+  ArrowsOutSimple,
   CaretDown,
   Check,
   Copy,
@@ -13,7 +16,9 @@ import {
   X,
 } from '@phosphor-icons/react';
 import {
+  useCallback,
   useEffect,
+  useId,
   useMemo,
   useRef,
   useState,
@@ -22,6 +27,7 @@ import {
 import { OverlayScrollArea } from '@/components/ui/OverlayScrollArea';
 import { StatusBadge } from '@/components/ui/StatusBadge';
 import { useCopyFeedback } from '@/components/ui/useCopyFeedback';
+import { useDialogLightDismiss } from '@/components/ui/useDialogLightDismiss';
 import { MAX_BRIEF_CHARS } from '@/lib/constants';
 import type {
   BriefAnalysis,
@@ -48,6 +54,11 @@ const KIND_FALLBACK_TAGS: Record<QuestionKind, string> = {
   currency: 'Currency',
   followup: 'Follow-up',
 };
+
+const KBD_BASE_CLASS =
+  'inline-flex h-[19px] shrink-0 items-center justify-center rounded-[5px] border border-line bg-surface-muted font-sans text-[10.5px] font-medium leading-none tracking-[-0.01em] text-ink-muted shadow-[0_1px_0_var(--color-line)]';
+const KBD_ICON_CLASS = `${KBD_BASE_CLASS} w-[19px]`;
+const KBD_TEXT_CLASS = `${KBD_BASE_CLASS} min-w-[19px] px-1.5`;
 
 function getQuestionTag(question: ClarifyingQuestion): string {
   if (question.tag && question.tag.trim().length > 0) {
@@ -129,8 +140,23 @@ export function QuestionsPane({
   const [skippedOpen, setSkippedOpen] = useState(false);
   const [editingAnsweredId, setEditingAnsweredId] = useState<string | null>(null);
   const [highlightedQId, setHighlightedQId] = useState<string | null>(null);
+  const [composerExpanded, setComposerExpanded] = useState(false);
+  const [isMac, setIsMac] = useState(false);
   const scrollAreaRef = useRef<HTMLDivElement | null>(null);
+  const expandedDialogRef = useRef<HTMLDialogElement | null>(null);
+  const expandedTextareaRef = useRef<HTMLTextAreaElement | null>(null);
   const flashTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const expandedTitleId = useId();
+
+  const closeExpandedComposer = useCallback(() => {
+    setComposerExpanded(false);
+  }, []);
+
+  useDialogLightDismiss(
+    expandedDialogRef,
+    composerExpanded,
+    closeExpandedComposer,
+  );
 
   const waCopy = useCopyFeedback();
   const emailCopy = useCopyFeedback();
@@ -205,6 +231,34 @@ export function QuestionsPane({
   const isOverCap = composerText.length > MAX_BRIEF_CHARS;
   const canSubmit = (hasComposerText || stagedCount > 0) && !isUpdating && !isOverCap;
 
+  useEffect(() => {
+    const platform =
+      (navigator as Navigator & { userAgentData?: { platform?: string } })
+        .userAgentData?.platform ??
+      navigator.platform ??
+      '';
+    setIsMac(/mac|iphone|ipad|ipod/i.test(platform));
+  }, []);
+
+  useEffect(() => {
+    const dialog = expandedDialogRef.current;
+    if (!dialog) return;
+    if (composerExpanded) {
+      if (!dialog.open) {
+        dialog.showModal();
+      }
+      requestAnimationFrame(() => {
+        const textarea = expandedTextareaRef.current;
+        if (!textarea) return;
+        textarea.focus();
+        const len = textarea.value.length;
+        textarea.setSelectionRange(len, len);
+      });
+    } else if (dialog.open) {
+      dialog.close();
+    }
+  }, [composerExpanded]);
+
   useEffect(
     () => () => {
       if (flashTimerRef.current) clearTimeout(flashTimerRef.current);
@@ -275,15 +329,76 @@ export function QuestionsPane({
     await summaryCopy.copy(text, true);
   }
 
-  function handleComposerKeyDown(event: KeyboardEvent<HTMLTextAreaElement>) {
+  function handleComposerKeyDown(
+    event: KeyboardEvent<HTMLTextAreaElement>,
+    fromExpanded = false,
+  ) {
     if ((event.metaKey || event.ctrlKey) && event.key === 'Enter') {
       if (event.nativeEvent.isComposing || event.keyCode === 229) return;
       if (canSubmit) {
         event.preventDefault();
+        if (fromExpanded) {
+          setComposerExpanded(false);
+        }
         onSubmitUpdate();
       }
     }
   }
+
+  function handleSubmitFromExpanded() {
+    if (!canSubmit) return;
+    setComposerExpanded(false);
+    onSubmitUpdate();
+  }
+
+  const modKeyLabel = isMac ? '⌘' : 'Ctrl';
+  const composerPlaceholder =
+    stagedCount > 0
+      ? 'Optional client note or follow-up…'
+      : 'Paste client reply (e.g. "1B, 2A" or WhatsApp text)…';
+
+  const composerHint = isOverCap ? (
+    <span className="flex h-[19px] min-w-0 items-center text-[11px] font-medium leading-none text-badge-clash-fg tabular-nums">
+      {composerText.length.toLocaleString('en-US')} /{' '}
+      {MAX_BRIEF_CHARS.toLocaleString('en-US')}
+    </span>
+  ) : (
+    <div
+      className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1 text-[11px] leading-none text-ink-subtle"
+      title={`Enter for newline, ${modKeyLabel}+Enter to update`}
+    >
+      <span className="inline-flex items-center gap-1.5">
+        <kbd className={KBD_ICON_CLASS}>
+          <ArrowElbowDownLeft
+            size={11}
+            weight="bold"
+            aria-hidden="true"
+            className="shrink-0"
+          />
+          <span className="sr-only">Enter</span>
+        </kbd>
+        <span>newline</span>
+      </span>
+      <span aria-hidden="true" className="select-none text-ink-subtle/60">
+        ·
+      </span>
+      <span className="inline-flex items-center gap-1.5">
+        <span className="inline-flex items-center gap-1">
+          <kbd className={KBD_TEXT_CLASS}>{modKeyLabel}</kbd>
+          <kbd className={KBD_ICON_CLASS}>
+            <ArrowElbowDownLeft
+              size={11}
+              weight="bold"
+              aria-hidden="true"
+              className="shrink-0"
+            />
+            <span className="sr-only">Enter</span>
+          </kbd>
+        </span>
+        <span>update</span>
+      </span>
+    </div>
+  );
 
   const activeChecklistCount = analysis.checklist.filter((c) => !c.excluded).length;
 
@@ -292,14 +407,14 @@ export function QuestionsPane({
       {/* Top mini-bar */}
       <div
         data-pet-perch="pane-ribbon"
-        className="flex h-11 shrink-0 items-center justify-between gap-2 border-b border-line bg-void/95 px-4"
+        className="flex h-11 shrink-0 items-center justify-between gap-2 border-b border-line bg-void/95 pl-3 pr-2"
       >
-        <div className="flex min-w-0 items-center gap-2">
+        <div className="flex min-w-0 items-baseline gap-2">
           <h2 className="truncate font-display text-[17px] font-medium leading-none tracking-[-0.015em] text-ink">
             <span className="text-trim">Questions</span>
           </h2>
-          <span className="inline-flex h-5 shrink-0 items-center rounded-full border border-line bg-surface-muted px-2 font-mono text-[10.5px] font-medium leading-none text-ink-muted tabular-nums">
-            <span className="text-trim">{openQuestions.length}</span>
+          <span className="font-mono text-[12px] font-medium leading-none text-ink-subtle tabular-nums">
+            {openQuestions.length}
           </span>
         </div>
 
@@ -434,11 +549,11 @@ export function QuestionsPane({
                 <article
                   key={question.id}
                   data-question-id={question.id}
-                  className={`rounded-xl border bg-surface/55 p-4 transition-[border-color,box-shadow] duration-200 ${
+                  className={`rounded-xl border bg-surface/80 p-3.5 transition-[border-color,background-color,box-shadow] duration-200 ${
                     isFlashed
-                      ? 'border-ink ring-2 ring-ink/30'
+                      ? 'border-line-strong bg-surface ring-1 ring-ink/15'
                       : selectedOptId
-                        ? 'border-badge-override-border'
+                        ? 'border-line-strong'
                         : 'border-line'
                   }`}
                 >
@@ -500,14 +615,14 @@ export function QuestionsPane({
                           onClick={() => onToggleOption(question.id, opt.id)}
                           className={`flex w-full items-center gap-2.5 rounded-lg border px-3 py-2.5 text-left transition-colors focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ink ${
                             isSelected
-                              ? 'border-badge-override-border bg-badge-override-bg text-ink'
+                              ? 'border-line-strong bg-ink/[0.045] text-ink'
                               : 'border-line bg-void/50 text-ink/90 hover:border-line-strong hover:bg-surface'
                           }`}
                         >
                           <span
                             className={`inline-flex h-6 w-6 shrink-0 items-center justify-center rounded-full border text-[11px] font-semibold leading-none ${
                               isSelected
-                                ? 'border-badge-override-border bg-badge-override-fg text-void'
+                                ? 'border-accent/85 bg-accent/85 text-accent-fg'
                                 : 'border-line-strong bg-surface-muted text-ink-muted'
                             }`}
                           >
@@ -694,13 +809,13 @@ export function QuestionsPane({
                       <li
                         key={q.id}
                         data-question-id={q.id}
-                        className={`px-3 py-3 transition-[background-color,box-shadow,opacity] duration-200 ease-[var(--ease-out)] motion-reduce:transition-none ${
+                        className={`px-3 py-3 transition-[background-color,opacity] duration-200 ease-[var(--ease-out)] motion-reduce:transition-none ${
                           isEditing
-                            ? 'relative z-10 bg-surface shadow-sm ring-1 ring-inset ring-line-strong'
+                            ? 'bg-surface'
                             : isDimmed
                               ? 'opacity-60 hover:opacity-85'
                               : ''
-                        } ${isFlashed ? 'ring-2 ring-inset ring-ink/30' : ''}`}
+                        } ${isFlashed ? 'bg-surface-elevated' : ''}`}
                       >
                         <p className="text-[12px] text-ink-muted">{q.prompt}</p>
                         <p className="mt-1 text-[12.5px] font-medium text-ink">
@@ -773,7 +888,7 @@ export function QuestionsPane({
                                     }}
                                     className={`flex w-full items-center gap-2.5 rounded-lg border px-2.5 py-2 text-left transition-colors focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ink ${
                                       isStagedReplacement
-                                        ? 'border-badge-override-border bg-badge-override-bg text-ink'
+                                        ? 'border-line-strong bg-ink/[0.045] text-ink'
                                         : isCurrent
                                           ? 'border-line-strong bg-surface-muted/55 text-ink'
                                           : 'border-line bg-surface-muted/25 text-ink/90 hover:border-line-strong hover:bg-surface-muted/60'
@@ -782,7 +897,7 @@ export function QuestionsPane({
                                     <span
                                       className={`inline-flex h-6 w-6 shrink-0 items-center justify-center rounded-full border text-[11px] font-semibold leading-none ${
                                         isStagedReplacement
-                                          ? 'border-badge-override-border bg-badge-override-fg text-void'
+                                          ? 'border-accent/85 bg-accent/85 text-accent-fg'
                                           : 'border-line-strong bg-surface text-ink-muted'
                                       }`}
                                     >
@@ -900,11 +1015,11 @@ export function QuestionsPane({
       </OverlayScrollArea>
 
       {/* Unified sticky composer (always rendered even at 0 questions) */}
-      <div className="shrink-0 border-t border-line bg-surface-muted/50 px-4 py-3">
+      <div className="shrink-0 border-t border-line bg-surface-muted/50 p-2.5">
         {updateError ? (
           <div
             role="alert"
-            className="mb-2.5 rounded-xl border border-badge-clash-border bg-badge-clash-bg px-3 py-2.5 text-badge-clash-fg"
+            className="mb-2.5 rounded-xl border border-badge-clash-border bg-badge-clash-bg p-2.5 text-badge-clash-fg"
           >
             <div className="flex items-start justify-between gap-2">
               <p className="text-[11.5px] leading-snug text-ink">
@@ -942,11 +1057,33 @@ export function QuestionsPane({
               ) : null}
             </div>
           </div>
-        ) : lastUpdateSummary ? (
-          <p className="mb-2 truncate text-[11px] text-ink-muted">
-            {lastUpdateSummary}
-          </p>
         ) : null}
+
+        <div className="mb-2 flex items-center justify-between gap-2">
+          <p
+            className={`min-w-0 truncate text-[11px] leading-normal ${
+              lastUpdateSummary ? 'text-ink-muted' : 'text-ink-subtle'
+            }`}
+          >
+            {lastUpdateSummary ?? 'No updates yet'}
+          </p>
+          <button
+            type="button"
+            onClick={() => setComposerExpanded(true)}
+            disabled={isUpdating}
+            title="Expand reply box"
+            aria-label="Expand client reply box"
+            className="inline-flex h-6 shrink-0 items-center gap-1 rounded-full border border-transparent px-2 text-[11px] font-medium leading-none text-ink-subtle transition-colors hover:border-line hover:bg-surface hover:text-ink focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ink disabled:opacity-40"
+          >
+            <ArrowsOutSimple
+              size={12}
+              weight="bold"
+              aria-hidden="true"
+              className="shrink-0"
+            />
+            <span className="text-trim">Expand</span>
+          </button>
+        </div>
 
         <div
           data-pet-perch="rim-bottom"
@@ -954,7 +1091,7 @@ export function QuestionsPane({
         >
           {/* Atomic removable chips (concentric rounded-lg, no @ prefix) */}
           {stagedCount > 0 ? (
-            <div className="flex flex-wrap gap-1.5 border-b border-line p-2">
+            <div className="flex flex-wrap gap-1.5 border-b border-line p-2.5">
               {stagedChips.map((chip) => (
                 <span
                   key={chip.questionId}
@@ -991,24 +1128,12 @@ export function QuestionsPane({
             onChange={(e) => onComposerTextChange(e.target.value)}
             onKeyDown={handleComposerKeyDown}
             disabled={isUpdating}
-            placeholder={
-              stagedCount > 0
-                ? 'Optional client note or follow-up… (Ctrl/Cmd+Enter to update)'
-                : 'Paste client reply (e.g. "1B, 2A" or WhatsApp text)…'
-            }
-            className="block w-full resize-none border-0 bg-transparent px-3 py-2.5 text-[12.5px] leading-relaxed text-ink placeholder:text-ink-subtle focus:outline-none disabled:opacity-60"
+            placeholder={composerPlaceholder}
+            className="block w-full resize-none border-0 bg-transparent px-2.5 pb-1.5 pt-2.5 text-[12.5px] leading-relaxed text-ink placeholder:text-ink-subtle focus:outline-none disabled:opacity-60"
           />
 
-          <div className="flex items-center justify-between gap-2 px-2.5 pb-2">
-            <span
-              className={`text-[10.5px] tabular-nums ${
-                isOverCap ? 'font-medium text-badge-clash-fg' : 'text-ink-subtle'
-              }`}
-            >
-              {isOverCap
-                ? `${composerText.length.toLocaleString('en-US')} / ${MAX_BRIEF_CHARS.toLocaleString('en-US')}`
-                : 'Enter newline · Ctrl/Cmd+Enter update'}
-            </span>
+          <div className="flex items-end justify-between gap-2 px-2.5 pb-2.5 pt-1.5">
+            {composerHint}
 
             <button
               type="button"
@@ -1036,6 +1161,128 @@ export function QuestionsPane({
           </div>
         </div>
       </div>
+
+      {/* Expanded client reply composer dialog */}
+      <dialog
+        ref={expandedDialogRef}
+        aria-labelledby={expandedTitleId}
+        onClose={closeExpandedComposer}
+        {...({ closedby: 'any' } as Record<string, string>)}
+        className="project-modal m-auto w-[min(42rem,calc(100vw-2rem))] rounded-2xl border border-line-strong bg-surface-elevated p-0 text-ink shadow-2xl"
+      >
+        <div className="flex max-h-[85dvh] flex-col overflow-hidden rounded-2xl">
+          <div className="flex items-center justify-between gap-3 border-b border-line px-4 py-3">
+            <div className="min-w-0">
+              <h2
+                id={expandedTitleId}
+                className="font-display text-[16px] font-medium leading-tight tracking-[-0.015em] text-ink"
+              >
+                Client reply
+              </h2>
+              <p
+                className={`mt-0.5 truncate text-[11px] leading-normal ${
+                  lastUpdateSummary ? 'text-ink-muted' : 'text-ink-subtle'
+                }`}
+              >
+                {lastUpdateSummary ?? 'No updates yet'}
+              </p>
+            </div>
+            <button
+              type="button"
+              onClick={closeExpandedComposer}
+              aria-label="Collapse expanded reply box"
+              title="Collapse (Esc)"
+              className="inline-flex h-7 w-7 shrink-0 items-center justify-center rounded-lg text-ink-muted transition-colors hover:bg-surface-muted hover:text-ink focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ink"
+            >
+              <ArrowsInSimple size={15} weight="bold" aria-hidden="true" />
+            </button>
+          </div>
+
+          {stagedCount > 0 ? (
+            <div className="flex flex-wrap gap-1.5 border-b border-line bg-surface-muted/40 px-4 py-3">
+              {stagedChips.map((chip) => (
+                <span
+                  key={chip.questionId}
+                  title={chip.optionText}
+                  className="inline-flex h-6 max-w-full items-center gap-1.5 rounded-lg border border-line-strong bg-surface px-2 text-[11.5px] font-medium leading-none text-ink tabular-nums"
+                >
+                  <button
+                    type="button"
+                    onClick={() => {
+                      closeExpandedComposer();
+                      scrollToQuestionCard(chip.questionId);
+                    }}
+                    className="text-trim truncate hover:underline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ink"
+                  >
+                    {`Q${chip.rank} · ${chip.label}`}
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => onRemoveStagedOption(chip.questionId)}
+                    aria-label={`Remove answer Q${chip.rank} option ${chip.label}`}
+                    className="inline-flex h-4 w-4 shrink-0 items-center justify-center rounded-md text-ink-muted transition-colors hover:bg-ink/10 hover:text-ink focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-ink"
+                  >
+                    <X size={11} weight="bold" aria-hidden="true" />
+                  </button>
+                </span>
+              ))}
+            </div>
+          ) : null}
+
+          <div className="flex min-h-0 flex-1 flex-col bg-surface">
+            <label htmlFor="follow-up-composer-expanded" className="sr-only">
+              Paste client follow-up message or extra context
+            </label>
+            <textarea
+              ref={expandedTextareaRef}
+              id="follow-up-composer-expanded"
+              rows={10}
+              value={composerText}
+              onChange={(e) => onComposerTextChange(e.target.value)}
+              onKeyDown={(e) => handleComposerKeyDown(e, true)}
+              disabled={isUpdating}
+              placeholder={composerPlaceholder}
+              className="composer-expanded-textarea block w-full resize-none border-0 bg-transparent p-4 text-[13.5px] leading-relaxed text-ink placeholder:text-ink-subtle focus:outline-none disabled:opacity-60"
+            />
+          </div>
+
+          <div className="flex items-center justify-between gap-3 border-t border-line bg-surface-elevated px-4 py-3">
+            {composerHint}
+
+            <div className="flex shrink-0 items-center gap-2">
+              <button
+                type="button"
+                onClick={closeExpandedComposer}
+                className="inline-flex h-8 shrink-0 items-center justify-center rounded-full border border-line-strong bg-surface px-3.5 text-[11.5px] font-medium leading-none text-ink-muted transition-colors hover:border-ink hover:text-ink focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ink"
+              >
+                <span className="text-trim">Done</span>
+              </button>
+              <button
+                type="button"
+                onClick={handleSubmitFromExpanded}
+                disabled={!canSubmit}
+                className="inline-flex h-8 shrink-0 items-center justify-center gap-1.5 rounded-full bg-accent px-4 text-[11.5px] font-semibold leading-none text-accent-fg transition-opacity hover:opacity-90 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ink disabled:cursor-not-allowed disabled:bg-surface-muted disabled:text-ink-subtle"
+              >
+                {isUpdating ? (
+                  <span
+                    aria-hidden="true"
+                    className="loader-ring inline-block h-3 w-3 shrink-0 rounded-full border-[1.5px] border-ink-subtle border-t-ink"
+                  />
+                ) : (
+                  <PaperPlaneRight size={12} weight="fill" aria-hidden="true" className="shrink-0" />
+                )}
+                <span className="text-trim">
+                  {isUpdating
+                    ? 'Updating…'
+                    : stagedCount > 0
+                      ? `Update brief (${stagedCount})`
+                      : 'Update brief'}
+                </span>
+              </button>
+            </div>
+          </div>
+        </div>
+      </dialog>
     </div>
   );
 }

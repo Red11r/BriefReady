@@ -2,9 +2,11 @@
 
 import {
   ArrowCounterClockwise,
+  ArrowUpRight,
   Check,
   CheckCircle,
   Export,
+  Lightning,
   MinusCircle,
   PencilSimple,
   Plus,
@@ -17,7 +19,6 @@ import {
 import { useState, type KeyboardEvent } from 'react';
 import { FallbackBadge } from '@/components/ui/FallbackBadge';
 import { OverlayScrollArea } from '@/components/ui/OverlayScrollArea';
-import { StatusBadge } from '@/components/ui/StatusBadge';
 import { BADGE_META, type BadgeVariant } from '@/lib/constants';
 import type {
   BriefAnalysis,
@@ -129,6 +130,8 @@ export function BriefPane({
   const tone = getReadinessTone(readiness.score);
   const active = activeGaps(analysis, { dismissedGapIds });
 
+  const spansById = new Map(analysis.spans.map((s) => [s.id, s]));
+
   const fieldsByKey = new Map<FieldKey, BriefField>();
   for (const field of analysis.fields) {
     // Prefer confirmed entries over unconfirmed duplicates for the same key.
@@ -191,16 +194,16 @@ export function BriefPane({
       {/* Pane header */}
       <div
         data-pet-perch="pane-ribbon"
-        className="sticky top-0 z-10 flex h-11 shrink-0 items-center justify-between gap-2 border-b border-line bg-void/95 px-4 backdrop-blur-sm"
+        className="sticky top-0 z-10 flex h-11 shrink-0 items-center justify-between gap-2 border-b border-line bg-void/95 pl-3 pr-2 backdrop-blur-sm"
       >
-        <div className="flex min-w-0 items-baseline gap-2.5">
+        <div className="flex min-w-0 items-baseline gap-2">
           <h2 className="font-display text-[17px] font-medium leading-none tracking-[-0.015em] text-ink">
             <span className="text-trim">Brief</span>
           </h2>
           <span
             title={`Readiness: ${readiness.confirmedFields}/${readiness.totalFields} core fields · ${readiness.confirmedChecklist}/${readiness.totalChecklist} scope items`}
             aria-label={`Readiness ${readiness.score}%`}
-            className={`font-mono text-[13px] font-medium leading-none tabular-nums ${TONE_TEXT_CLASSES[tone]}`}
+            className={`font-mono text-[12px] font-medium leading-none tabular-nums ${TONE_TEXT_CLASSES[tone]}`}
           >
             {readiness.score}%
           </span>
@@ -226,46 +229,66 @@ export function BriefPane({
         {/* Scope-Clash alerts */}
         {active.conflicts.length > 0 ? (
           <section aria-label="Scope-Clash alerts" className="space-y-2.5">
-              {active.conflicts.map((conflict) => (
-                <div
-                  key={conflict.id}
-                  className="rounded-xl border border-badge-clash-border bg-badge-clash-bg px-3.5 py-2.5"
-                >
-                  <div className="flex flex-wrap items-center gap-2">
-                    <StatusBadge variant="scope_clash" />
-                    <span className="text-xs font-semibold text-ink">
-                      {conflict.title}
-                    </span>
-                  </div>
-                  <p className="mt-1.5 text-[12px] leading-relaxed text-ink/90">
-                    {conflict.summary}
-                  </p>
-                  {conflict.rawClaims.length > 0 ? (
-                    <div className="mt-2 flex flex-wrap gap-1.5">
-                      {conflict.rawClaims.map((claim, idx) =>
-                        claim.spanId ? (
-                          <button
-                            key={`${conflict.id}-claim-${idx}`}
-                            type="button"
-                            onClick={() => onJumpToSpan(claim.spanId!)}
-                            className="inline-flex max-w-full items-center truncate rounded-full border border-badge-clash-border/80 bg-void/40 px-2 py-0.5 text-[10.5px] font-medium text-badge-clash-fg transition-colors hover:bg-void/70 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-badge-clash-fg"
-                            title="Jump to quote in Source"
-                          >
-                            &ldquo;{claim.claim}&rdquo;
-                          </button>
-                        ) : (
-                          <span
-                            key={`${conflict.id}-claim-${idx}`}
-                            className="inline-flex max-w-full items-center truncate rounded-full border border-badge-clash-border/60 bg-void/30 px-2 py-0.5 text-[10.5px] text-ink-muted"
-                          >
-                            &ldquo;{claim.claim}&rdquo;
-                          </span>
-                        ),
-                      )}
-                    </div>
-                  ) : null}
+            {active.conflicts.map((conflict) => (
+              <div
+                key={conflict.id}
+                className="rounded-xl border border-badge-clash-border bg-badge-clash-bg p-3"
+              >
+                <div className="flex items-center gap-1.5 text-[11px] font-semibold leading-none text-badge-clash-fg">
+                  <Lightning
+                    size={13}
+                    weight="fill"
+                    aria-hidden="true"
+                    className="shrink-0"
+                  />
+                  <span className="text-trim">Scope-Clash</span>
                 </div>
-              ))}
+                <p className="mt-1.5 text-[13px] font-semibold leading-snug text-ink">
+                  {conflict.title}
+                </p>
+                <p className="mt-1 text-[12px] leading-relaxed text-ink/90">
+                  {conflict.summary}
+                </p>
+                {conflict.rawClaims.length > 0 ? (
+                  <div className="mt-2.5 flex flex-wrap items-center gap-x-2.5 gap-y-1.5 border-t border-badge-clash-border/50 pt-2">
+                    {conflict.rawClaims.map((claim, idx) => {
+                      const matchedSpan = claim.spanId
+                        ? spansById.get(claim.spanId) ?? null
+                        : null;
+                      const displayQuote =
+                        matchedSpan?.verificationStatus !== 'unverified' &&
+                        matchedSpan?.quote
+                          ? matchedSpan.quote
+                          : claim.claim;
+                      return claim.spanId ? (
+                        <button
+                          key={`${conflict.id}-claim-${idx}`}
+                          type="button"
+                          onClick={() => onJumpToSpan(claim.spanId!)}
+                          className="inline-flex max-w-full items-center gap-1 rounded-md px-1.5 py-0.5 text-[11px] font-medium leading-tight text-badge-clash-fg transition-colors hover:bg-void/45 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-badge-clash-fg"
+                          title="Jump to this quote in Source"
+                        >
+                          <span className="truncate">&ldquo;{displayQuote}&rdquo;</span>
+                          <ArrowUpRight
+                            size={11}
+                            weight="bold"
+                            aria-hidden="true"
+                            className="shrink-0 opacity-85"
+                          />
+                        </button>
+                      ) : (
+                        <span
+                          key={`${conflict.id}-claim-${idx}`}
+                          className="inline-flex max-w-full items-center truncate px-1 py-0.5 text-[11px] text-ink-muted"
+                        >
+                          &ldquo;{displayQuote}&rdquo;
+                        </span>
+                      );
+                    })}
+                  </div>
+                ) : null}
+              </div>
+            ))}
           </section>
         ) : null}
 

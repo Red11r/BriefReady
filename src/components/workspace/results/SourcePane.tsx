@@ -207,53 +207,70 @@ export function SourcePane({
       {/* Pane header */}
       <div
         data-pet-perch="pane-ribbon"
-        className="sticky top-0 z-10 flex h-11 shrink-0 items-center justify-between gap-2 border-b border-line bg-void/95 px-4 backdrop-blur-sm"
+        className="sticky top-0 z-10 flex h-11 shrink-0 items-center justify-between gap-2 border-b border-line bg-void/95 pl-3 pr-2 backdrop-blur-sm"
       >
-        <div className="flex min-w-0 items-center gap-2">
+        <div className="flex min-w-0 items-baseline gap-2">
           <h2 className="font-display text-[17px] font-medium leading-none tracking-[-0.015em] text-ink">
             <span className="text-trim">Source</span>
           </h2>
-          <span className="inline-flex h-5 shrink-0 items-center rounded-full border border-line bg-surface-muted px-2 font-mono text-[10.5px] font-medium leading-none text-ink-muted tabular-nums">
-            <span className="text-trim">{effectiveSources.length}</span>
+          <span className="font-mono text-[12px] font-medium leading-none text-ink-subtle tabular-nums">
+            {effectiveSources.length}
           </span>
           {unverifiedSpanCount > 0 ? (
             <span
               title={`${unverifiedSpanCount} unverified quote(s) excluded from highlights and Readiness`}
-              className="inline-flex h-5 shrink-0 items-center gap-1 rounded-full border border-badge-unverified-border bg-badge-unverified-bg px-1.5 text-[10.5px] font-medium leading-none text-badge-unverified-fg tabular-nums"
+              className="inline-flex shrink-0 items-center gap-1 font-mono text-[11px] font-medium leading-none text-badge-unverified-fg tabular-nums"
             >
               <WarningCircle size={11} weight="bold" aria-hidden="true" className="shrink-0" />
-              <span className="text-trim">{unverifiedSpanCount}</span>
+              <span>{unverifiedSpanCount}</span>
             </span>
           ) : null}
         </div>
 
-        <button
-          type="button"
-          onClick={() => setMaskPreview((prev) => !prev)}
-          aria-pressed={maskPreview}
-          disabled={totalPiiCount === 0}
-          title={
+        {(() => {
+          const isMaskedView = maskPreview && totalPiiCount > 0;
+          const tipText =
             totalPiiCount === 0
-              ? 'No masked PII items detected in these sources'
-              : maskPreview
-                ? 'Showing masked placeholders — click to view original text'
-                : 'Preview PII-masked wire text'
-          }
-          className={`inline-flex h-7 w-[88px] shrink-0 items-center justify-center gap-1.5 rounded-full border px-2.5 text-[11px] font-medium leading-none transition-[color,background-color,border-color,opacity] duration-200 ease-[var(--ease-out)] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ink disabled:opacity-45 ${
-            maskPreview && totalPiiCount > 0
-              ? 'border-badge-override-border bg-badge-override-bg text-badge-override-fg'
-              : 'border-line bg-surface-muted text-ink-muted hover:border-line-strong hover:text-ink'
-          }`}
-        >
-          {maskPreview && totalPiiCount > 0 ? (
-            <EyeSlash size={12} weight="bold" aria-hidden="true" className="shrink-0" />
-          ) : (
-            <Eye size={12} weight="regular" aria-hidden="true" className="shrink-0" />
-          )}
-          <span className="text-trim">
-            {maskPreview && totalPiiCount > 0 ? 'Masked' : 'PII view'}
-          </span>
-        </button>
+              ? 'No PII detected'
+              : isMaskedView
+                ? 'Show original'
+                : 'Preview masked PII';
+          return (
+            <span title={tipText} className="inline-flex shrink-0">
+              <button
+                type="button"
+                onClick={() => setMaskPreview((prev) => !prev)}
+                aria-pressed={isMaskedView}
+                aria-label={tipText}
+                disabled={totalPiiCount === 0}
+                className={`inline-flex h-7 w-7 shrink-0 items-center justify-center rounded-lg transition-colors duration-200 ease-[var(--ease-out)] motion-reduce:transition-none focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ink disabled:opacity-40 ${
+                  isMaskedView
+                    ? 'bg-badge-override-bg text-badge-override-fg'
+                    : 'text-ink-muted hover:bg-surface-muted hover:text-ink'
+                }`}
+              >
+                <span className="relative block h-4 w-4">
+                  <EyeSlash
+                    size={16}
+                    weight="regular"
+                    aria-hidden="true"
+                    className={`absolute inset-0 transition-opacity duration-200 ease-[var(--ease-out)] motion-reduce:transition-none ${
+                      isMaskedView ? 'opacity-100' : 'opacity-0'
+                    }`}
+                  />
+                  <Eye
+                    size={16}
+                    weight="regular"
+                    aria-hidden="true"
+                    className={`absolute inset-0 transition-opacity duration-200 ease-[var(--ease-out)] motion-reduce:transition-none ${
+                      isMaskedView ? 'opacity-0' : 'opacity-100'
+                    }`}
+                  />
+                </span>
+              </button>
+            </span>
+          );
+        })()}
       </div>
 
       {/* Scrollable unified Original brief + Follow-ups */}
