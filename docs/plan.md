@@ -36,16 +36,16 @@ Phase B uses field values and origins, checklist items, conflict summaries, acti
 
 ## Round 3 proposals
 
-### Confirmed (1 of 3)
+### Confirmed (2 of 3)
 
 | Area | Round 2 baseline | Confirmed addition |
 | --- | --- | --- |
 | Handoff & exports | JSON export and a static graph preview | Explore dependencies and critical paths interactively. Generate PRD, technical specification and GitHub Issues exports. |
+| Accounts, persistence & client questionnaire link | Session-only browser state with no auth or DB; replies are pasted back manually | Add database persistence and user auth. Let users share a minimal, lightly branded client link (modeled on the rightmost questions pane) with the questions and a free-text input field. Clients can answer all, skip some, or add text; the link stays reusable (not one-time) so they can reopen it later. |
 
-### Open slots (2 of 3 TBD)
+### Open slots (1 of 3 TBD)
 
-- **Slot 2 — TBD** *(unconfirmed candidate: Scope conflicts — semantic contradiction detection and precision/recall evaluation on 25+ messy briefs, extending the four deterministic Scope-Clash rules).*
-- **Slot 3 — TBD**
+- **Slot 3 — TBD** *(unconfirmed candidate: Scope conflicts — semantic contradiction detection and precision/recall evaluation on 25+ messy briefs, extending the four deterministic Scope-Clash rules).*
 
 ## Submission
 
