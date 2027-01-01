@@ -44,7 +44,7 @@ export const metadata: Metadata = {
     type: 'website',
   },
   twitter: {
-    card: 'summary',
+    card: 'summary_large_image',
     title: 'BriefReady',
     description:
       'Turn messy WhatsApp and email briefs into verified specs, blocker-ranked questions, and clean exports.',
