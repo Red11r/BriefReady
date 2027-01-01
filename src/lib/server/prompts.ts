@@ -222,7 +222,7 @@ export function buildUpdateMissedInfoRetryMessage(
 
 /**
  * State-aware privacy-bounded payload for Phase B.
- * Allows PII-masked structured brief state (confirmed core values, checklist,
+ * Allows PII-masked structured brief state (field values and origins, checklist,
  * clashes, active gaps, dismissedGapIds, askedGapIds).
  * Strictly EXCLUDES raw chat text, `spans`, verbatim quotes, `rawClaims`, and unmasked PII.
  */

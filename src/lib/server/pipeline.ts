@@ -2,8 +2,8 @@
  * Server-side timeout-budgeted orchestrator for BriefReady analysis and Phase B questions.
  *
  * Server-only: never import from client components.
- * Budget split: <= 30s total server budget (22s Phase A + <=1.5s Prism + <50ms verify/clash + 8s Phase B)
- * inside a 34s client abort (Vercel maxDuration = 60s).
+ * Analysis shares a 30s deadline across extraction, verification, Prism and questions.
+ * Standalone question refreshes have their own budget.
  */
 import {
   PHASE_A_BUDGET_MS,

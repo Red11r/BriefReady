@@ -75,7 +75,7 @@ const STEPS: ReadonlyArray<{
   {
     id: 'questions',
     label: 'Generating blocker questions',
-    detail: 'Ranking A/B/C follow-up questions from verified gaps only.',
+    detail: 'Ranking A/B/C follow-up questions from the brief and open gaps.',
     Icon: ListChecks,
   },
 ];
@@ -158,7 +158,7 @@ function getReassuranceNote(
     return 'Running deterministic substring & scope-clash verification.';
   }
   if (loaderState.stage === 'questions') {
-    return 'Ranking follow-up questions strictly from verified gaps.';
+    return 'Ranking follow-up questions from the brief and open gaps.';
   }
   if (elapsedSec >= 13) {
     return 'Still extracting — trying backup provider before the timeout safeguard.';

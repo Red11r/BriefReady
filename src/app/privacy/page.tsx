@@ -39,14 +39,14 @@ const LOCAL_PROTECTIONS = [
     title: 'Brief updates',
     state: 'On submit',
     tone: 'text-ink-muted',
-    detail: 'Only the new message and matching context such as open question prompts and labels go to extraction. They use the same masking settings. Prior messages stay in this tab.',
+    detail: 'Updates send the new message, open questions and options, current fields, checklist and active gap IDs using your masking settings. Previous messages stay in this tab.',
   },
   {
-    title: 'Phase B retries',
-    state: 'Re-masked',
+    title: 'Question refresh',
+    state: 'Uses your settings',
     tone: 'text-badge-override-fg',
     detail:
-      'Whenever you retry question generation, outgoing gap text is re-masked client-side before leaving the browser again.',
+      'When masking is enabled, the browser masks dynamic text again before requesting new questions.',
   },
 ] as const;
 
@@ -60,8 +60,8 @@ const DETERMINISTIC_ITEMS = [
 ] as const;
 
 const AI_ITEMS = [
-  'Phase A: extracts structured claims from PII-masked text fenced as untrusted data',
-  'Phase B: ranks A/B/C blocker questions from verified structured gaps only',
+  'Phase A extracts claims from the submitted text and treats it as untrusted data',
+  'Phase B ranks A/B/C questions using structured brief data and unresolved gaps',
   'Text updates use your masking settings. Check for any sensitive details before submitting.',
   'Never receives raw chat text, spans, or raw conflict claims in Phase B',
 ] as const;
@@ -89,18 +89,14 @@ const PHASE_B_CHAIN = ['Sarvam Token Factory', 'Adaption Labs'] as const;
 const PROVIDERS = [
   {
     name: 'Sarvam Token Factory',
-    badge: 'India-hosted · Primary',
-    tone: 'border-badge-unverified-border bg-badge-unverified-bg text-badge-unverified-fg',
     cardBorder: 'border-badge-unverified-border/60 hover:border-badge-unverified-border',
     cardBg: 'bg-badge-unverified-bg/35',
     summary:
-      'Runs primary extraction, updates, Phase B, and calibrated System-1 checks (sarvam-prism). Standard accounts are opt-in for model training by default unless opted out in workspace settings; check retention settings (minimum 1-day retention shown on account).',
-    role: 'Primary across Phase A, /api/update, Phase B, and post-verification Prism checks.',
+      'Our Sarvam workspace has a one-day retention period. We’ve turned off model training for the briefs and replies we send to Sarvam and the responses it generates. Clearing your session only removes the local copy.',
+    role: 'Sarvam is our primary provider for brief analysis, reply checks and follow-up questions.',
   },
   {
     name: 'Adaption Labs',
-    badge: 'Caveat · Feb 2026 policy',
-    tone: 'border-badge-unverified-border bg-badge-unverified-bg text-badge-unverified-fg',
     cardBorder: 'border-badge-unverified-border/60 hover:border-badge-unverified-border',
     cardBg: 'bg-badge-unverified-bg/35',
     summary:
@@ -198,7 +194,7 @@ export default function PrivacyPage() {
               <div className="my-3.5 flex items-center gap-3 px-1">
                 <span className="h-px flex-1 border-t border-dashed border-line-strong" />
                 <span className="shrink-0 font-mono text-[10px] tracking-[0.04em] text-ink-subtle">
-                  masked on send
+                  masking settings apply
                 </span>
                 <span className="h-px flex-1 border-t border-dashed border-line-strong" />
               </div>
@@ -252,9 +248,9 @@ export default function PrivacyPage() {
                     What stays local
                   </h2>
                   <p className="mt-3 max-w-2xl text-sm leading-relaxed text-ink-muted sm:text-base">
-                    Sensitive contact details are masked inside your browser before
-                    any request leaves your device, then restored locally so you
-                    still read the natural brief.
+                    With masking enabled, your browser replaces detected contact
+                    details before sending text and restores them locally for review.
+                    Check the preview for anything the detector missed.
                   </p>
                 </div>
               </div>
@@ -393,7 +389,7 @@ export default function PrivacyPage() {
                       Phase A — Extraction
                     </h3>
                     <span className="font-mono text-xs tabular-nums text-ink-subtle">
-                      Budget ≤ 22s · Input: PII-masked brief
+                      Up to 22s · Brief with your masking settings applied
                     </span>
                   </div>
 
@@ -483,13 +479,14 @@ export default function PrivacyPage() {
                       Phase B — A/B/C Questions
                     </h3>
                     <span className="font-mono text-xs tabular-nums text-ink-subtle">
-                      Budget ≤ 8s · Input: verified gaps only
+                      Up to 8s during analysis · Up to 18s for a separate refresh
                     </span>
                   </div>
 
                   <p className="mt-3 text-sm leading-relaxed text-ink-muted">
-                    Never receives raw chat text, source spans, raw field
-                    values, or raw conflict claims.
+                    Uses field values and their origins, checklist items, conflict summaries,
+                    active gaps and question history IDs. Excludes raw chat, source
+                    spans, evidence quotes and raw conflict claims.
                   </p>
 
                   <div className="mt-4 flex flex-wrap items-baseline justify-between gap-x-4 gap-y-1.5 rounded-xl border border-line bg-void/50 px-4 py-2.5 text-xs">
@@ -546,33 +543,7 @@ export default function PrivacyPage() {
                     className={`flex flex-col justify-between gap-5 rounded-2xl border p-5 transition-colors duration-200 ${provider.cardBorder} ${provider.cardBg}`}
                   >
                     <div>
-                      <span
-                        className={`inline-flex h-6 items-center gap-1.5 rounded-full border pl-[5px] pr-[8px] text-[11px] font-medium ${provider.tone}`}
-                      >
-                        <svg
-                          width="12"
-                          height="12"
-                          viewBox="0 0 256 256"
-                          fill="none"
-                          aria-hidden="true"
-                          className="shrink-0"
-                        >
-                          <path
-                            d="M128 32 24 212h208L128 32Z"
-                            stroke="currentColor"
-                            strokeWidth="22"
-                            strokeLinejoin="round"
-                          />
-                          <path
-                            d="M128 104v44M128 180h.01"
-                            stroke="currentColor"
-                            strokeWidth="22"
-                            strokeLinecap="round"
-                          />
-                        </svg>
-                        <span>{provider.badge}</span>
-                      </span>
-                      <h3 className="mt-4 font-display text-xl font-medium tracking-[-0.02em] text-ink">
+                      <h3 className="font-display text-xl font-medium tracking-[-0.02em] text-ink">
                         {provider.name}
                       </h3>
                       <p className="mt-2.5 text-sm leading-relaxed text-ink/88">
@@ -601,11 +572,11 @@ export default function PrivacyPage() {
                     Sessions &amp; safe sharing
                   </h2>
                   <p className="mt-4 max-w-2xl text-sm leading-relaxed text-ink-muted sm:text-base">
-                    All client briefs live only on{' '}
+                    BriefReady saves projects from{' '}
                     <code className="rounded bg-surface px-1.5 py-0.5 font-mono text-[0.85em] text-ink">
                       /workspace
                     </code>{' '}
-                    inside your browser&apos;s{' '}
+                    in your browser&apos;s{' '}
                     <code className="rounded bg-surface px-1.5 py-0.5 font-mono text-[0.85em] text-ink">
                       sessionStorage
                     </code>

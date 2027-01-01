@@ -1,4 +1,4 @@
-﻿import { describe, expect, it } from 'vitest';
+import { describe, expect, it } from 'vitest';
 import { MAX_BRIEF_CHARS } from '@/lib/constants';
 import {
   AnalyzeRequestSchema,
@@ -303,7 +303,7 @@ describe('AnalyzeRequestSchema', () => {
     ).toBe(true);
   });
 
-  it('rejects inconsistent piiCount, excessive expansion, and <=15k overflow-routing bypasses without placeholders', () => {
+  it('rejects inconsistent piiCount and unsupported text expansion, even within the brief limit', () => {
     // piiCount > Math.floor(sourceLength / 5)
     expect(
       AnalyzeRequestSchema.safeParse({
@@ -323,18 +323,18 @@ describe('AnalyzeRequestSchema', () => {
       }).success,
     ).toBe(false);
 
-    // SRV-8: crafted 15k payload claiming originalTextLength=7999 with 0 placeholders
+    // Claimed expansion fits the count allowance but the text has no placeholders.
     expect(
       AnalyzeRequestSchema.safeParse({
         rawText: 'a'.repeat(MAX_BRIEF_CHARS),
         projectType: null,
-        piiCount: 701,
-        originalTextLength: 7_999,
+        piiCount: 1,
+        originalTextLength: MAX_BRIEF_CHARS - 1,
       }).success,
     ).toBe(false);
 
-    // Genuine masked payload expanding from 7999 -> <= 8002 passes with matching placeholder
-    const original = `${'a'.repeat(7_992)} a@b.co`;
+    // A matching placeholder accounts for genuine expansion below the limit.
+    const original = 'Contact a@b.co';
     const masked = maskPii(original);
     expect(masked.maskedText.length).toBeGreaterThan(original.length);
     expect(masked.maskedText.length).toBeLessThanOrEqual(MAX_BRIEF_CHARS);
