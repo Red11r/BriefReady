@@ -14,6 +14,7 @@ import { BADGE_META, type BadgeVariant } from '@/lib/constants';
 export interface StatusBadgeProps {
   variant: BadgeVariant;
   size?: 'sm' | 'md';
+  appearance?: 'pill' | 'inline';
   className?: string;
 }
 
@@ -21,6 +22,7 @@ interface VariantVisualConfig {
   Icon: ComponentType<IconProps>;
   weight: NonNullable<IconProps['weight']>;
   colorClasses: string;
+  inlineColorClass: string;
 }
 
 /**
@@ -33,39 +35,58 @@ const VARIANT_VISUALS: Record<BadgeVariant, VariantVisualConfig> = {
     weight: 'fill',
     colorClasses:
       'bg-badge-verified-bg text-badge-verified-fg border-badge-verified-border',
+    inlineColorClass: 'text-badge-verified-fg',
   },
   user_override: {
     Icon: UserCheck,
     weight: 'bold',
     colorClasses:
       'bg-badge-override-bg text-badge-override-fg border-badge-override-border',
+    inlineColorClass: 'text-badge-override-fg',
   },
   ai_suggestion: {
     Icon: Sparkle,
     weight: 'duotone',
     colorClasses: 'bg-badge-ai-bg text-badge-ai-fg border-badge-ai-border',
+    inlineColorClass: 'text-badge-ai-fg',
   },
   needs_review: {
     Icon: WarningCircle,
     weight: 'bold',
     colorClasses:
       'bg-badge-unverified-bg text-badge-unverified-fg border-badge-unverified-border',
+    inlineColorClass: 'text-badge-unverified-fg',
   },
   scope_clash: {
     Icon: Lightning,
     weight: 'fill',
     colorClasses:
       'bg-badge-clash-bg text-badge-clash-fg border-badge-clash-border',
+    inlineColorClass: 'text-badge-clash-fg',
   },
 };
 
 export function StatusBadge({
   variant,
   size = 'sm',
+  appearance = 'pill',
   className = '',
 }: StatusBadgeProps) {
   const meta = BADGE_META[variant];
-  const { Icon, weight, colorClasses } = VARIANT_VISUALS[variant];
+  const { Icon, weight, colorClasses, inlineColorClass } =
+    VARIANT_VISUALS[variant];
+
+  if (appearance === 'inline') {
+    return (
+      <span
+        title={meta.description}
+        className={`inline-flex shrink-0 items-center gap-1 text-[10.5px] font-medium leading-none ${inlineColorClass} ${className}`.trim()}
+      >
+        <Icon size={11} weight={weight} aria-hidden="true" className="shrink-0" />
+        <span className="text-trim">{meta.label}</span>
+      </span>
+    );
+  }
 
   const sizeClasses =
     size === 'md'

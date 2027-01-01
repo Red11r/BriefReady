@@ -479,7 +479,7 @@ export default function PrivacyPage() {
                       Phase B — A/B/C Questions
                     </h3>
                     <span className="font-mono text-xs tabular-nums text-ink-subtle">
-                      Up to 8s during analysis · Up to 18s for a separate refresh
+                      Up to 18s during analysis (within 30s deadline) · Up to 18s for a separate refresh
                     </span>
                   </div>
 

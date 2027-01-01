@@ -20,7 +20,7 @@ Open [localhost:3000](http://localhost:3000). The four built-in samples fill the
 1. Choose **Open workspace**, paste up to 15,000 characters or pick a sample, then select **Analyze brief**.
 2. Compare the highlighted source with the editable brief. Check the readiness score, missing details and scope conflicts.
 3. Pick A/B/C answers, paste a client reply, or combine both. Select **Update brief**. Resolve conflicts with **Keep current** or **Use new**.
-4. Repeat as replies arrive. You can undo the latest update before another edit or reload.
+4. Repeat as replies arrive. Use **Undo** and **Redo** to step through committed changes before reload.
 5. Copy questions for WhatsApp or email, or export `brief.json`. Check **Masked** or **Original** before sharing.
 
 BriefReady stores projects in the browser tab and provides **Clear session**. Live analysis sends text to external providers. Email and phone masking starts on, link masking starts off. Check the preview and remove sensitive details before submitting. See [privacy and routing](docs/plan.md#privacy-and-routing).

@@ -131,5 +131,13 @@ describe('prompts & state-aware Phase B privacy boundary', () => {
     expect(PHASE_B_SYSTEM_PROMPT).toContain('Provide a rough range now');
     expect(PHASE_B_SYSTEM_PROMPT).toContain('effects: null');
     expect(PHASE_B_SYSTEM_PROMPT).toContain('askedGapIds ONLY');
+    expect(PHASE_B_SYSTEM_PROMPT).toContain('missing-budget-ceiling');
+    expect(PHASE_B_SYSTEM_PROMPT).toContain('resolving an active conflict');
+    expect(PHASE_B_SYSTEM_PROMPT).toContain('Clash-option effect consistency');
+    expect(PHASE_A_SYSTEM_PROMPT).toContain('at most ONE entry per key');
+    expect(PHASE_A_SYSTEM_PROMPT).toContain('constraints (NOT tech_stack)');
+    expect(PHASE_A_SYSTEM_PROMPT).toContain('investor demo');
+    expect(UPDATE_SYSTEM_PROMPT).toContain('at most ONE entry per fields[].key');
+    expect(UPDATE_SYSTEM_PROMPT).toContain('own timeline field');
   });
 });

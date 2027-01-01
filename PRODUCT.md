@@ -17,7 +17,7 @@ Turn WhatsApp messages and emails, including Hinglish, into an editable brief. S
 ## Product Principles
 
 - Keep missing details visible. Link verified claims to evidence and distinguish user confirmations, suggestions and unverified text.
-- Let users answer in stages. Keep the composer available for corrections, protect edits from conflicting replies and support undo of the latest update.
+- Let users answer in stages. Keep the composer available for corrections, protect edits from conflicting replies and support undo/redo of committed changes.
 - Explain what leaves the browser. Show masking controls before analysis and offer masked or original JSON at export.
 - Keep samples and failures honest. Samples provide editable prompts. Show retry options when live analysis fails.
 - Use real sample content. Avoid invented customer quotes, adoption figures and performance guarantees.

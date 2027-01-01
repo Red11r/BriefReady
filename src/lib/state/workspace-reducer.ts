@@ -3,11 +3,12 @@
  *
  * Keeps committed brief analysis strictly separate from staged draft state
  * (`composerText`, `stagedSelections`, `copiedQuestionsSnapshot`). Supports
- * append-only multi-source evidence (`sources`), 1-step in-memory `undo`,
- * revision-guarded commits, inline edits (`user_override`), exclusions,
- * conflict resolution, and question lifecycle actions.
+ * append-only multi-source evidence (`sources`), bounded in-memory undo/redo
+ * stacks (`undoStack` / `redoStack`), revision-guarded commits, inline edits
+ * (`user_override`), exclusions, conflict resolution, and question lifecycle actions.
  */
 import { resolvePendingConflict } from '@/lib/brief-merge';
+import { FIELD_LABELS } from '@/lib/constants';
 import type {
   BriefAnalysis,
   ClarifyingQuestion,
@@ -26,18 +27,15 @@ import type { PiiEntry } from '@/lib/pii';
 import { isBriefEstimateReady, isQuestionResolved } from '@/lib/readiness';
 import { recheckClashes } from '@/lib/scope-clash';
 
-const FIELD_LABELS: Record<FieldKey, string> = {
-  goal: 'Goal',
-  audience: 'Audience',
-  platform: 'Platform',
-  deliverables: 'Deliverables',
-  budget: 'Budget',
-  timeline: 'Timeline',
-  tech_stack: 'Tech stack',
-  constraints: 'Constraints',
-};
+export const MAX_HISTORY_DEPTH = 25;
+
+export interface WorkspaceDraftSnapshot {
+  composerText: string;
+  stagedSelections: Record<string, string>;
+}
 
 export interface WorkspaceUndoSnapshot {
+  label: string;
   analysis: BriefAnalysis;
   sources: SourceEntry[];
   piiEntries: PiiEntry[];
@@ -46,8 +44,18 @@ export interface WorkspaceUndoSnapshot {
   askedGapIds: string[];
   loopStatus: WorkspaceLoopStatus;
   readyNote: string | null;
-  composerText: string;
-  stagedSelections: Record<string, string>;
+  verificationMeta: VerificationMeta | null;
+  phaseBStatus: PhaseBStatus | null;
+  /**
+   * Draft snapshot to restore when navigating back to this entry (populated
+   * only when a commit cleared the draft).
+   */
+  draftSnapshot: WorkspaceDraftSnapshot | null;
+  /**
+   * When present (used on redo entries), restore `draftSnapshot` only if the
+   * user's current draft still matches this snapshot (avoids clobbering edits).
+   */
+  restoreDraftOnlyIfMatches?: WorkspaceDraftSnapshot | null;
 }
 
 export interface WorkspaceState {
@@ -77,8 +85,9 @@ export interface WorkspaceState {
   composerText: string;
   stagedSelections: Record<string, string>;
   copiedQuestionsSnapshot: CopiedQuestionsSnapshot | null;
-  // 1-step in-memory undo snapshot (stripped on storage quota failure)
-  undo: WorkspaceUndoSnapshot | null;
+  // Bounded in-memory undo/redo stacks (stripped eagerly before sessionStorage)
+  undoStack: WorkspaceUndoSnapshot[];
+  redoStack: WorkspaceUndoSnapshot[];
   // Monotonic counter incremented on every committed analysis mutation
   revision: number;
 }
@@ -105,7 +114,8 @@ export const INITIAL_WORKSPACE_STATE: WorkspaceState = {
   composerText: '',
   stagedSelections: {},
   copiedQuestionsSnapshot: null,
-  undo: null,
+  undoStack: [],
+  redoStack: [],
   revision: 0,
 };
 
@@ -226,6 +236,9 @@ export type WorkspaceAction =
       type: 'UNDO_LAST_UPDATE';
     }
   | {
+      type: 'REDO_LAST_UPDATE';
+    }
+  | {
       type: 'SET_PROJECT_TYPE';
       payload: {
         projectType: ProjectType | null;
@@ -259,12 +272,52 @@ export function createInitialWorkspaceState(): WorkspaceState {
     dismissedGapIds: [],
     askedGapIds: [],
     stagedSelections: {},
+    undoStack: [],
+    redoStack: [],
   };
 }
 
-function captureUndo(state: WorkspaceState): WorkspaceUndoSnapshot | null {
+function captureDraft(state: WorkspaceState): WorkspaceDraftSnapshot {
+  return {
+    composerText: state.composerText,
+    stagedSelections: { ...state.stagedSelections },
+  };
+}
+
+function isDraftEmpty(state: WorkspaceState): boolean {
+  return (
+    state.composerText === '' &&
+    Object.keys(state.stagedSelections).length === 0
+  );
+}
+
+function draftsMatch(
+  state: WorkspaceState,
+  target: WorkspaceDraftSnapshot,
+): boolean {
+  if (state.composerText !== target.composerText) return false;
+  const aKeys = Object.keys(state.stagedSelections);
+  const bKeys = Object.keys(target.stagedSelections);
+  if (aKeys.length !== bKeys.length) return false;
+  for (const key of aKeys) {
+    if (state.stagedSelections[key] !== target.stagedSelections[key]) {
+      return false;
+    }
+  }
+  return true;
+}
+
+function captureSnapshot(
+  state: WorkspaceState,
+  label: string,
+  options?: {
+    draftSnapshot?: WorkspaceDraftSnapshot | null;
+    restoreDraftOnlyIfMatches?: WorkspaceDraftSnapshot | null;
+  },
+): WorkspaceUndoSnapshot | null {
   if (!state.analysis) return null;
   return {
+    label,
     analysis: state.analysis,
     sources: state.sources,
     piiEntries: state.piiEntries,
@@ -273,8 +326,35 @@ function captureUndo(state: WorkspaceState): WorkspaceUndoSnapshot | null {
     askedGapIds: state.askedGapIds,
     loopStatus: state.loopStatus,
     readyNote: state.readyNote,
-    composerText: state.composerText,
-    stagedSelections: { ...state.stagedSelections },
+    verificationMeta: state.verificationMeta,
+    phaseBStatus: state.phaseBStatus,
+    draftSnapshot: options?.draftSnapshot ?? null,
+    restoreDraftOnlyIfMatches: options?.restoreDraftOnlyIfMatches ?? null,
+  };
+}
+
+function pushBounded(
+  stack: readonly WorkspaceUndoSnapshot[],
+  entry: WorkspaceUndoSnapshot | null,
+): WorkspaceUndoSnapshot[] {
+  if (!entry) return [...stack];
+  const next = [...stack, entry];
+  return next.length > MAX_HISTORY_DEPTH
+    ? next.slice(next.length - MAX_HISTORY_DEPTH)
+    : next;
+}
+
+function pushHistory(
+  state: WorkspaceState,
+  label: string,
+  options?: { includeDraft?: boolean },
+): Pick<WorkspaceState, 'undoStack' | 'redoStack'> {
+  const entry = captureSnapshot(state, label, {
+    draftSnapshot: options?.includeDraft ? captureDraft(state) : null,
+  });
+  return {
+    undoStack: pushBounded(state.undoStack, entry),
+    redoStack: [],
   };
 }
 
@@ -360,7 +440,8 @@ export function workspaceReducer(
         composerText: '',
         stagedSelections: {},
         copiedQuestionsSnapshot: null,
-        undo: null,
+        undoStack: [],
+        redoStack: [],
         revision: state.revision + 1,
       };
     }
@@ -375,7 +456,9 @@ export function workspaceReducer(
         clearDraft = true,
       } = action.payload;
 
-      const undo = captureUndo(state);
+      const history = pushHistory(state, 'Update brief', {
+        includeDraft: clearDraft,
+      });
       const nextSources = sourceEntry
         ? [...state.sources, sourceEntry]
         : state.sources;
@@ -395,7 +478,7 @@ export function workspaceReducer(
         composerText: clearDraft ? '' : state.composerText,
         stagedSelections: clearDraft ? {} : state.stagedSelections,
         questionsError: null,
-        undo,
+        ...history,
         revision: state.revision + 1,
       };
     }
@@ -541,7 +624,8 @@ export function workspaceReducer(
     case 'UPDATE_FIELD': {
       if (!state.analysis) return state;
       const { fieldKey, label, value, currencyConfirmed } = action.payload;
-      const undo = captureUndo(state);
+      const fieldLabel = label ?? FIELD_LABELS[fieldKey];
+      const history = pushHistory(state, `Edit ${fieldLabel}`);
       const trimmed = value === null ? null : value.trim();
       const idx = state.analysis.fields.findIndex((f) => f.key === fieldKey);
       const fields = [...state.analysis.fields];
@@ -557,7 +641,7 @@ export function workspaceReducer(
         fields.push({
           id: `f-${fieldKey}`,
           key: fieldKey,
-          label: label ?? FIELD_LABELS[fieldKey],
+          label: fieldLabel,
           value: trimmed && trimmed.length > 0 ? trimmed : null,
           origin: 'user_override',
           spanIds: [],
@@ -566,14 +650,16 @@ export function workspaceReducer(
       }
 
       const draft = { ...state.analysis, fields };
-      const conflicts = recheckClashes(draft, new Set([fieldKey]));
+      const conflicts = recheckClashes(draft, new Set([fieldKey]), {
+        dismissedGapIds: state.dismissedGapIds,
+      });
       const nextAnalysis = { ...draft, conflicts };
 
       return {
         ...state,
         analysis: nextAnalysis,
         loopStatus: deriveLoopStatus(nextAnalysis, state.dismissedGapIds),
-        undo,
+        ...history,
         revision: state.revision + 1,
       };
     }
@@ -583,8 +669,8 @@ export function workspaceReducer(
       const target = state.analysis.fields.find(
         (f) => f.id === action.payload.fieldId,
       );
-      if (!target) return state;
-      const undo = captureUndo(state);
+      if (!target || target.origin === 'user_override') return state;
+      const history = pushHistory(state, `Confirm ${target.label}`);
       const fields = state.analysis.fields.map((f) =>
         f.id === action.payload.fieldId
           ? { ...f, origin: 'user_override' as const }
@@ -595,7 +681,7 @@ export function workspaceReducer(
         ...state,
         analysis: nextAnalysis,
         loopStatus: deriveLoopStatus(nextAnalysis, state.dismissedGapIds),
-        undo,
+        ...history,
         revision: state.revision + 1,
       };
     }
@@ -606,11 +692,14 @@ export function workspaceReducer(
         (c) => c.id === action.payload.itemId,
       );
       if (!target) return state;
-      const undo = captureUndo(state);
       const nextExcluded =
         action.payload.excluded !== undefined
           ? action.payload.excluded
           : !target.excluded;
+      const history = pushHistory(
+        state,
+        nextExcluded ? `Exclude ${target.label}` : `Restore ${target.label}`,
+      );
       const checklist = state.analysis.checklist.map((c) =>
         c.id === action.payload.itemId
           ? {
@@ -621,13 +710,15 @@ export function workspaceReducer(
           : c,
       );
       const draft = { ...state.analysis, checklist };
-      const conflicts = recheckClashes(draft, new Set(['checklist']));
+      const conflicts = recheckClashes(draft, new Set(['checklist']), {
+        dismissedGapIds: state.dismissedGapIds,
+      });
       const nextAnalysis = { ...draft, conflicts };
       return {
         ...state,
         analysis: nextAnalysis,
         loopStatus: deriveLoopStatus(nextAnalysis, state.dismissedGapIds),
-        undo,
+        ...history,
         revision: state.revision + 1,
       };
     }
@@ -637,8 +728,15 @@ export function workspaceReducer(
       const target = state.analysis.checklist.find(
         (c) => c.id === action.payload.itemId,
       );
-      if (!target) return state;
-      const undo = captureUndo(state);
+      if (
+        !target ||
+        (target.origin === 'user_override' &&
+          target.status === 'confirmed' &&
+          !target.excluded)
+      ) {
+        return state;
+      }
+      const history = pushHistory(state, `Confirm ${target.label}`);
       const checklist = state.analysis.checklist.map((c) =>
         c.id === action.payload.itemId
           ? {
@@ -650,12 +748,14 @@ export function workspaceReducer(
           : c,
       );
       const draft = { ...state.analysis, checklist };
-      const conflicts = recheckClashes(draft, new Set(['checklist']));
+      const conflicts = recheckClashes(draft, new Set(['checklist']), {
+        dismissedGapIds: state.dismissedGapIds,
+      });
       const nextAnalysis = { ...draft, conflicts };
       return {
         ...state,
         analysis: nextAnalysis,
-        undo,
+        ...history,
         revision: state.revision + 1,
       };
     }
@@ -664,7 +764,7 @@ export function workspaceReducer(
       if (!state.analysis) return state;
       const label = action.payload.label.trim();
       if (!label) return state;
-      const undo = captureUndo(state);
+      const history = pushHistory(state, `Add ${label}`);
       const used = new Set(state.analysis.checklist.map((c) => c.id));
       let id = `chk-user-${state.analysis.checklist.length + 1}`;
       let n = 2;
@@ -685,19 +785,26 @@ export function workspaceReducer(
         },
       ];
       const draft = { ...state.analysis, checklist };
-      const conflicts = recheckClashes(draft, new Set(['checklist']));
+      const conflicts = recheckClashes(draft, new Set(['checklist']), {
+        dismissedGapIds: state.dismissedGapIds,
+      });
       const nextAnalysis = { ...draft, conflicts };
       return {
         ...state,
         analysis: nextAnalysis,
-        undo,
+        ...history,
         revision: state.revision + 1,
       };
     }
 
     case 'RESOLVE_PENDING_CONFLICT': {
       if (!state.analysis) return state;
-      const undo = captureUndo(state);
+      const history = pushHistory(
+        state,
+        action.payload.decision === 'use_new'
+          ? 'Use new value for conflict'
+          : 'Keep current value for conflict',
+      );
       const { analysis: nextAnalysis } = resolvePendingConflict(
         state.analysis,
         action.payload.conflictId,
@@ -708,7 +815,7 @@ export function workspaceReducer(
         ...state,
         analysis: nextAnalysis,
         loopStatus: deriveLoopStatus(nextAnalysis, state.dismissedGapIds),
-        undo,
+        ...history,
         revision: state.revision + 1,
       };
     }
@@ -718,8 +825,8 @@ export function workspaceReducer(
       const target = state.analysis.questions.find(
         (q) => q.id === action.payload.questionId,
       );
-      if (!target) return state;
-      const undo = captureUndo(state);
+      if (!target || target.dismissed) return state;
+      const history = pushHistory(state, 'Dismiss question');
       const dismissGaps = action.payload.dismissGaps ?? true;
       const questions = state.analysis.questions.map((q) =>
         q.id === target.id ? { ...q, dismissed: true } : q,
@@ -736,7 +843,7 @@ export function workspaceReducer(
         dismissedGapIds: nextDismissed,
         stagedSelections: nextStaged,
         loopStatus: deriveLoopStatus(nextAnalysis, nextDismissed),
-        undo,
+        ...history,
         revision: state.revision + 1,
       };
     }
@@ -744,13 +851,13 @@ export function workspaceReducer(
     case 'DISMISS_GAP': {
       if (!state.analysis) return state;
       if (state.dismissedGapIds.includes(action.payload.gapId)) return state;
-      const undo = captureUndo(state);
+      const history = pushHistory(state, 'Dismiss gap');
       const nextDismissed = [...state.dismissedGapIds, action.payload.gapId];
       return {
         ...state,
         dismissedGapIds: nextDismissed,
         loopStatus: deriveLoopStatus(state.analysis, nextDismissed),
-        undo,
+        ...history,
         revision: state.revision + 1,
       };
     }
@@ -761,7 +868,7 @@ export function workspaceReducer(
         (q) => q.id === action.payload.questionId,
       );
       if (!target) return state;
-      const undo = captureUndo(state);
+      const history = pushHistory(state, 'Reopen question');
       const questions = state.analysis.questions.map((q) =>
         q.id === target.id
           ? {
@@ -796,7 +903,7 @@ export function workspaceReducer(
         dismissedGapIds: nextDismissedGapIds,
         loopStatus: deriveLoopStatus(nextAnalysis, nextDismissedGapIds),
         readyNote: null,
-        undo,
+        ...history,
         revision: state.revision + 1,
       };
     }
@@ -811,8 +918,19 @@ export function workspaceReducer(
     }
 
     case 'UNDO_LAST_UPDATE': {
-      if (!state.undo) return state;
-      const snap = state.undo;
+      if (state.undoStack.length === 0) return state;
+      const snap = state.undoStack[state.undoStack.length - 1];
+      const remainingUndo = state.undoStack.slice(0, -1);
+
+      const shouldRestoreDraft =
+        snap.draftSnapshot !== null && isDraftEmpty(state);
+      const redoEntry = captureSnapshot(state, snap.label, {
+        draftSnapshot: shouldRestoreDraft ? captureDraft(state) : null,
+        restoreDraftOnlyIfMatches: shouldRestoreDraft
+          ? snap.draftSnapshot
+          : null,
+      });
+
       return {
         ...state,
         analysis: snap.analysis,
@@ -824,10 +942,56 @@ export function workspaceReducer(
         askedGapIds: snap.askedGapIds,
         loopStatus: snap.loopStatus,
         readyNote: snap.readyNote,
-        composerText: snap.composerText,
-        stagedSelections: { ...snap.stagedSelections },
+        verificationMeta: snap.verificationMeta,
+        phaseBStatus: snap.phaseBStatus,
+        composerText: shouldRestoreDraft
+          ? snap.draftSnapshot!.composerText
+          : state.composerText,
+        stagedSelections: shouldRestoreDraft
+          ? { ...snap.draftSnapshot!.stagedSelections }
+          : state.stagedSelections,
         questionsError: null,
-        undo: null,
+        undoStack: remainingUndo,
+        redoStack: pushBounded(state.redoStack, redoEntry),
+        revision: state.revision + 1,
+      };
+    }
+
+    case 'REDO_LAST_UPDATE': {
+      if (state.redoStack.length === 0) return state;
+      const snap = state.redoStack[state.redoStack.length - 1];
+      const remainingRedo = state.redoStack.slice(0, -1);
+
+      const canRestoreDraft =
+        snap.draftSnapshot !== null &&
+        (!snap.restoreDraftOnlyIfMatches ||
+          draftsMatch(state, snap.restoreDraftOnlyIfMatches));
+      const undoEntry = captureSnapshot(state, snap.label, {
+        draftSnapshot: canRestoreDraft ? captureDraft(state) : null,
+      });
+
+      return {
+        ...state,
+        analysis: snap.analysis,
+        sources: snap.sources,
+        rawText: snap.sources[0]?.text ?? state.rawText,
+        piiEntries: snap.piiEntries,
+        turns: snap.turns,
+        dismissedGapIds: snap.dismissedGapIds,
+        askedGapIds: snap.askedGapIds,
+        loopStatus: snap.loopStatus,
+        readyNote: snap.readyNote,
+        verificationMeta: snap.verificationMeta,
+        phaseBStatus: snap.phaseBStatus,
+        composerText: canRestoreDraft
+          ? snap.draftSnapshot!.composerText
+          : state.composerText,
+        stagedSelections: canRestoreDraft
+          ? { ...snap.draftSnapshot!.stagedSelections }
+          : state.stagedSelections,
+        questionsError: null,
+        undoStack: pushBounded(state.undoStack, undoEntry),
+        redoStack: remainingRedo,
         revision: state.revision + 1,
       };
     }
@@ -867,7 +1031,8 @@ export function workspaceReducer(
         composerText: '',
         stagedSelections: {},
         copiedQuestionsSnapshot: null,
-        undo: null,
+        undoStack: [],
+        redoStack: [],
         revision: state.revision + 1,
       };
 

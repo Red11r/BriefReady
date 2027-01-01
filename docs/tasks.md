@@ -4,7 +4,7 @@
 
 - [ ] Run `npm run check` on the release revision. Check that only `.env.example` is tracked among environment files and review the four contributors’ commit history.
 - [ ] Test a cold start in a private browser window on Vercel using the [README walkthrough](../README.md#try-the-round-2-workflow). Add the public URL to the README.
-- [ ] Update the PDF with real screenshots, links, the walkthrough, Round 1 progress, verification and masking, readiness, [three Round 3 proposals](plan.md#round-3-proposals), provider caveats and AI coding disclosure.
+- [ ] Update the PDF with real screenshots, links, the walkthrough, Round 1 progress, verification and masking, readiness, [Round 3 proposals](plan.md#round-3-proposals) (1 of 3 confirmed), provider caveats and AI coding disclosure.
 - [ ] Confirm the [team credits](plan.md#draft-team-credits) after submission.
 
 ## Follow-up

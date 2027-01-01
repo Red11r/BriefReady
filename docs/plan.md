@@ -9,7 +9,7 @@ Team Unstable · NSUT
 1. **Analyze.** Paste a brief or load one of four sample prompts. Phase A extracts claims and verbatim evidence. Non-project input gets an empty state. Unknown details stay Missing/TBC.
 2. **Verify.** Exact or normalized source matches support verified quotes. Unmatched evidence becomes `needs_review` and earns no confirmed credit. Values can be normalized separately from quotes. For example, “aadha lakh” gives `50,000 (currency TBC)` until the currency is explicit.
 3. **Clarify.** Phase B ranks A/B/C questions. **Copy WA** and **Copy Email** save the question order so the browser can interpret unambiguous replies like `1B, 2A`. Selections stay staged until **Update brief**.
-4. **Merge and repeat.** Choices can be applied locally. Free text goes through update extraction and verification against that message. Clear answers update the brief. Ambiguous answers can leave questions open. Conflicting changes can require **Keep current** or **Use new**. Edits and confirmations carry `user_override`. One-step **Undo** restores the previous brief and draft until another edit or reload.
+4. **Merge and repeat.** Choices can be applied locally. Free text goes through update extraction and verification against that message. Clear answers update the brief. Ambiguous answers can leave questions open. Conflicting changes can require **Keep current** or **Use new**. Edits and confirmations carry `user_override`. Bounded in-memory **Undo** and **Redo** stacks let users step through committed changes (and restore submitted drafts when the composer is empty) until reload.
 5. **Recover.** Failed extraction keeps the draft and selections for retry. Users can apply selected answers separately. Question generation can be retried independently of extraction.
 6. **Export.** The drawer offers masked or original `brief.json`. The graph schematic uses current counts. The graph and other handoff tabs are labeled Round 3 previews.
 
@@ -23,7 +23,7 @@ Email and strict phone masking start enabled, URL masking is opt-in. The browser
 
 | Node POST route | Input and work | Time budget |
 | --- | --- | --- |
-| [Analyze](../src/app/api/analyze/route.ts) | Fenced brief → extraction → quote checks, Prism and Scope-Clash → initial questions | Up to 22s for extraction. Initial questions get up to 8s within the remaining deadline and are skipped below 3s. |
+| [Analyze](../src/app/api/analyze/route.ts) | Fenced brief → extraction → quote checks, Prism and Scope-Clash → initial questions | Up to 22s for extraction. Initial questions use remaining server time up to 18s (9s primary / 6s fallback with overhead reserve) and are skipped below 3s. |
 | [Update](../src/app/api/update/route.ts) | New message, open questions and options, current fields, checklist and active gap IDs. Previous messages stay local. | Up to 18s for initial extraction, then verification and Prism within the request deadline. |
 | [Questions](../src/app/api/questions/route.ts) | Refresh questions from structured state or check readiness when no questions are needed. | Up to 18s for standalone question generation. |
 
@@ -36,11 +36,16 @@ Phase B uses field values and origins, checklist items, conflict summaries, acti
 
 ## Round 3 proposals
 
-| Area | Round 2 baseline | Proposed addition |
+### Confirmed (1 of 3)
+
+| Area | Round 2 baseline | Confirmed addition |
 | --- | --- | --- |
-| Scope conflicts | Quote verification and four deterministic Scope-Clash rules | Detect semantic contradictions and measure precision and recall on 25+ messy briefs. |
-| Change review | Repeated replies, conflict decisions and one-step undo | Show a before/after diff with stance labels. Accept, reject or edit individual changes and restore earlier versions from a changelog. |
-| Handoff | JSON export and a static graph preview | Explore dependencies and critical paths interactively. Generate PRD, technical specification and GitHub Issues exports. |
+| Handoff & exports | JSON export and a static graph preview | Explore dependencies and critical paths interactively. Generate PRD, technical specification and GitHub Issues exports. |
+
+### Open slots (2 of 3 TBD)
+
+- **Slot 2 — TBD** *(unconfirmed candidate: Scope conflicts — semantic contradiction detection and precision/recall evaluation on 25+ messy briefs, extending the four deterministic Scope-Clash rules).*
+- **Slot 3 — TBD**
 
 ## Submission
 

@@ -385,6 +385,7 @@ const MUTATION_ACTIONS_CANCELLING_INFLIGHT = new Set<WorkspaceAction['type']>([
   'DISMISS_GAP',
   'REOPEN_QUESTION',
   'UNDO_LAST_UPDATE',
+  'REDO_LAST_UPDATE',
   'RESET_TO_PASTE',
   'CLEAR_SESSION',
 ]);
@@ -422,6 +423,7 @@ export interface WorkspaceContextValue {
   submitUpdate: (options?: { skipText?: boolean }) => Promise<void>;
   retryQuestions: () => Promise<void>;
   undoLastUpdate: () => void;
+  redoLastUpdate: () => void;
   dismissUpdateError: () => void;
   handleCancelAnalyze: (projectId?: string) => void;
   handleSelectSample: (sampleId: string, navigate?: boolean) => void;
@@ -1589,10 +1591,15 @@ export function WorkspaceProvider({ children }: { children: ReactNode }) {
 
   const undoLastUpdate = useCallback(() => {
     const targetId = activeProjectIdRef.current;
+    const targetProject = projectsStateRef.current.projects.find(
+      (p) => p.id === targetId,
+    );
+    const undoStack = targetProject?.workspace.undoStack ?? [];
+    const label = undoStack[undoStack.length - 1]?.label;
     cancelProjectMultiTurn(targetId);
     updateProjectRun(targetId, (prev) => ({
       ...prev,
-      lastUpdateSummary: 'Reverted last update.',
+      lastUpdateSummary: label ? `Undid: ${label}` : 'Reverted last change.',
       updateError: null,
     }));
     dispatchProjects({
@@ -1600,6 +1607,28 @@ export function WorkspaceProvider({ children }: { children: ReactNode }) {
       payload: {
         projectId: targetId,
         action: { type: 'UNDO_LAST_UPDATE' },
+      },
+    });
+  }, [cancelProjectMultiTurn, updateProjectRun]);
+
+  const redoLastUpdate = useCallback(() => {
+    const targetId = activeProjectIdRef.current;
+    const targetProject = projectsStateRef.current.projects.find(
+      (p) => p.id === targetId,
+    );
+    const redoStack = targetProject?.workspace.redoStack ?? [];
+    const label = redoStack[redoStack.length - 1]?.label;
+    cancelProjectMultiTurn(targetId);
+    updateProjectRun(targetId, (prev) => ({
+      ...prev,
+      lastUpdateSummary: label ? `Redid: ${label}` : 'Reapplied change.',
+      updateError: null,
+    }));
+    dispatchProjects({
+      type: 'WORKSPACE_ACTION',
+      payload: {
+        projectId: targetId,
+        action: { type: 'REDO_LAST_UPDATE' },
       },
     });
   }, [cancelProjectMultiTurn, updateProjectRun]);
@@ -1841,6 +1870,7 @@ export function WorkspaceProvider({ children }: { children: ReactNode }) {
       submitUpdate,
       retryQuestions,
       undoLastUpdate,
+      redoLastUpdate,
       dismissUpdateError,
       handleCancelAnalyze,
       handleSelectSample,
@@ -1878,6 +1908,7 @@ export function WorkspaceProvider({ children }: { children: ReactNode }) {
       submitUpdate,
       retryQuestions,
       undoLastUpdate,
+      redoLastUpdate,
       dismissUpdateError,
       handleCancelAnalyze,
       handleSelectSample,

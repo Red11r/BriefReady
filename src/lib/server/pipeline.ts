@@ -6,13 +6,19 @@
  * Standalone question refreshes have their own budget.
  */
 import {
+  makeUniqueId,
+  normalizeText,
   PHASE_A_BUDGET_MS,
   PHASE_A_PRIMARY_MS,
   PHASE_A_SARVAM_FALLBACK_MS,
   PHASE_B_BUDGET_MS,
+  PHASE_B_CANDIDATE_OVERHEAD_MS,
+  PHASE_B_FALLBACK_MS,
   PHASE_B_MIN_REMAINING_MS,
   PHASE_B_PRIMARY_MS,
+  PHASE_B_PRISM_RECHECK_RESERVE_MS,
   PRISM_TIMEOUT_MS,
+  QUESTION_KIND_TAGS,
   SERVER_BUDGET_MS,
 } from '@/lib/constants';
 import {
@@ -36,9 +42,19 @@ import {
   type QuestionsResponse,
   type SourceWarning,
   type Span,
+  type VerificationMeta,
 } from '@/lib/contracts';
-import { hasUnresolvedGaps } from '@/lib/readiness';
-import { detectScopeClashes } from '@/lib/scope-clash';
+import {
+  BUDGET_CEILING_GAP_ID,
+  hasUnresolvedGaps,
+  isConfirmedOrigin,
+} from '@/lib/readiness';
+import {
+  conflictsMatch,
+  detectScopeClashes,
+  hasOpenEndedBudget,
+  isInstallmentBudgetText,
+} from '@/lib/scope-clash';
 import { verifyExtraction } from '@/lib/verifier';
 import {
   getServerEnv,
@@ -64,10 +80,6 @@ import {
 
 const MIN_CANDIDATE_BUDGET_MS = 1_500;
 export const MIN_MISSED_INFO_RETRY_REMAINING_MS = 8_000;
-const PHASE_B_SARVAM_FALLBACK_MS = 3_500;
-const PHASE_B_STANDALONE_BUDGET_MS = 18_000;
-const PHASE_B_STANDALONE_PRIMARY_MS = 6_000;
-const PHASE_B_STANDALONE_FALLBACK_MS = 6_000;
 
 export class PipelineError extends Error {
   readonly status: number;
@@ -191,29 +203,6 @@ function toProviderError(
   });
 }
 
-const DEFAULT_TAG_BY_KIND: Record<QuestionKind, string> = {
-  missing: 'Missing',
-  ambiguous: 'Ambiguous',
-  clash: 'Scope-Clash',
-  currency: 'Currency',
-  followup: 'Follow-up',
-};
-
-export function makeUniqueId(rawId: string, used: Set<string>): string {
-  const base = rawId.trim() || 'item';
-  if (!used.has(base)) {
-    used.add(base);
-    return base;
-  }
-  let suffix = 2;
-  while (used.has(`${base}-${suffix}`)) {
-    suffix++;
-  }
-  const unique = `${base}-${suffix}`;
-  used.add(unique);
-  return unique;
-}
-
 export function normalizeIdList(ids: readonly string[]): string[] {
   const out: string[] = [];
   for (const raw of ids) {
@@ -233,7 +222,7 @@ export function normalizeNullableId(raw: string | null): string | null {
 
 function normalizeTag(rawTag: string, kind: QuestionKind): string {
   const trimmed = rawTag.trim().slice(0, 32);
-  return trimmed.length > 0 ? trimmed : DEFAULT_TAG_BY_KIND[kind];
+  return trimmed.length > 0 ? trimmed : QUESTION_KIND_TAGS[kind];
 }
 
 function normalizeOptionEffects(
@@ -254,6 +243,14 @@ function normalizeOptionEffects(
   return cleaned.length > 0 ? cleaned : undefined;
 }
 
+interface NormalizePhaseBStats {
+  received: number;
+  kept: number;
+  droppedEmptyPrompt: number;
+  droppedInvalidOptions: number;
+  droppedNoGapLink: number;
+}
+
 export function normalizePhaseBQuestions(
   rawQuestions: readonly PhaseBQuestion[],
   validGapIds: ReadonlySet<string>,
@@ -262,11 +259,14 @@ export function normalizePhaseBQuestions(
     suppressedGapIds?: ReadonlySet<string>;
     allowBudgetCurrencyLink?: boolean;
     gapAliases?: ReadonlyMap<string, string>;
+    conflictGapIds?: ReadonlySet<string>;
+    onStats?: (stats: NormalizePhaseBStats) => void;
   },
 ): ClarifyingQuestion[] {
   const maxQuestions = Math.min(4, Math.max(1, options?.maxQuestions ?? 4));
   const suppressed = options?.suppressedGapIds ?? new Set<string>();
   const gapAliases = options?.gapAliases;
+  const conflictGapIds = options?.conflictGapIds;
   const normalized: ClarifyingQuestion[] = [];
   const usedQuestionIds = new Set(validGapIds);
   const canonicalGapByLower = new Map<string, string>();
@@ -331,13 +331,18 @@ export function normalizePhaseBQuestions(
       const gapId = rawGapId.trim();
       if (!gapId) continue;
       if (suppressed.has(gapId)) continue;
-      const canonical =
+      const resolved =
         validGapIds.size === 0
           ? gapId
           : (canonicalGapByLower.get(gapId.toLowerCase()) ??
             (q.kind === 'currency' && gapId.toLowerCase() === 'budget'
               ? 'budget'
               : null));
+      // Clash questions must link strictly to an active conflict ID.
+      const canonical =
+        resolved && q.kind === 'clash' && conflictGapIds
+          ? (conflictGapIds.has(resolved) ? resolved : null)
+          : resolved;
       if (
         canonical &&
         !suppressed.has(canonical) &&
@@ -368,17 +373,21 @@ export function normalizePhaseBQuestions(
     });
   }
 
+  const stats: NormalizePhaseBStats = {
+    received: rawQuestions.length,
+    kept: normalized.length,
+    droppedEmptyPrompt,
+    droppedInvalidOptions,
+    droppedNoGapLink,
+  };
+  options?.onStats?.(stats);
+
   if (
+    !options?.onStats &&
     rawQuestions.length > 0 &&
     (droppedEmptyPrompt > 0 || droppedInvalidOptions > 0 || droppedNoGapLink > 0)
   ) {
-    logPhaseBDiagnostic('normalized_drops', {
-      received: rawQuestions.length,
-      kept: normalized.length,
-      droppedEmptyPrompt,
-      droppedInvalidOptions,
-      droppedNoGapLink,
-    });
+    logPhaseBDiagnostic('normalized_drops', stats as unknown as Record<string, unknown>);
   }
 
   return normalized.sort((a, b) => a.rank - b.rank).slice(0, maxQuestions);
@@ -413,16 +422,153 @@ export function collectValidGapIds(input: {
   return ids;
 }
 
+const EARLY_PHASE_RE = /\b(?:prototype|wireframe|mockup|figma|design|phase\s*1|mvp|beta|alpha|demo)\b/i;
+const LATER_PHASE_RE = /\b(?:production|full\s+launch|go[\s-]?live|phase\s*2|v2|final\s+launch)\b/i;
+
+function getTimelinePhase(text: string): 'early' | 'late' | null {
+  if (EARLY_PHASE_RE.test(text)) return 'early';
+  if (LATER_PHASE_RE.test(text)) return 'late';
+  return null;
+}
+
+/** Keep at most one extracted field per `key`; turn true contradictions into conflicts. */
+export function deduplicateFieldsByKey(
+  fields: PhaseAExtraction['fields'],
+  spans: PhaseAExtraction['spans'],
+  conflicts: PhaseAExtraction['conflicts'],
+  usedEntityIds: Set<string>,
+): { fields: PhaseAExtraction['fields']; conflicts: PhaseAExtraction['conflicts'] } {
+  const quoteBySpan = new Map(spans.map((s) => [s.id, s.quote]));
+  const byKey = new Map<string, number>();
+  const outFields: PhaseAExtraction['fields'] = [];
+  const outConflicts = conflicts.map((cf) => ({
+    ...cf,
+    rawClaims: cf.rawClaims.map((rc) => ({ ...rc })),
+  }));
+  const claimFor = (f: PhaseAExtraction['fields'][number]) => {
+    const spanId = f.spanIds.find((id) => quoteBySpan.has(id)) ?? null;
+    return { claim: (spanId ? quoteBySpan.get(spanId) : null) ?? f.value?.trim() ?? '', spanId };
+  };
+  const norm = (val: string | null) => (val ?? '').trim().toLowerCase().replace(/\s+/g, ' ');
+
+  for (const field of fields) {
+    const idx = byKey.get(field.key);
+    if (idx === undefined) {
+      byKey.set(field.key, outFields.length);
+      outFields.push({ ...field, spanIds: [...field.spanIds] });
+      continue;
+    }
+
+    const prev = outFields[idx];
+    const spanIds = Array.from(new Set([...prev.spanIds, ...field.spanIds]));
+    const currencyConfirmed =
+      field.key !== 'budget'
+        ? prev.currencyConfirmed
+        : prev.currencyConfirmed === false || field.currencyConfirmed === false
+          ? false
+          : (prev.currencyConfirmed ?? field.currencyConfirmed);
+
+    if (!norm(field.value) || norm(prev.value) === norm(field.value)) {
+      outFields[idx] = { ...prev, spanIds, currencyConfirmed };
+      continue;
+    }
+    if (!norm(prev.value)) {
+      outFields[idx] = { ...field, id: prev.id, spanIds, currencyConfirmed };
+      continue;
+    }
+
+    const claimA = claimFor(prev);
+    const claimB = claimFor(field);
+    const textA = `${prev.label} ${prev.value ?? ''} ${claimA.claim}`;
+    const textB = `${field.label} ${field.value ?? ''} ${claimB.claim}`;
+
+    if (field.key === 'budget') {
+      const aInst = isInstallmentBudgetText(textA);
+      const bInst = isInstallmentBudgetText(textB);
+      if (aInst !== bInst) {
+        const total = aInst ? field : prev;
+        outFields[idx] = { ...total, id: prev.id, spanIds, currencyConfirmed: total.currencyConfirmed };
+        continue;
+      }
+    }
+
+    if (field.key === 'timeline') {
+      const aPhase = getTimelinePhase(textA);
+      const bPhase = getTimelinePhase(textB);
+      if (aPhase && bPhase && aPhase !== bPhase) {
+        const ordered = aPhase === 'early' ? [prev.value!.trim(), field.value!.trim()] : [field.value!.trim(), prev.value!.trim()];
+        const origin =
+          prev.origin === 'quote' && field.origin === 'quote'
+            ? 'quote'
+            : prev.origin === 'needs_review' || field.origin === 'needs_review'
+              ? 'needs_review'
+              : prev.origin;
+        outFields[idx] = { ...prev, value: ordered.join('; '), origin, spanIds };
+        continue;
+      }
+    }
+
+    const rawClaims = [claimA, claimB].filter((c) => c.claim.length > 0);
+    const candidate: PhaseAExtraction['conflicts'][number] = {
+      id: makeUniqueId(`cf-dup-${field.key}`, usedEntityIds),
+      type: field.key === 'budget' ? 'budget_vs_scope' : 'other',
+      title: field.key === 'budget' ? 'Conflicting Budget Figures' : `Conflicting ${prev.label} Values`,
+      summary: `Brief mentions two conflicting ${prev.label.toLowerCase()} values (${prev.value} and ${field.value}). Confirm which one is active.`,
+      rawClaims,
+      severity: 'blocker',
+    };
+    if (rawClaims.length >= 2 && !outConflicts.some((cf) => conflictsMatch(cf, candidate))) {
+      outConflicts.push(candidate);
+    }
+    outFields[idx] = {
+      ...prev,
+      origin: prev.origin === 'quote' ? 'needs_review' : prev.origin,
+      spanIds,
+      currencyConfirmed,
+    };
+  }
+
+  return { fields: outFields, conflicts: outConflicts };
+}
+
 /**
- * Sanitize raw Phase A LLM output so empty strings or duplicate IDs cannot
- * crash strict domain schema validation (`AnalyzeResponseSchema.parse()`).
- * Preserves non-empty verbatim `quote` text intact for exact verification.
+ * Recompute span verification counts after merging retry spans.
  */
-function normalizePhaseAExtraction(
-  extraction: PhaseAExtraction,
-): PhaseAExtraction {
+export function recomputeVerificationMeta(
+  base: VerificationMeta,
+  spans: readonly Span[],
+): VerificationMeta {
+  return {
+    ...base,
+    totalSpans: spans.length,
+    exactCount: spans.filter((s) => s.verificationStatus === 'exact').length,
+    normalizedCount: spans.filter((s) => s.verificationStatus === 'normalized')
+      .length,
+    unverifiedCount: spans.filter((s) => s.verificationStatus === 'unverified')
+      .length,
+  };
+}
+
+/**
+ * Shared sanitization for Phase A and Update extractions (spans, fields,
+ * checklist, ambiguousItems, conflicts, and per-key field deduplication).
+ */
+export function normalizeCoreExtraction(input: {
+  spans: PhaseAExtraction['spans'];
+  fields: PhaseAExtraction['fields'];
+  checklist: PhaseAExtraction['checklist'];
+  ambiguousItems: PhaseAExtraction['ambiguousItems'];
+  conflicts: PhaseAExtraction['conflicts'];
+}): {
+  spans: PhaseAExtraction['spans'];
+  fields: PhaseAExtraction['fields'];
+  checklist: PhaseAExtraction['checklist'];
+  ambiguousItems: PhaseAExtraction['ambiguousItems'];
+  conflicts: PhaseAExtraction['conflicts'];
+  usedEntityIds: Set<string>;
+} {
   const usedSpanIds = new Set<string>();
-  const spans = extraction.spans
+  const spans = input.spans
     .filter((s) => s.id.trim().length > 0 && s.quote.trim().length > 0)
     .map((s) => ({
       ...s,
@@ -435,7 +581,7 @@ function normalizePhaseAExtraction(
     }));
 
   const usedEntityIds = new Set<string>();
-  const fields = extraction.fields
+  const fields = input.fields
     .filter((f) => f.id.trim().length > 0 && f.label.trim().length > 0)
     .map((f) => ({
       ...f,
@@ -447,7 +593,7 @@ function normalizePhaseAExtraction(
         typeof f.currencyConfirmed === 'boolean' ? f.currencyConfirmed : null,
     }));
 
-  const checklist = extraction.checklist
+  const checklist = input.checklist
     .filter(
       (c) =>
         c.id.trim().length > 0 &&
@@ -462,22 +608,7 @@ function normalizePhaseAExtraction(
       spanIds: normalizeIdList(c.spanIds),
     }));
 
-  const missingItems = extraction.missingItems
-    .filter(
-      (m) =>
-        m.id.trim().length > 0 &&
-        m.field.trim().length > 0 &&
-        m.label.trim().length > 0,
-    )
-    .map((m) => ({
-      ...m,
-      id: makeUniqueId(m.id, usedEntityIds),
-      field: m.field.trim(),
-      label: m.label.trim(),
-      reason: m.reason.trim() || 'Not specified in the brief.',
-    }));
-
-  const ambiguousItems = extraction.ambiguousItems
+  const ambiguousItems = input.ambiguousItems
     .filter((a) => a.id.trim().length > 0 && a.term.trim().length > 0)
     .map((a) => ({
       ...a,
@@ -487,7 +618,7 @@ function normalizePhaseAExtraction(
       spanId: normalizeNullableId(a.spanId),
     }));
 
-  const conflicts = extraction.conflicts
+  const conflicts = input.conflicts
     .filter(
       (cf) =>
         cf.id.trim().length > 0 &&
@@ -507,14 +638,49 @@ function normalizePhaseAExtraction(
         })),
     }));
 
+  const deduped = deduplicateFieldsByKey(fields, spans, conflicts, usedEntityIds);
+  return {
+    spans,
+    fields: deduped.fields,
+    checklist,
+    ambiguousItems,
+    conflicts: deduped.conflicts,
+    usedEntityIds,
+  };
+}
+
+/**
+ * Sanitize raw Phase A LLM output so empty strings or duplicate IDs cannot
+ * crash strict domain schema validation (`AnalyzeResponseSchema.parse()`).
+ * Preserves non-empty verbatim `quote` text intact for exact verification.
+ */
+function normalizePhaseAExtraction(
+  extraction: PhaseAExtraction,
+): PhaseAExtraction {
+  const core = normalizeCoreExtraction(extraction);
+  const missingItems = extraction.missingItems
+    .filter(
+      (m) =>
+        m.id.trim().length > 0 &&
+        m.field.trim().length > 0 &&
+        m.label.trim().length > 0,
+    )
+    .map((m) => ({
+      ...m,
+      id: makeUniqueId(m.id, core.usedEntityIds),
+      field: m.field.trim(),
+      label: m.label.trim(),
+      reason: m.reason.trim() || 'Not specified in the brief.',
+    }));
+
   return {
     ...extraction,
-    spans,
-    fields,
-    checklist,
+    spans: core.spans,
+    fields: core.fields,
+    checklist: core.checklist,
     missingItems,
-    ambiguousItems,
-    conflicts,
+    ambiguousItems: core.ambiguousItems,
+    conflicts: core.conflicts,
   };
 }
 
@@ -559,10 +725,6 @@ export function applyCurrencyExplicitFlag(
       value: alreadyTbc ? field.value : `${field.value} (currency TBC)`,
     };
   });
-}
-
-function normKey(s: string): string {
-  return s.trim().toLowerCase().replace(/\s+/g, ' ');
 }
 
 /**
@@ -613,14 +775,13 @@ export function mergeVerifiedAdditions(
     ...conflicts.map((cf) => cf.id),
   ]);
 
-  const existingSpanQuotes = new Set(spans.map((s) => normKey(s.quote)));
   const retrySpanIdMap = new Map<string, string>();
   const verifiedRetrySpanIds = new Set<string>();
 
   for (const s of retry.spans) {
     if (s.verificationStatus === 'unverified') continue;
-    const key = normKey(s.quote);
-    const existing = spans.find((sp) => normKey(sp.quote) === key);
+    const key = normalizeText(s.quote);
+    const existing = spans.find((sp) => normalizeText(sp.quote) === key);
     if (existing) {
       retrySpanIdMap.set(s.id, existing.id);
       if (existing.verificationStatus !== 'unverified') {
@@ -631,7 +792,6 @@ export function mergeVerifiedAdditions(
     const newId = makeUniqueId(s.id, usedSpanIds);
     retrySpanIdMap.set(s.id, newId);
     verifiedRetrySpanIds.add(s.id);
-    existingSpanQuotes.add(key);
     spans.push({ ...s, id: newId });
   }
 
@@ -661,10 +821,12 @@ export function mergeVerifiedAdditions(
     addedCount++;
   }
 
-  const existingChecklistLabels = new Set(checklist.map((c) => normKey(c.label)));
+  const existingChecklistLabels = new Set(
+    checklist.map((c) => normalizeText(c.label)),
+  );
   for (const c of retry.checklist) {
     if (c.origin !== 'quote') continue;
-    const key = normKey(c.label);
+    const key = normalizeText(c.label);
     if (existingChecklistLabels.has(key)) continue;
     if (!c.spanIds.some((id) => verifiedRetrySpanIds.has(id))) continue;
     const newId = makeUniqueId(c.id, usedEntityIds);
@@ -677,12 +839,14 @@ export function mergeVerifiedAdditions(
     addedCount++;
   }
 
-  const existingAmbiguousTerms = new Set(ambiguousItems.map((a) => normKey(a.term)));
+  const existingAmbiguousTerms = new Set(
+    ambiguousItems.map((a) => normalizeText(a.term)),
+  );
   for (const a of retry.ambiguousItems) {
     if (a.origin !== 'quote' || !a.spanId || !verifiedRetrySpanIds.has(a.spanId)) {
       continue;
     }
-    const key = normKey(a.term);
+    const key = normalizeText(a.term);
     if (existingAmbiguousTerms.has(key)) continue;
     const newId = makeUniqueId(a.id, usedEntityIds);
     existingAmbiguousTerms.add(key);
@@ -694,12 +858,9 @@ export function mergeVerifiedAdditions(
     addedCount++;
   }
 
-  const existingConflictTitles = new Set(conflicts.map((cf) => normKey(cf.title)));
   for (const cf of retry.conflicts) {
-    const key = normKey(cf.title);
-    if (existingConflictTitles.has(key)) continue;
+    if (conflicts.some((existing) => conflictsMatch(existing, cf))) continue;
     const newId = makeUniqueId(cf.id, usedEntityIds);
-    existingConflictTitles.add(key);
     conflicts.push({
       ...cf,
       id: newId,
@@ -721,7 +882,8 @@ function isEmptyProjectExtraction(extraction: PhaseAExtraction): boolean {
     extraction.fields.length === 0 &&
     extraction.checklist.length === 0 &&
     extraction.missingItems.length === 0 &&
-    extraction.ambiguousItems.length === 0
+    extraction.ambiguousItems.length === 0 &&
+    extraction.conflicts.length === 0
   );
 }
 
@@ -870,6 +1032,60 @@ function hasCurrencyTbcBudget(
   );
 }
 
+function getConfirmedOpenEndedBudgetValue(
+  fields: ReadonlyArray<{ key: string; value?: string | null; origin: string }>,
+): string | null {
+  const field = fields.find(
+    (f) =>
+      f.key === 'budget' &&
+      isConfirmedOrigin(f.origin) &&
+      hasOpenEndedBudget(f.value),
+  );
+  return field?.value?.trim() || null;
+}
+
+function withOpenEndedBudgetGap<
+  T extends {
+    id: string;
+    field: string;
+    label: string;
+    reason: string;
+    severity: 'info' | 'warning' | 'blocker';
+  },
+>(
+  missingItems: readonly T[],
+  fields: ReadonlyArray<{ key: string; value?: string | null; origin: string }>,
+  suppressedGapIds: ReadonlySet<string>,
+): Array<
+  | T
+  | {
+      id: string;
+      field: string;
+      label: string;
+      reason: string;
+      severity: 'warning';
+    }
+> {
+  if (
+    suppressedGapIds.has(BUDGET_CEILING_GAP_ID) ||
+    missingItems.some((m) => m.id === BUDGET_CEILING_GAP_ID)
+  ) {
+    return [...missingItems];
+  }
+  const openEndedValue = getConfirmedOpenEndedBudgetValue(fields);
+  if (!openEndedValue) return [...missingItems];
+  return [
+    ...missingItems,
+    {
+      id: BUDGET_CEILING_GAP_ID,
+      field: 'budget_ceiling',
+      label: 'Revised budget ceiling',
+      reason: `Open-ended lower-bound budget (${openEndedValue}) confirmed — upper budget ceiling is TBC.`,
+      severity: 'warning',
+    },
+  ];
+}
+
 async function runPhaseBCandidates(options: {
   payloadInput: Parameters<typeof buildPhaseBPayload>[0];
   env: ServerEnv;
@@ -926,13 +1142,27 @@ async function runPhaseBCandidates(options: {
     suppressedGapIds,
   });
 
-  // Deterministic field-name -> missingItem.id aliases so minor LLM ID drift
-  // (e.g. "timeline" instead of "miss-timeline") maps cleanly instead of dropping.
+  // Deterministic field-name -> missingItem.id and unambiguous conflict.type -> conflict.id
+  // aliases so minor LLM ID drift maps cleanly instead of dropping valid questions.
   const gapAliases = new Map<string, string>();
   for (const m of activeMissing) {
     const fieldKey = m.field.trim().toLowerCase();
     if (fieldKey && !gapAliases.has(fieldKey)) {
       gapAliases.set(fieldKey, m.id);
+    }
+  }
+  const conflictGapIds = new Set(activeConflicts.map((c) => c.id));
+  const conflictTypeCounts = new Map<string, number>();
+  for (const c of activeConflicts) {
+    const typeKey = c.type.trim().toLowerCase();
+    if (typeKey) {
+      conflictTypeCounts.set(typeKey, (conflictTypeCounts.get(typeKey) ?? 0) + 1);
+    }
+  }
+  for (const c of activeConflicts) {
+    const typeKey = c.type.trim().toLowerCase();
+    if (typeKey && conflictTypeCounts.get(typeKey) === 1 && !gapAliases.has(typeKey)) {
+      gapAliases.set(typeKey, c.id);
     }
   }
 
@@ -942,13 +1172,6 @@ async function runPhaseBCandidates(options: {
       : []),
     ...(env.adaptionApiKey ? (['adaption'] as const) : []),
   ];
-
-  const primaryCap = standalone
-    ? PHASE_B_STANDALONE_PRIMARY_MS
-    : PHASE_B_PRIMARY_MS;
-  const fallbackCap = standalone
-    ? PHASE_B_STANDALONE_FALLBACK_MS
-    : PHASE_B_SARVAM_FALLBACK_MS;
 
   let skipSarvamFallback = false;
 
@@ -972,6 +1195,14 @@ async function runPhaseBCandidates(options: {
           ? env.sarvamFallbackModel
           : env.adaptionModel;
 
+    const remainingCandidates = candidates
+      .slice(i + 1)
+      .filter((c) => !(c === 'sarvam-fallback' && skipSarvamFallback));
+    const hasMore = remainingCandidates.length > 0;
+    const reserveMs =
+      remainingCandidates.length *
+      (MIN_CANDIDATE_BUDGET_MS + PHASE_B_CANDIDATE_OVERHEAD_MS);
+
     const remainingPhaseB = phaseBDeadline - now();
     if (remainingPhaseB < MIN_CANDIDATE_BUDGET_MS) {
       logPhaseBDiagnostic('budget_exhausted', {
@@ -979,30 +1210,29 @@ async function runPhaseBCandidates(options: {
         provider,
         model,
         remainingMs: remainingPhaseB,
+        remainingCandidatesCount: remainingCandidates.length,
+        reserveMs,
         standalone,
       });
       break;
     }
 
-    const remainingCandidates = candidates
-      .slice(i + 1)
-      .filter((c) => !(c === 'sarvam-fallback' && skipSarvamFallback));
-    const hasMore = remainingCandidates.length > 0;
     const cap =
       candidate === 'sarvam-primary'
-        ? primaryCap
+        ? PHASE_B_PRIMARY_MS
         : candidate === 'sarvam-fallback'
-          ? fallbackCap
+          ? PHASE_B_FALLBACK_MS
           : remainingPhaseB;
 
-    // Reserve at least MIN_CANDIDATE_BUDGET_MS for the next candidate when possible.
+    // Reserve MIN_CANDIDATE_BUDGET_MS + overhead per remaining hop when possible.
     const timeoutMs = hasMore
       ? Math.max(
           MIN_CANDIDATE_BUDGET_MS,
-          Math.min(cap, remainingPhaseB - MIN_CANDIDATE_BUDGET_MS),
+          Math.min(cap, remainingPhaseB - reserveMs),
         )
       : remainingPhaseB;
 
+    const attemptStart = now();
     try {
       let rawQuestions: readonly PhaseBQuestion[];
       if (candidate === 'sarvam-primary' || candidate === 'sarvam-fallback') {
@@ -1027,18 +1257,35 @@ async function runPhaseBCandidates(options: {
         rawQuestions = result.questions;
       }
 
+      let normStats: NormalizePhaseBStats = {
+        received: rawQuestions.length,
+        kept: 0,
+        droppedEmptyPrompt: 0,
+        droppedInvalidOptions: 0,
+        droppedNoGapLink: 0,
+      };
       const questions = normalizePhaseBQuestions(rawQuestions, validGapIds, {
         maxQuestions: payloadInput.maxQuestions,
         suppressedGapIds,
         allowBudgetCurrencyLink: currencyTbc,
         gapAliases,
+        conflictGapIds,
+        onStats: (stats) => {
+          normStats = stats;
+        },
       });
       if (questions.length === 0) {
         logPhaseBDiagnostic('empty_after_normalize', {
           candidate,
           provider,
           model,
+          standalone,
+          outcome: rawQuestions.length === 0 ? 'empty_response' : 'all_rejected',
           rawCount: rawQuestions.length,
+          droppedEmptyPrompt: normStats.droppedEmptyPrompt,
+          droppedInvalidOptions: normStats.droppedInvalidOptions,
+          droppedNoGapLink: normStats.droppedNoGapLink,
+          elapsedMs: Math.max(0, now() - attemptStart),
           activeMissing: activeMissing.length,
           activeAmbiguous: activeAmbiguous.length,
           activeConflicts: activeConflicts.length,
@@ -1072,6 +1319,7 @@ async function runPhaseBCandidates(options: {
         retryable: providerErr.retryable,
         message: providerErr.message,
         timeoutMs,
+        elapsedMs: Math.max(0, now() - attemptStart),
         remainingMs: remainingPhaseB,
         standalone,
       });
@@ -1103,7 +1351,7 @@ function parseAnalyzeResponseOrThrow(payload: unknown): AnalyzeResponse {
  * Phase A (glm5.3-flash → sarvam-105b → Adaption)
  * → deterministic Verify + Scope-Clash (<50ms)
  * → sarvam-prism (<=1.5s, fail-safe: currency_explicit + missed_info with max 1 targeted retry if >=8s left)
- * → Phase B (state-aware, PII-masked structured brief state, <=8s).
+ * → Phase B (state-aware, PII-masked structured brief state, up to 18s within the 30s deadline).
  */
 export async function runAnalyzePipeline(
   request: AnalyzeRequest,
@@ -1260,10 +1508,10 @@ export async function runAnalyzePipeline(
               dismissed: false,
             };
           } else {
-            // Re-check Prism once only if Phase B retains its full 8s budget.
+            // Re-check Prism once only if Phase B retains at least its 8s reserve.
             const recheckTimeout = Math.min(
               PRISM_TIMEOUT_MS,
-              Math.max(0, totalDeadline - now() - PHASE_B_BUDGET_MS),
+              Math.max(0, totalDeadline - now() - PHASE_B_PRISM_RECHECK_RESERVE_MS),
             );
             if (recheckTimeout >= 500) {
               const recheck = await runPrismPhaseA({
@@ -1296,17 +1544,7 @@ export async function runAnalyzePipeline(
             }
           }
 
-          verificationMeta = {
-            ...verificationMeta,
-            totalSpans: spans.length,
-            exactCount: spans.filter((s) => s.verificationStatus === 'exact').length,
-            normalizedCount: spans.filter(
-              (s) => s.verificationStatus === 'normalized',
-            ).length,
-            unverifiedCount: spans.filter(
-              (s) => s.verificationStatus === 'unverified',
-            ).length,
-          };
+          verificationMeta = recomputeVerificationMeta(verificationMeta, spans);
         } catch {
           // Never discard attempt-1 verified facts on retry error.
           sourceWarning = {
@@ -1354,7 +1592,9 @@ export async function runAnalyzePipeline(
   // Phase B: state-aware clarifying questions (PII-masked structured brief state; zero raw chat/spans/rawClaims)
   const remainingAfterVerify = totalDeadline - now();
   const hasGaps =
-    hasUnresolvedGaps(mergedAnalysis) || hasCurrencyTbcBudget(fields);
+    hasUnresolvedGaps(mergedAnalysis) ||
+    hasCurrencyTbcBudget(fields) ||
+    getConfirmedOpenEndedBudgetValue(fields) !== null;
   if (signal?.aborted || !mergedAnalysis.isProjectRequest || !hasGaps) {
     return parseAnalyzeResponseOrThrow({
       analysis: {
@@ -1405,7 +1645,11 @@ export async function runAnalyzePipeline(
       projectType: request.projectType ?? mergedAnalysis.detectedProjectType,
       fields: mergedAnalysis.fields,
       checklist: mergedAnalysis.checklist,
-      missingItems: mergedAnalysis.missingItems,
+      missingItems: withOpenEndedBudgetGap(
+        mergedAnalysis.missingItems,
+        mergedAnalysis.fields,
+        new Set(),
+      ),
       ambiguousItems: mergedAnalysis.ambiguousItems,
       conflicts: mergedAnalysis.conflicts,
     },
@@ -1454,7 +1698,11 @@ export async function runQuestionsPipeline(
   const activeAmbiguous = request.ambiguousItems.filter(
     (a) => !suppressed.has(a.id),
   );
-  const activeMissing = request.missingItems.filter((m) => !suppressed.has(m.id));
+  const activeMissing = withOpenEndedBudgetGap(
+    request.missingItems.filter((m) => !suppressed.has(m.id)),
+    request.fields,
+    suppressed,
+  );
   const activeBlockerOrWarningMissing = activeMissing.filter(
     (m) => m.severity === 'blocker' || m.severity === 'warning',
   );
@@ -1507,7 +1755,7 @@ export async function runQuestionsPipeline(
     });
   }
 
-  const phaseBDeadline = now() + PHASE_B_STANDALONE_BUDGET_MS;
+  const phaseBDeadline = now() + PHASE_B_BUDGET_MS;
   const result = await runPhaseBCandidates({
     payloadInput: {
       projectType: request.projectType,

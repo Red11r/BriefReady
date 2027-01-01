@@ -177,7 +177,6 @@ export interface OpenAiStructuredOptions<T> {
   reasoningEffort: 'low' | 'none';
   temperature?: number;
   maxTokens?: number;
-  maxCompletionTokens?: number;
   timeoutMs: number;
   signal?: AbortSignal;
   apiKey?: string | null;
@@ -282,9 +281,6 @@ export async function runOpenAiStructured<T>(
           : {}),
         ...(options.maxTokens !== undefined
           ? { max_tokens: options.maxTokens }
-          : {}),
-        ...(options.maxCompletionTokens !== undefined
-          ? { max_completion_tokens: options.maxCompletionTokens }
           : {}),
         messages: [
           { role: 'system', content: options.systemPrompt },

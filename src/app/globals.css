@@ -621,6 +621,11 @@
     position-area: block-start span-inline-end;
     position-try-fallbacks: flip-block, flip-inline, flip-block flip-inline;
   }
+
+  .type-menu-popover-end {
+    position-area: block-end span-inline-start;
+    position-try-fallbacks: flip-block, flip-inline, flip-block flip-inline;
+  }
 }
 
 @media (prefers-reduced-motion: reduce) {

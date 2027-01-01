@@ -662,17 +662,17 @@ export function loadProjectsState(): ProjectsState | null {
 export function saveProjectsState(state: ProjectsState): void {
   if (typeof window === 'undefined') return;
   try {
-    window.sessionStorage.setItem(PROJECTS_STORAGE_KEY, JSON.stringify(state));
+    // Strip in-memory undo/redo stacks eagerly (parseWorkspaceState always resets them on reload).
+    window.sessionStorage.setItem(
+      PROJECTS_STORAGE_KEY,
+      JSON.stringify(state, (key, value) =>
+        key === 'undoStack' || key === 'redoStack' || key === 'undo'
+          ? undefined
+          : value,
+      ),
+    );
   } catch {
-    // Retry without undo snapshots if sessionStorage quota is tight.
-    try {
-      window.sessionStorage.setItem(
-        PROJECTS_STORAGE_KEY,
-        JSON.stringify(state, (key, value) => (key === 'undo' ? undefined : value)),
-      );
-    } catch {
-      // Ignore storage quota or private-mode security errors
-    }
+    // Ignore storage quota or private-mode security errors
   }
 }
 

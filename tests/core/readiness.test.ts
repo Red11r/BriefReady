@@ -2,9 +2,11 @@
 import type { BriefAnalysis } from '@/lib/contracts';
 import {
   activeGaps,
+  BUDGET_CEILING_GAP_ID,
   computeReadiness,
   getReadinessTone,
   hasUnresolvedGaps,
+  isBriefEstimateReady,
 } from '@/lib/readiness';
 
 const CORE_KEYS = [
@@ -451,5 +453,45 @@ describe('computeReadiness', () => {
     expect(active.missingItems.map((m) => m.field)).toContain('audience');
     expect(active.missingItems.map((m) => m.field)).not.toContain('budget');
     expect(active.ambiguousItems.map((a) => a.id)).toEqual(['amb-budget']);
+  });
+
+  it('keeps open-ended lower-bound budget confirmed while surfacing revised ceiling gap as TBC', () => {
+    const analysis: BriefAnalysis = {
+      isProjectRequest: true,
+      detectedProjectType: 'mobile_app',
+      spans: [],
+      ambiguousItems: [],
+      missingItems: [],
+      fields: CORE_KEYS.map((key) => ({
+        id: `f-${key}`,
+        key,
+        label: key,
+        value: key === 'budget' ? '₹15,000+' : `Confirmed ${key}`,
+        origin: key === 'budget' ? ('user_override' as const) : ('quote' as const),
+        spanIds: [],
+      })),
+      checklist: [],
+      questions: [],
+      conflicts: [],
+    };
+
+    const active = activeGaps(analysis);
+    const ceilingGap = active.missingItems.find(
+      (m) => m.id === BUDGET_CEILING_GAP_ID,
+    );
+    expect(ceilingGap).toBeDefined();
+    expect(ceilingGap?.label).toBe('Revised budget ceiling');
+    expect(ceilingGap?.severity).toBe('warning');
+    expect(isBriefEstimateReady(analysis)).toBe(false);
+
+    const readiness = computeReadiness(analysis);
+    expect(readiness.confirmedFields).toBe(8);
+    expect(readiness.unverifiedCount).toBe(0);
+    expect(readiness.openBlockers).toBe(0);
+
+    // Dismissing the ceiling gap marks the brief ready.
+    expect(
+      isBriefEstimateReady(analysis, { dismissedGapIds: [BUDGET_CEILING_GAP_ID] }),
+    ).toBe(true);
   });
 });

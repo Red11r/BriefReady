@@ -4,22 +4,20 @@ import {
   ArrowCounterClockwise,
   ArrowUpRight,
   Check,
-  CheckCircle,
   Export,
   Lightning,
   MinusCircle,
   PencilSimple,
   Plus,
   Prohibit,
-  Sparkle,
-  UserCheck,
   WarningCircle,
   X,
 } from '@phosphor-icons/react';
 import { useState, type KeyboardEvent } from 'react';
 import { FallbackBadge } from '@/components/ui/FallbackBadge';
 import { OverlayScrollArea } from '@/components/ui/OverlayScrollArea';
-import { BADGE_META, type BadgeVariant } from '@/lib/constants';
+import { StatusBadge } from '@/components/ui/StatusBadge';
+import { CORE_FIELD_ORDER } from '@/lib/constants';
 import type {
   BriefAnalysis,
   BriefField,
@@ -35,67 +33,17 @@ import {
   type ReadinessTone,
 } from '@/lib/readiness';
 
-const CORE_FIELD_ORDER: ReadonlyArray<{ key: FieldKey; label: string }> = [
-  { key: 'goal', label: 'Goal' },
-  { key: 'audience', label: 'Audience' },
-  { key: 'platform', label: 'Platform' },
-  { key: 'deliverables', label: 'Deliverables' },
-  { key: 'budget', label: 'Budget' },
-  { key: 'timeline', label: 'Timeline' },
-  { key: 'tech_stack', label: 'Tech stack' },
-  { key: 'constraints', label: 'Constraints' },
-];
-
 const TONE_TEXT_CLASSES: Record<ReadinessTone, string> = {
   verified: 'text-badge-verified-fg',
   unverified: 'text-badge-unverified-fg',
   clash: 'text-badge-clash-fg',
 };
 
-const INLINE_ORIGIN_COLOR: Record<Exclude<BadgeVariant, 'scope_clash'>, string> = {
-  quote: 'text-badge-verified-fg',
-  user_override: 'text-badge-override-fg',
-  ai_suggestion: 'text-badge-ai-fg',
-  needs_review: 'text-badge-unverified-fg',
-};
-
-function InlineOriginMark({
-  variant,
-}: {
-  variant: Exclude<BadgeVariant, 'scope_clash'>;
-}) {
-  const meta = BADGE_META[variant];
-  const color = INLINE_ORIGIN_COLOR[variant];
-  const Icon =
-    variant === 'quote'
-      ? CheckCircle
-      : variant === 'user_override'
-        ? UserCheck
-        : variant === 'ai_suggestion'
-          ? Sparkle
-          : WarningCircle;
-  return (
-    <span
-      title={meta.description}
-      className={`inline-flex shrink-0 items-center gap-1 text-[10.5px] font-medium leading-none ${color}`}
-    >
-      <Icon
-        size={11}
-        weight={variant === 'quote' || variant === 'user_override' ? 'fill' : 'bold'}
-        aria-hidden="true"
-        className="shrink-0"
-      />
-      <span className="text-trim">{meta.label}</span>
-    </span>
-  );
-}
-
 export interface BriefPaneProps {
   analysis: BriefAnalysis;
   readiness: ReadinessBreakdown;
   source: ResponseSource | null;
   dismissedGapIds: readonly string[];
-  isReady: boolean;
   onUpdateField: (fieldKey: FieldKey, value: string | null) => void;
   onConfirmField: (fieldId: string) => void;
   onToggleChecklistExcluded: (itemId: string) => void;
@@ -111,7 +59,6 @@ export function BriefPane({
   readiness,
   source,
   dismissedGapIds,
-  isReady: _isReady,
   onUpdateField,
   onConfirmField,
   onToggleChecklistExcluded,
@@ -125,7 +72,6 @@ export function BriefPane({
   const [editDraft, setEditDraft] = useState('');
   const [addingItem, setAddingItem] = useState(false);
   const [newItemLabel, setNewItemLabel] = useState('');
-  void _isReady;
 
   const tone = getReadinessTone(readiness.score);
   const active = activeGaps(analysis, { dismissedGapIds });
@@ -298,9 +244,14 @@ export function BriefPane({
           className="overflow-hidden rounded-xl border border-line bg-surface/80"
         >
           <div className="flex h-9 items-center justify-between gap-2 border-b border-line bg-surface-muted/45 px-3">
-            <h3 className="text-[12px] font-semibold leading-none text-ink-muted">
-              Core fields
-            </h3>
+            <div className="flex items-center gap-2">
+              <h3 className="text-[12px] font-semibold leading-none text-ink-muted">
+                Core fields
+              </h3>
+              <span className="font-mono text-[10.5px] leading-none text-ink-subtle tabular-nums">
+                {readiness.confirmedFields}/{readiness.totalFields}
+              </span>
+            </div>
             <span className="text-[11px] leading-none text-ink-subtle">
               Click value to edit
             </span>
@@ -327,9 +278,9 @@ export function BriefPane({
                           {field?.label ?? label}
                         </span>
                         {field && hasValue ? (
-                          <InlineOriginMark variant={field.origin} />
+                          <StatusBadge variant={field.origin} appearance="inline" />
                         ) : field?.origin === 'needs_review' ? (
-                          <InlineOriginMark variant="needs_review" />
+                          <StatusBadge variant="needs_review" appearance="inline" />
                         ) : (
                           <span className="text-[10.5px] leading-none text-ink-subtle">
                             Missing
@@ -545,7 +496,7 @@ export function BriefPane({
                             <span className="text-trim">Excluded</span>
                           </span>
                         ) : (
-                          <InlineOriginMark variant={item.origin} />
+                          <StatusBadge variant={item.origin} appearance="inline" />
                         )}
                         <span className="text-[10.5px] text-ink-subtle">
                           {item.category}
@@ -664,7 +615,7 @@ export function BriefPane({
                       <span className="font-medium text-ink">
                         &ldquo;{item.term}&rdquo;
                       </span>
-                      <InlineOriginMark variant="needs_review" />
+                      <StatusBadge variant="needs_review" appearance="inline" />
                     </div>
                     <p className="mt-0.5 text-[11px] leading-snug text-ink-muted">
                       {item.reason}

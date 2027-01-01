@@ -13,6 +13,12 @@
  *   become `PendingConflict` items so neither side silently overwrites.
  * - Re-run deterministic `recheckClashes()` and `computeReadiness()`.
  */
+import {
+  FIELD_LABELS,
+  isFieldKey,
+  makeUniqueId,
+  normalizeText,
+} from './constants';
 import type {
   AmbiguousItem,
   BriefAnalysis,
@@ -30,35 +36,19 @@ import type {
   UpdateResponse,
 } from './contracts';
 import {
-  isBriefEstimateReady,
+  BUDGET_CEILING_GAP_ID,
   computeReadiness,
   hasNonEmptyValue,
+  isBriefEstimateReady,
   isConfirmedOrigin,
   isQuestionResolved,
   type ReadinessBreakdown,
 } from './readiness';
-import { recheckClashes } from './scope-clash';
-
-const FIELD_LABELS: Record<FieldKey, string> = {
-  goal: 'Goal',
-  audience: 'Audience',
-  platform: 'Platform',
-  deliverables: 'Deliverables',
-  budget: 'Budget',
-  timeline: 'Timeline',
-  tech_stack: 'Tech stack',
-  constraints: 'Constraints',
-};
-
-const VALID_FIELD_KEYS = new Set<string>(Object.keys(FIELD_LABELS));
-
-function isFieldKey(value: string): value is FieldKey {
-  return VALID_FIELD_KEYS.has(value);
-}
-
-function normalizeText(value: string): string {
-  return value.toLowerCase().replace(/\s+/g, ' ').trim();
-}
+import {
+  conflictsMatch,
+  hasOpenEndedBudget,
+  recheckClashes,
+} from './scope-clash';
 
 function valuesDiffer(a: string | null | undefined, b: string | null | undefined): boolean {
   return normalizeText(a ?? '') !== normalizeText(b ?? '');
@@ -87,16 +77,104 @@ function formatBudgetWithCurrency(
   return `${base} (${cleanCode})`;
 }
 
-function makeUniqueId(base: string, used: Set<string>): string {
-  if (!used.has(base)) {
-    used.add(base);
-    return base;
+function isBudgetCeilingSettled(
+  fields: readonly BriefField[],
+  requireApplied: boolean,
+  appliedCoreFields?: ReadonlySet<FieldKey>,
+): boolean {
+  if (requireApplied && !appliedCoreFields?.has('budget')) return false;
+  const budgetField = fields.find((f) => f.key === 'budget');
+  return Boolean(
+    budgetField &&
+      isConfirmedOrigin(budgetField.origin) &&
+      hasNonEmptyValue(budgetField.value) &&
+      !hasOpenEndedBudget(budgetField.value),
+  );
+}
+
+function getCoreFieldForGap(
+  gapId: string,
+  missingItems: readonly BriefAnalysis['missingItems'][number][],
+): FieldKey | null {
+  if (gapId.startsWith('missing-core-')) {
+    const candidate = gapId.slice('missing-core-'.length);
+    return isFieldKey(candidate) ? candidate : null;
   }
-  let counter = 2;
-  while (used.has(`${base}-${counter}`)) counter += 1;
-  const id = `${base}-${counter}`;
-  used.add(id);
-  return id;
+  const missing = missingItems.find((m) => m.id === gapId);
+  if (missing && isFieldKey(missing.field)) {
+    return missing.field;
+  }
+  return null;
+}
+
+function computeSettledGapIdsForQuestion(params: {
+  question: ClarifyingQuestion;
+  fields: readonly BriefField[];
+  missingItems: readonly BriefAnalysis['missingItems'][number][];
+  ambiguousItems: readonly AmbiguousItem[];
+  checklist: readonly ChecklistItem[];
+  appliedCoreFields: ReadonlySet<FieldKey>;
+  appliedChecklistIds: ReadonlySet<string>;
+  currencyConfirmedByAction: boolean;
+}): string[] {
+  const {
+    question,
+    fields,
+    missingItems,
+    ambiguousItems,
+    checklist,
+    appliedCoreFields,
+    appliedChecklistIds,
+    currencyConfirmedByAction,
+  } = params;
+  const settled: string[] = [];
+  for (const gapId of question.linkedGapIds) {
+    const coreField = getCoreFieldForGap(gapId, missingItems);
+    if (coreField !== null) {
+      const fieldNow = fields.find((f) => f.key === coreField);
+      if (
+        appliedCoreFields.has(coreField) &&
+        fieldNow &&
+        isConfirmedOrigin(fieldNow.origin) &&
+        hasNonEmptyValue(fieldNow.value)
+      ) {
+        settled.push(gapId);
+      }
+      continue;
+    }
+
+    if (gapId === BUDGET_CEILING_GAP_ID) {
+      if (isBudgetCeilingSettled(fields, true, appliedCoreFields)) {
+        settled.push(gapId);
+      }
+      continue;
+    }
+
+    if (ambiguousItems.some((a) => a.id === gapId)) {
+      if (question.kind === 'currency') {
+        const budgetField = fields.find((f) => f.key === 'budget');
+        if (
+          currencyConfirmedByAction ||
+          budgetField?.currencyConfirmed === true
+        ) {
+          settled.push(gapId);
+        }
+        continue;
+      }
+      settled.push(gapId);
+      continue;
+    }
+
+    if (checklist.some((c) => c.id === gapId)) {
+      if (appliedChecklistIds.has(gapId)) {
+        settled.push(gapId);
+      }
+      continue;
+    }
+
+    settled.push(gapId);
+  }
+  return Array.from(new Set(settled));
 }
 
 // ---------------------------------------------------------------------------
@@ -510,72 +588,22 @@ export function mergeBriefTurn(
     }
   };
 
-  const getCoreFieldForGap = (gapId: string): FieldKey | null => {
-    if (gapId.startsWith('missing-core-')) {
-      const candidate = gapId.slice('missing-core-'.length);
-      return isFieldKey(candidate) ? candidate : null;
-    }
-    const missing = missingItems.find((m) => m.id === gapId);
-    if (missing && isFieldKey(missing.field)) {
-      return missing.field;
-    }
-    return null;
-  };
-
   const computeSettledGapIds = (
     question: ClarifyingQuestion,
     appliedCoreFields: ReadonlySet<FieldKey>,
     appliedChecklistIds: ReadonlySet<string>,
     currencyConfirmedByAction: boolean,
-  ): string[] => {
-    const settled: string[] = [];
-    for (const gapId of question.linkedGapIds) {
-      const coreField = getCoreFieldForGap(gapId);
-      if (coreField !== null) {
-        // Only settle a core-field missing gap when a real non-empty value was
-        // actually applied to that core field and the field is confirmed.
-        const fieldNow = fields.find((f) => f.key === coreField);
-        if (
-          appliedCoreFields.has(coreField) &&
-          fieldNow &&
-          isConfirmedOrigin(fieldNow.origin) &&
-          hasNonEmptyValue(fieldNow.value)
-        ) {
-          settled.push(gapId);
-        }
-        continue;
-      }
-
-      if (ambiguousItems.some((a) => a.id === gapId)) {
-        if (question.kind === 'currency') {
-          const budgetField = fields.find((f) => f.key === 'budget');
-          if (
-            currencyConfirmedByAction ||
-            budgetField?.currencyConfirmed === true
-          ) {
-            settled.push(gapId);
-          }
-          continue;
-        }
-        settled.push(gapId);
-        continue;
-      }
-
-      if (checklist.some((c) => c.id === gapId)) {
-        // Checklist gap settles when applied explicitly or when no effects exist
-        // (legacy/fallback checklist decision). If option has effects targeting
-        // something else, leave the untouched checklist gap open.
-        if (appliedChecklistIds.has(gapId)) {
-          settled.push(gapId);
-        }
-        continue;
-      }
-
-      // Conflicts and other non-core gaps settle when the user selects an option.
-      settled.push(gapId);
-    }
-    return Array.from(new Set(settled));
-  };
+  ): string[] =>
+    computeSettledGapIdsForQuestion({
+      question,
+      fields,
+      missingItems,
+      ambiguousItems,
+      checklist,
+      appliedCoreFields,
+      appliedChecklistIds,
+      currencyConfirmedByAction,
+    });
 
   const applyOptionSelection = (
     questionId: string,
@@ -995,12 +1023,11 @@ export function mergeBriefTurn(
       });
     }
 
-    // Merge conflicts (deduplicate by id or title+type)
+    // Merge conflicts (claim-based deduplication so renamed duplicates collapse
+    // while genuinely different conflicting figures are preserved).
     for (const cf of delta.conflicts) {
-      const exists = conflicts.some(
-        (existing) =>
-          existing.type === cf.type &&
-          normalizeText(existing.title) === normalizeText(cf.title),
+      const exists = conflicts.some((existing) =>
+        conflictsMatch(existing, cf),
       );
       if (exists) continue;
       conflicts.push({
@@ -1104,7 +1131,7 @@ export function mergeBriefTurn(
         );
       } else {
         const customSettled = question.linkedGapIds.filter((gapId) => {
-          const coreField = getCoreFieldForGap(gapId);
+          const coreField = getCoreFieldForGap(gapId, missingItems);
           if (coreField !== null) {
             const fieldNow = fields.find((f) => f.key === coreField);
             return Boolean(
@@ -1112,6 +1139,9 @@ export function mergeBriefTurn(
                 isConfirmedOrigin(fieldNow.origin) &&
                 hasNonEmptyValue(fieldNow.value),
             );
+          }
+          if (gapId === BUDGET_CEILING_GAP_ID) {
+            return isBudgetCeilingSettled(fields, false);
           }
           if (
             question.kind === 'currency' &&
@@ -1152,7 +1182,9 @@ export function mergeBriefTurn(
   };
 
   // Re-evaluate scope clashes against active commitments only.
-  const nextConflicts = recheckClashes(draftAnalysis, changedKeys);
+  const nextConflicts = recheckClashes(draftAnalysis, changedKeys, {
+    dismissedGapIds,
+  });
   const nextAnalysis: BriefAnalysis = {
     ...draftAnalysis,
     conflicts: nextConflicts,
@@ -1344,43 +1376,15 @@ export function resolvePendingConflict(
         checklist = nextChecklist;
       }
 
-      const settledGapIds = q.linkedGapIds.filter((gapId) => {
-        if (gapId.startsWith('missing-core-')) {
-          const candidate = gapId.slice('missing-core-'.length);
-          if (isFieldKey(candidate)) {
-            const f = fields.find((item) => item.key === candidate);
-            return Boolean(
-              appliedCore.has(candidate) &&
-                f &&
-                isConfirmedOrigin(f.origin) &&
-                hasNonEmptyValue(f.value),
-            );
-          }
-        }
-        const miss = analysis.missingItems.find((m) => m.id === gapId);
-        if (miss && isFieldKey(miss.field)) {
-          const f = fields.find((item) => item.key === miss.field);
-          return Boolean(
-            appliedCore.has(miss.field) &&
-              f &&
-              isConfirmedOrigin(f.origin) &&
-              hasNonEmptyValue(f.value),
-          );
-        }
-        if (
-          q.kind === 'currency' &&
-          analysis.ambiguousItems.some((a) => a.id === gapId)
-        ) {
-          const budgetField = fields.find((item) => item.key === 'budget');
-          return (
-            currencyConfirmedByAction ||
-            budgetField?.currencyConfirmed === true
-          );
-        }
-        if (analysis.checklist.some((c) => c.id === gapId)) {
-          return appliedChecklist.has(gapId);
-        }
-        return true;
+      const settledGapIds = computeSettledGapIdsForQuestion({
+        question: q,
+        fields,
+        missingItems: analysis.missingItems,
+        ambiguousItems: analysis.ambiguousItems,
+        checklist: analysis.checklist,
+        appliedCoreFields: appliedCore,
+        appliedChecklistIds: appliedChecklist,
+        currencyConfirmedByAction,
       });
 
       questions = analysis.questions.map((item) =>
@@ -1413,7 +1417,9 @@ export function resolvePendingConflict(
     questions,
     pendingConflicts: remainingPending,
   };
-  const nextConflicts = recheckClashes(draft, changedKeys);
+  const nextConflicts = recheckClashes(draft, changedKeys, {
+    dismissedGapIds: options?.dismissedGapIds,
+  });
   const nextAnalysis: BriefAnalysis = { ...draft, conflicts: nextConflicts };
 
   return {

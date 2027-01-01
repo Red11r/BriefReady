@@ -29,7 +29,7 @@ import {
   type ReadinessBreakdown,
 } from './readiness';
 
-export type ExportSourceMode = 'masked' | 'original' | 'metadata_only';
+export type ExportSourceMode = 'masked' | 'original';
 
 export interface SerializeBriefInput {
   analysis: BriefAnalysis;
@@ -62,10 +62,6 @@ function serializeExportSources(
       charCount: entry.text.length,
       ...(entry.warning !== undefined ? { warning: entry.warning } : {}),
     };
-
-    if (mode === 'metadata_only') {
-      return base;
-    }
 
     if (mode === 'original') {
       return { ...base, text: entry.text };

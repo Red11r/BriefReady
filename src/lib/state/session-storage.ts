@@ -3,7 +3,7 @@
  *
  * Session-only, zero permanent server storage, zero brief text in URLs.
  * Automatically migrates legacy single-`rawText` sessions to append-only
- * `sources: [{ id: 'src-1', ... }]`. Strips `undo` snapshot if quota is tight.
+ * `sources: [{ id: 'src-1', ... }]`. Strips `undoStack`/`redoStack` eagerly.
  * Call from client `useEffect` / event handlers only.
  */
 import { MAX_BRIEF_CHARS } from '@/lib/constants';
@@ -11,6 +11,7 @@ import {
   BriefAnalysisSchema,
   CopiedQuestionsSnapshotSchema,
   PhaseBStatusSchema,
+  PiiEntrySchema,
   ProjectTypeSchema,
   ResponseSourceSchema,
   SourceEntrySchema,
@@ -19,38 +20,13 @@ import {
   WorkspaceLoopStatusSchema,
   isRecord,
 } from '@/lib/contracts';
-import type { PiiEntry } from '@/lib/pii';
 import { isBriefEstimateReady } from '@/lib/readiness';
 import type { WorkspaceState } from './workspace-reducer';
 
 export const SESSION_STORAGE_KEY = 'briefready.session.v1';
 
-const VALID_PII_KINDS = new Set<PiiEntry['kind']>([
-  'email',
-  'phone',
-  'url',
-  'name',
-]);
-
 function isNonNegInt(value: unknown): value is number {
   return typeof value === 'number' && Number.isInteger(value) && value >= 0;
-}
-
-function isValidPiiEntry(value: unknown): value is PiiEntry {
-  if (!isRecord(value)) return false;
-  return (
-    typeof value.id === 'string' &&
-    typeof value.kind === 'string' &&
-    VALID_PII_KINDS.has(value.kind as PiiEntry['kind']) &&
-    typeof value.placeholder === 'string' &&
-    typeof value.original === 'string' &&
-    isNonNegInt(value.origStart) &&
-    isNonNegInt(value.origEnd) &&
-    isNonNegInt(value.maskedStart) &&
-    isNonNegInt(value.maskedEnd) &&
-    value.origEnd >= value.origStart &&
-    value.maskedEnd >= value.maskedStart
-  );
 }
 
 function parseAnalysisField(
@@ -91,9 +67,12 @@ export function parseWorkspaceState(raw: unknown): WorkspaceState | null {
   if (typeof raw.rawText !== 'string' || raw.rawText.length > MAX_BRIEF_CHARS) {
     return null;
   }
-  if (!Array.isArray(raw.piiEntries) || !raw.piiEntries.every(isValidPiiEntry)) {
-    return null;
-  }
+  if (!Array.isArray(raw.piiEntries)) return null;
+  const parsedPiiEntries = raw.piiEntries.map((entry) =>
+    PiiEntrySchema.safeParse(entry),
+  );
+  if (parsedPiiEntries.some((r) => !r.success)) return null;
+  const piiEntries = parsedPiiEntries.map((r) => r.data!);
   if (
     typeof raw.piiEnabled !== 'boolean' ||
     typeof raw.maskUrls !== 'boolean' ||
@@ -150,7 +129,7 @@ export function parseWorkspaceState(raw: unknown): WorkspaceState | null {
         label: 'Source 1: Original brief',
         text: raw.rawText,
         submittedAt: '1970-01-01T00:00:00.000Z',
-        piiEntries: raw.piiEntries,
+        piiEntries,
       },
     ];
   }
@@ -195,7 +174,7 @@ export function parseWorkspaceState(raw: unknown): WorkspaceState | null {
   return {
     rawText: raw.rawText,
     sources,
-    piiEntries: raw.piiEntries,
+    piiEntries,
     piiEnabled: raw.piiEnabled,
     maskUrls: raw.maskUrls,
     maskNames: raw.maskNames,
@@ -214,7 +193,8 @@ export function parseWorkspaceState(raw: unknown): WorkspaceState | null {
     composerText,
     stagedSelections,
     copiedQuestionsSnapshot,
-    undo: null,
+    undoStack: [],
+    redoStack: [],
     revision,
   };
 }
@@ -232,32 +212,6 @@ export function loadSessionState(): WorkspaceState | null {
     return parseWorkspaceState(parsed);
   } catch {
     return null;
-  }
-}
-
-/**
- * Persist workspace state to `sessionStorage`. Strips `undo` snapshot first
- * (and retries stripped if quota is tight). Safe no-op during SSR.
- */
-export function saveSessionState(state: WorkspaceState): void {
-  if (typeof window === 'undefined') return;
-  try {
-    const withoutUndo = state.undo ? { ...state, undo: null } : state;
-    window.sessionStorage.setItem(
-      SESSION_STORAGE_KEY,
-      JSON.stringify(withoutUndo),
-    );
-  } catch {
-    try {
-      window.sessionStorage.setItem(
-        SESSION_STORAGE_KEY,
-        JSON.stringify(state, (key, value) =>
-          key === 'undo' ? undefined : value,
-        ),
-      );
-    } catch {
-      // Ignore storage quota or private-mode security errors
-    }
   }
 }
 

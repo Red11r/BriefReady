@@ -9,6 +9,7 @@ import { buildCopiedQuestionsSnapshot, formatBriefSummary } from '@/lib/copy-tem
 import { computeKnowledgeGraphSummary, serializeBriefExport } from '@/lib/graph';
 import {
   activeGaps,
+  BUDGET_CEILING_GAP_ID,
   computeReadiness,
   isBriefEstimateReady,
   uncoveredGaps,
@@ -853,5 +854,389 @@ describe('brief-merge', () => {
     expect(budget?.value).toBe('INR (₹50,000)');
     expect(budget?.currencyConfirmed).toBe(true);
     expect(budget?.origin).toBe('user_override');
+  });
+
+  it('resolves Contradictory Email scope clash on ₹15,000+, surfaces ceiling TBC, and reopens on new conflicting fixed budget', () => {
+    const analysis: BriefAnalysis = {
+      isProjectRequest: true,
+      detectedProjectType: 'mobile_app',
+      spans: [],
+      ambiguousItems: [],
+      missingItems: [],
+      fields: [
+        {
+          id: 'f-goal',
+          key: 'goal',
+          label: 'Goal',
+          value: 'Full Swiggy-like food delivery clone',
+          origin: 'quote',
+          spanIds: [],
+        },
+        {
+          id: 'f-budget',
+          key: 'budget',
+          label: 'Budget',
+          value: '₹15,000 fixed',
+          origin: 'quote',
+          spanIds: [],
+        },
+      ],
+      checklist: [
+        {
+          id: 'chk-app',
+          label: 'Customer app',
+          category: 'Platform',
+          origin: 'quote',
+          status: 'confirmed',
+          spanIds: [],
+        },
+      ],
+      questions: [
+        {
+          id: 'q-clash',
+          rank: 1,
+          prompt: 'Budget ₹15,000 fixed conflicts with full multi-app scope. How should we proceed?',
+          kind: 'clash',
+          tag: 'Scope-Clash',
+          linkedGapIds: ['cf-budget-scope'],
+          options: [
+            {
+              id: 'opt-keep-flex',
+              label: 'A',
+              text: 'Keep full multi-app scope and increase budget above ₹15,000',
+              effects: [
+                { target: 'budget', action: 'set_field', value: '₹15,000+' },
+                { target: 'chk-app', action: 'include_checklist', value: 'Customer app' },
+              ],
+            },
+          ],
+          selectedOptionId: null,
+          resolvedValue: null,
+        },
+      ],
+      conflicts: [
+        {
+          id: 'cf-budget-scope',
+          type: 'budget_vs_scope',
+          title: 'Budget vs. Scope Clash',
+          summary: '₹15,000 fixed is too low for multi-app food delivery scope.',
+          rawClaims: [
+            { claim: 'Full Swiggy-like food delivery clone', spanId: null },
+            { claim: '₹15,000 fixed', spanId: null },
+          ],
+          severity: 'blocker',
+        },
+      ],
+      pendingConflicts: [],
+    };
+
+    // Turn 1: User selects flexible budget option.
+    const turn1 = mergeBriefTurn({
+      analysis,
+      stagedSelections: { 'q-clash': 'opt-keep-flex' },
+      now: '2027-01-01T09:00:00.000Z',
+    });
+    const budget1 = turn1.analysis.fields.find((f) => f.key === 'budget');
+    const app1 = turn1.analysis.checklist.find((c) => c.id === 'chk-app');
+    expect(budget1?.value).toBe('₹15,000+');
+    expect(budget1?.origin).toBe('user_override');
+    expect(app1?.origin).toBe('user_override');
+    expect(turn1.analysis.conflicts).toHaveLength(0);
+
+    const active1 = activeGaps(turn1.analysis);
+    expect(active1.conflicts).toHaveLength(0);
+    expect(active1.missingItems.some((m) => m.id === BUDGET_CEILING_GAP_ID)).toBe(true);
+    expect(turn1.isReady).toBe(false);
+
+    // Turn 2: Unrelated follow-up edit keeps the clash suppressed.
+    const turn2 = mergeBriefTurn({
+      analysis: turn1.analysis,
+      updateDelta: makeUpdateDelta({
+        spans: [
+          {
+            id: 'sp-aud',
+            quote: 'Delhi foodies',
+            start: 0,
+            end: 13,
+            offsetHint: 0,
+            kind: 'fact',
+            linkedItemIds: ['f-aud'],
+            verificationStatus: 'exact',
+            sourceId: 'src-2',
+          },
+        ],
+        fields: [
+          {
+            id: 'f-aud',
+            key: 'audience',
+            label: 'Audience',
+            value: 'Delhi foodies',
+            origin: 'quote',
+            spanIds: ['sp-aud'],
+          },
+        ],
+      }),
+      now: '2027-01-01T09:01:00.000Z',
+    });
+    expect(activeGaps(turn2.analysis).conflicts).toHaveLength(0);
+
+    // Turn 3: User commits a conflicting fixed budget via PendingConflict "use_new".
+    const conflictingUpdate = mergeBriefTurn({
+      analysis: turn2.analysis,
+      updateDelta: makeUpdateDelta({
+        sourceId: 'src-3',
+        spans: [
+          {
+            id: 'sp-bud',
+            quote: '₹10,000 fixed',
+            start: 0,
+            end: 13,
+            offsetHint: 0,
+            kind: 'fact',
+            linkedItemIds: ['f-bud'],
+            verificationStatus: 'exact',
+            sourceId: 'src-3',
+          },
+        ],
+        fields: [
+          {
+            id: 'f-bud',
+            key: 'budget',
+            label: 'Budget',
+            value: '₹10,000 fixed',
+            origin: 'quote',
+            spanIds: ['sp-bud'],
+          },
+        ],
+        prismFlags: {
+          available: false,
+          missedInfo: false,
+          missedInfoScore: null,
+          currencyExplicit: true,
+          retriedForMissedInfo: false,
+          tentativeSpanIds: [],
+          correctionSpanIds: ['sp-bud'],
+        },
+      }),
+      now: '2027-01-01T09:02:00.000Z',
+    });
+    expect(conflictingUpdate.analysis.pendingConflicts).toHaveLength(1);
+
+    const reopened = resolvePendingConflict(
+      conflictingUpdate.analysis,
+      conflictingUpdate.analysis.pendingConflicts![0].id,
+      'use_new',
+      { now: '2027-01-01T09:03:00.000Z' },
+    );
+    const activeReopened = activeGaps(reopened.analysis);
+    expect(activeReopened.conflicts).toHaveLength(1);
+    expect(activeReopened.conflicts[0].type).toBe('budget_vs_scope');
+    expect(activeReopened.missingItems.some((m) => m.id === BUDGET_CEILING_GAP_ID)).toBe(false);
+  });
+
+  it('deduplicates follow-up conflicts by claims instead of title', () => {
+    const base: BriefAnalysis = {
+      isProjectRequest: true,
+      detectedProjectType: 'mobile_app',
+      spans: [],
+      ambiguousItems: [],
+      missingItems: [],
+      fields: [],
+      checklist: [],
+      questions: [],
+      conflicts: [
+        {
+          id: 'cf-1',
+          type: 'budget_vs_scope',
+          title: 'Budget vs. Scope Clash',
+          summary: '₹15,000 fixed is low.',
+          rawClaims: [
+            { claim: 'Swiggy clone', spanId: null },
+            { claim: '₹15,000 fixed', spanId: null },
+          ],
+          severity: 'blocker',
+        },
+      ],
+      pendingConflicts: [],
+    };
+
+    const res = mergeBriefTurn({
+      analysis: base,
+      updateDelta: makeUpdateDelta({
+        conflicts: [
+          // Renamed duplicate — should collapse
+          {
+            id: 'cf-dup',
+            type: 'budget_vs_scope',
+            title: 'Low budget warning',
+            summary: 'Same ₹15,000 fixed issue.',
+            rawClaims: [
+              { claim: 'Swiggy clone', spanId: null },
+              { claim: '₹15,000', spanId: null },
+            ],
+            severity: 'blocker',
+          },
+          // Same generic title, different conflicting figures — should be kept
+          {
+            id: 'cf-new',
+            type: 'budget_vs_scope',
+            title: 'Budget vs. Scope Clash',
+            summary: '₹5,000 vs ₹2,00,000 mismatch.',
+            rawClaims: [
+              { claim: '₹5,000', spanId: null },
+              { claim: '₹2,00,000', spanId: null },
+            ],
+            severity: 'blocker',
+          },
+        ],
+      }),
+      now: '2027-01-01T09:04:00.000Z',
+    });
+
+    expect(res.analysis.conflicts.map((c) => c.id)).toEqual(['cf-1', 'cf-new']);
+  });
+
+  it('keeps missing-budget-ceiling open when selecting Keep flexible / TBC and settles it only with a bounded budget', () => {
+    const base: BriefAnalysis = {
+      isProjectRequest: true,
+      detectedProjectType: 'mobile_app',
+      spans: [],
+      ambiguousItems: [],
+      missingItems: [],
+      fields: [
+        {
+          id: 'f-goal',
+          key: 'goal',
+          label: 'Goal',
+          value: 'Full Swiggy clone',
+          origin: 'user_override',
+          spanIds: [],
+        },
+        {
+          id: 'f-del',
+          key: 'deliverables',
+          label: 'Deliverables',
+          value: 'Customer + rider apps',
+          origin: 'user_override',
+          spanIds: [],
+        },
+        {
+          id: 'f-plat',
+          key: 'platform',
+          label: 'Platform',
+          value: 'iOS & Android',
+          origin: 'user_override',
+          spanIds: [],
+        },
+        {
+          id: 'f-time',
+          key: 'timeline',
+          label: 'Timeline',
+          value: '6 weeks',
+          origin: 'user_override',
+          spanIds: [],
+        },
+        {
+          id: 'f-bud',
+          key: 'budget',
+          label: 'Budget',
+          value: '₹15,000+',
+          origin: 'user_override',
+          spanIds: [],
+          currencyConfirmed: true,
+        },
+      ],
+      checklist: [],
+      questions: [
+        {
+          id: 'q-ceiling',
+          rank: 1,
+          prompt: 'What is your revised upper budget ceiling?',
+          kind: 'missing',
+          tag: 'Budget',
+          linkedGapIds: [BUDGET_CEILING_GAP_ID],
+          options: [
+            {
+              id: 'opt-range',
+              label: 'A',
+              text: '₹50,000–₹1,00,000',
+              effects: [
+                { target: 'budget', action: 'set_field', value: '₹50,000–₹1,00,000' },
+              ],
+            },
+            {
+              id: 'opt-tbc',
+              label: 'B',
+              text: 'Keep flexible / confirm ceiling later',
+            },
+          ],
+          selectedOptionId: null,
+          resolvedValue: null,
+        },
+      ],
+      conflicts: [],
+      pendingConflicts: [],
+    };
+
+    const tbcRes = mergeBriefTurn({
+      analysis: base,
+      stagedSelections: { 'q-ceiling': 'opt-tbc' },
+      now: '2027-01-01T10:00:00.000Z',
+    });
+    expect(tbcRes.analysis.questions[0].settledGapIds).toEqual([]);
+    expect(
+      activeGaps(tbcRes.analysis).missingItems.some(
+        (m) => m.id === BUDGET_CEILING_GAP_ID,
+      ),
+    ).toBe(true);
+    expect(tbcRes.isReady).toBe(false);
+
+    // Selecting a bounded budget settles missing-budget-ceiling and makes brief ready.
+    const boundedRes = mergeBriefTurn({
+      analysis: base,
+      stagedSelections: { 'q-ceiling': 'opt-range' },
+      now: '2027-01-01T10:01:00.000Z',
+    });
+    expect(boundedRes.analysis.questions[0].settledGapIds).toEqual([
+      BUDGET_CEILING_GAP_ID,
+    ]);
+    expect(
+      activeGaps(boundedRes.analysis).missingItems.some(
+        (m) => m.id === BUDGET_CEILING_GAP_ID,
+      ),
+    ).toBe(false);
+    expect(boundedRes.isReady).toBe(true);
+
+    // resolvePendingConflict with an open-ended incoming value keeps the ceiling gap open.
+    const pendingRes = resolvePendingConflict(
+      {
+        ...base,
+        pendingConflicts: [
+          {
+            id: 'pc-ceiling',
+            targetType: 'question',
+            targetId: 'q-ceiling',
+            fieldKey: null,
+            label: 'Budget',
+            currentValue: 'Open',
+            incomingValue: 'Keep flexible / confirm ceiling later',
+            incomingAction: 'answer',
+            incomingSpanId: null,
+            questionIds: ['q-ceiling'],
+            gapIds: [BUDGET_CEILING_GAP_ID],
+            incomingOrigin: 'quote',
+          },
+        ],
+      },
+      'pc-ceiling',
+      'use_new',
+      { now: '2027-01-01T10:02:00.000Z' },
+    );
+    expect(pendingRes.analysis.questions[0].settledGapIds).toEqual([]);
+    expect(
+      activeGaps(pendingRes.analysis).missingItems.some(
+        (m) => m.id === BUDGET_CEILING_GAP_ID,
+      ),
+    ).toBe(true);
   });
 });

@@ -1,6 +1,7 @@
 'use client';
 
 import {
+  ArrowClockwise,
   ArrowCounterClockwise,
   ArrowElbowDownLeft,
   ArrowsInSimple,
@@ -9,7 +10,7 @@ import {
   Check,
   Copy,
   EnvelopeSimple,
-  Export,
+  FileText,
   PaperPlaneRight,
   WarningCircle,
   WhatsappLogo,
@@ -28,14 +29,13 @@ import { OverlayScrollArea } from '@/components/ui/OverlayScrollArea';
 import { StatusBadge } from '@/components/ui/StatusBadge';
 import { useCopyFeedback } from '@/components/ui/useCopyFeedback';
 import { useDialogLightDismiss } from '@/components/ui/useDialogLightDismiss';
-import { MAX_BRIEF_CHARS } from '@/lib/constants';
+import { MAX_BRIEF_CHARS, QUESTION_KIND_TAGS } from '@/lib/constants';
 import type {
   BriefAnalysis,
   ClarifyingQuestion,
   CopiedQuestionsSnapshot,
   PhaseBStatus,
   ProjectType,
-  QuestionKind,
   WorkspaceLoopStatus,
 } from '@/lib/contracts';
 import {
@@ -47,14 +47,6 @@ import {
 import type { PiiEntry } from '@/lib/pii';
 import { isQuestionResolved, type ReadinessBreakdown } from '@/lib/readiness';
 
-const KIND_FALLBACK_TAGS: Record<QuestionKind, string> = {
-  missing: 'Missing',
-  ambiguous: 'Ambiguous',
-  clash: 'Scope-Clash',
-  currency: 'Currency',
-  followup: 'Follow-up',
-};
-
 const KBD_BASE_CLASS =
   'inline-flex h-[19px] shrink-0 items-center justify-center rounded-[5px] border border-line bg-surface-muted font-sans text-[10.5px] font-medium leading-none tracking-[-0.01em] text-ink-muted shadow-[0_1px_0_var(--color-line)]';
 const KBD_ICON_CLASS = `${KBD_BASE_CLASS} w-[19px]`;
@@ -65,7 +57,7 @@ function getQuestionTag(question: ClarifyingQuestion): string {
     return question.tag.trim();
   }
   if (question.kind) {
-    return KIND_FALLBACK_TAGS[question.kind];
+    return QUESTION_KIND_TAGS[question.kind];
   }
   return 'Detail';
 }
@@ -86,6 +78,9 @@ export interface QuestionsPaneProps {
   updateError: { message: string; retryable: boolean } | null;
   lastUpdateSummary: string | null;
   canUndo: boolean;
+  canRedo: boolean;
+  undoLabel: string | null;
+  redoLabel: string | null;
   onComposerTextChange: (text: string) => void;
   onToggleOption: (questionId: string, optionId: string) => void;
   onRemoveStagedOption: (questionId: string) => void;
@@ -101,8 +96,8 @@ export interface QuestionsPaneProps {
   ) => void;
   onCaptureCopiedSnapshot: (snapshot: CopiedQuestionsSnapshot) => void;
   onUndo: () => void;
+  onRedo: () => void;
   onJumpToSpan: (spanId: string) => void;
-  onOpenExport: () => void;
 }
 
 export function QuestionsPane({
@@ -121,6 +116,9 @@ export function QuestionsPane({
   updateError,
   lastUpdateSummary,
   canUndo,
+  canRedo,
+  undoLabel,
+  redoLabel,
   onComposerTextChange,
   onToggleOption,
   onRemoveStagedOption,
@@ -133,20 +131,27 @@ export function QuestionsPane({
   onResolvePendingConflict,
   onCaptureCopiedSnapshot,
   onUndo,
+  onRedo,
   onJumpToSpan,
-  onOpenExport,
 }: QuestionsPaneProps) {
   const [answeredOpen, setAnsweredOpen] = useState(false);
   const [skippedOpen, setSkippedOpen] = useState(false);
   const [editingAnsweredId, setEditingAnsweredId] = useState<string | null>(null);
   const [highlightedQId, setHighlightedQId] = useState<string | null>(null);
   const [composerExpanded, setComposerExpanded] = useState(false);
+  const [copyMenuOpen, setCopyMenuOpen] = useState(false);
   const [isMac, setIsMac] = useState(false);
   const scrollAreaRef = useRef<HTMLDivElement | null>(null);
+  const copyMenuRef = useRef<HTMLDivElement | null>(null);
+  const copyTriggerRef = useRef<HTMLButtonElement | null>(null);
+  const copyOptionRefs = useRef<Array<HTMLButtonElement | null>>([]);
   const expandedDialogRef = useRef<HTMLDialogElement | null>(null);
   const expandedTextareaRef = useRef<HTMLTextAreaElement | null>(null);
   const flashTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const expandedTitleId = useId();
+  const safeCopyId = expandedTitleId.replace(/:/g, '');
+  const copyPopoverId = `copy-menu-${safeCopyId}`;
+  const copyAnchorName = `--copy-anchor-${safeCopyId}`;
 
   const closeExpandedComposer = useCallback(() => {
     setComposerExpanded(false);
@@ -158,9 +163,51 @@ export function QuestionsPane({
     closeExpandedComposer,
   );
 
-  const waCopy = useCopyFeedback();
-  const emailCopy = useCopyFeedback();
-  const summaryCopy = useCopyFeedback();
+  const copyFeedback = useCopyFeedback();
+
+  const hideCopyMenu = useCallback(() => {
+    const el = copyMenuRef.current;
+    if (el && el.matches(':popover-open')) {
+      el.hidePopover();
+    }
+  }, []);
+
+  useEffect(() => {
+    const el = copyMenuRef.current;
+    if (!el) return;
+
+    const handleToggle = (event: Event) => {
+      const nextOpen = (event as ToggleEvent).newState === 'open';
+      setCopyMenuOpen(nextOpen);
+      if (nextOpen) {
+        window.requestAnimationFrame(() => {
+          const firstEnabled = copyOptionRefs.current.find(
+            (btn) => btn && !btn.disabled,
+          );
+          firstEnabled?.focus();
+        });
+      }
+    };
+
+    el.addEventListener('toggle', handleToggle);
+    return () => {
+      el.removeEventListener('toggle', handleToggle);
+    };
+  }, []);
+
+  // Fallback fixed placement for browsers without CSS anchor positioning.
+  useEffect(() => {
+    if (!copyMenuOpen) return;
+    if (CSS.supports('position-area', 'block-end')) return;
+    const trigger = copyTriggerRef.current;
+    const popover = copyMenuRef.current;
+    if (!trigger || !popover) return;
+    const rect = trigger.getBoundingClientRect();
+    popover.style.left = 'auto';
+    popover.style.right = `${window.innerWidth - rect.right}px`;
+    popover.style.bottom = 'auto';
+    popover.style.top = `${rect.bottom + 8}px`;
+  }, [copyMenuOpen]);
 
   const pendingConflicts = analysis.pendingConflicts ?? [];
 
@@ -295,38 +342,79 @@ export function QuestionsPane({
   }
 
   async function handleCopyWa() {
+    hideCopyMenu();
+    copyTriggerRef.current?.focus();
     const snapshot = buildCopiedQuestionsSnapshot(analysis.questions);
     const text = formatWhatsAppFollowUp(analysis.questions, {
       projectTitle,
       projectType,
       piiEntries,
     });
-    const ok = await waCopy.copy(text, true);
+    const ok = await copyFeedback.copy(text, true);
     if (ok) {
       onCaptureCopiedSnapshot(snapshot);
     }
   }
 
   async function handleCopyEmail() {
+    hideCopyMenu();
+    copyTriggerRef.current?.focus();
     const snapshot = buildCopiedQuestionsSnapshot(analysis.questions);
     const text = formatEmailFollowUp(analysis.questions, {
       projectTitle,
       projectType,
       piiEntries,
     });
-    const ok = await emailCopy.copy(text, true);
+    const ok = await copyFeedback.copy(text, true);
     if (ok) {
       onCaptureCopiedSnapshot(snapshot);
     }
   }
 
+  function handleCopyMenuKeyDown(event: KeyboardEvent<HTMLDivElement>) {
+    if (event.key === 'Escape') {
+      event.preventDefault();
+      hideCopyMenu();
+      copyTriggerRef.current?.focus();
+      return;
+    }
+    const items = Array.from(
+      event.currentTarget.querySelectorAll<HTMLButtonElement>(
+        '[role="menuitem"]:not(:disabled)',
+      ),
+    );
+    if (items.length === 0) return;
+    if (event.key === 'Home') {
+      event.preventDefault();
+      items[0]?.focus();
+      return;
+    }
+    if (event.key === 'End') {
+      event.preventDefault();
+      items[items.length - 1]?.focus();
+      return;
+    }
+    if (event.key !== 'ArrowDown' && event.key !== 'ArrowUp') return;
+    event.preventDefault();
+    const activeIndex = items.indexOf(
+      document.activeElement as HTMLButtonElement,
+    );
+    const nextIndex =
+      event.key === 'ArrowDown'
+        ? (activeIndex + 1) % items.length
+        : (activeIndex - 1 + items.length) % items.length;
+    items[nextIndex]?.focus();
+  }
+
   async function handleCopySummary() {
+    hideCopyMenu();
+    copyTriggerRef.current?.focus();
     const text = formatBriefSummary(analysis, readiness, {
       projectTitle,
       projectType,
       piiEntries,
     });
-    await summaryCopy.copy(text, true);
+    await copyFeedback.copy(text, true);
   }
 
   function handleComposerKeyDown(
@@ -420,46 +508,113 @@ export function QuestionsPane({
 
         <div className="flex shrink-0 items-center gap-1.5">
           <button
+            ref={copyTriggerRef}
             type="button"
-            onClick={() => void handleCopyWa()}
-            disabled={openQuestions.length === 0}
-            title="Copy WhatsApp follow-up and snapshot question order for '1B, 2A' replies"
-            className="inline-flex h-7 items-center gap-1 rounded-full border border-line bg-surface-muted px-2.5 text-[11px] font-medium leading-none text-ink-muted transition-colors hover:border-line-strong hover:text-ink focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ink disabled:opacity-40"
+            popoverTarget={copyPopoverId}
+            aria-haspopup="menu"
+            aria-expanded={copyMenuOpen}
+            aria-controls={copyPopoverId}
+            title="Copy options"
+            style={{ anchorName: copyAnchorName } as React.CSSProperties}
+            className={`inline-flex h-7 items-center gap-1.5 rounded-full border px-2.5 text-[11px] font-medium leading-none text-ink transition-[background-color,border-color] duration-150 ease-[var(--ease-out)] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ink ${
+              copyMenuOpen
+                ? 'border-ink bg-surface-elevated'
+                : 'border-line-strong bg-surface hover:border-ink'
+            }`}
           >
-            {waCopy.copied ? (
+            {copyFeedback.copied ? (
               <Check size={12} weight="bold" className="shrink-0 text-badge-verified-fg" aria-hidden="true" />
             ) : (
-              <WhatsappLogo size={13} weight="regular" className="shrink-0" aria-hidden="true" />
+              <Copy size={12} weight="bold" className="shrink-0" aria-hidden="true" />
             )}
-            <span className="text-trim">{waCopy.copied ? 'Copied' : 'Copy WA'}</span>
+            <span className="text-trim">{copyFeedback.copied ? 'Copied' : 'Copy'}</span>
+            <CaretDown
+              size={10}
+              weight="bold"
+              aria-hidden="true"
+              className={`shrink-0 text-ink-subtle transition-[rotate,color] duration-200 ease-[var(--ease-out)] ${
+                copyMenuOpen ? 'rotate-180 text-ink-muted' : ''
+              }`}
+            />
           </button>
 
-          <button
-            type="button"
-            onClick={() => void handleCopyEmail()}
-            disabled={openQuestions.length === 0}
-            title="Copy Email follow-up and snapshot question order for '1B, 2A' replies"
-            className="inline-flex h-7 items-center gap-1 rounded-full border border-line bg-surface-muted px-2.5 text-[11px] font-medium leading-none text-ink-muted transition-colors hover:border-line-strong hover:text-ink focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ink disabled:opacity-40"
+          <div
+            ref={copyMenuRef}
+            id={copyPopoverId}
+            popover="auto"
+            role="menu"
+            aria-label="Copy options"
+            onKeyDown={handleCopyMenuKeyDown}
+            style={{ positionAnchor: copyAnchorName } as React.CSSProperties}
+            className="type-menu-popover type-menu-popover-end min-w-[9.5rem] rounded-xl border border-line bg-surface-elevated p-1 text-ink shadow-xl"
           >
-            {emailCopy.copied ? (
-              <Check size={12} weight="bold" className="shrink-0 text-badge-verified-fg" aria-hidden="true" />
-            ) : (
-              <EnvelopeSimple size={13} weight="regular" className="shrink-0" aria-hidden="true" />
-            )}
-            <span className="text-trim">{emailCopy.copied ? 'Copied' : 'Copy Email'}</span>
-          </button>
+            <button
+              ref={(node) => {
+                copyOptionRefs.current[0] = node;
+              }}
+              type="button"
+              role="menuitem"
+              disabled={openQuestions.length === 0}
+              onClick={() => void handleCopyWa()}
+              className="flex w-full items-center gap-2 rounded-lg px-2.5 py-2 text-left text-xs font-normal text-ink-muted transition-colors duration-150 hover:bg-surface-muted hover:text-ink focus-visible:outline-2 focus-visible:outline-offset-[-2px] focus-visible:outline-ink disabled:cursor-not-allowed disabled:opacity-40 disabled:hover:bg-transparent disabled:hover:text-ink-muted"
+            >
+              <WhatsappLogo size={14} aria-hidden="true" className="shrink-0 text-ink-subtle" />
+              <span className="whitespace-nowrap">WhatsApp</span>
+            </button>
+            <button
+              ref={(node) => {
+                copyOptionRefs.current[1] = node;
+              }}
+              type="button"
+              role="menuitem"
+              disabled={openQuestions.length === 0}
+              onClick={() => void handleCopyEmail()}
+              className="flex w-full items-center gap-2 rounded-lg px-2.5 py-2 text-left text-xs font-normal text-ink-muted transition-colors duration-150 hover:bg-surface-muted hover:text-ink focus-visible:outline-2 focus-visible:outline-offset-[-2px] focus-visible:outline-ink disabled:cursor-not-allowed disabled:opacity-40 disabled:hover:bg-transparent disabled:hover:text-ink-muted"
+            >
+              <EnvelopeSimple size={14} aria-hidden="true" className="shrink-0 text-ink-subtle" />
+              <span className="whitespace-nowrap">Email</span>
+            </button>
+            <div className="my-1 border-t border-line" role="separator" />
+            <button
+              ref={(node) => {
+                copyOptionRefs.current[2] = node;
+              }}
+              type="button"
+              role="menuitem"
+              onClick={() => void handleCopySummary()}
+              className="flex w-full items-center gap-2 rounded-lg px-2.5 py-2 text-left text-xs font-normal text-ink-muted transition-colors duration-150 hover:bg-surface-muted hover:text-ink focus-visible:outline-2 focus-visible:outline-offset-[-2px] focus-visible:outline-ink"
+            >
+              <FileText size={14} aria-hidden="true" className="shrink-0 text-ink-subtle" />
+              <span className="whitespace-nowrap">Summary</span>
+            </button>
+          </div>
 
-          {canUndo ? (
+          <div
+            className="flex shrink-0 items-center gap-1"
+            role="group"
+            aria-label="Undo and redo"
+          >
             <button
               type="button"
               onClick={onUndo}
-              title="Undo last committed update"
-              className="inline-flex h-7 items-center gap-1 rounded-full border border-line-strong bg-surface px-2.5 text-[11px] font-medium leading-none text-ink transition-colors hover:border-ink focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ink"
+              disabled={!canUndo}
+              aria-label={canUndo && undoLabel ? `Undo: ${undoLabel}` : 'Undo'}
+              title={canUndo && undoLabel ? `Undo: ${undoLabel}` : 'Undo'}
+              className="inline-flex h-7 w-7 shrink-0 items-center justify-center rounded-full border border-line-strong bg-surface text-ink transition-colors hover:border-ink focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ink disabled:cursor-not-allowed disabled:border-line disabled:bg-surface-muted/60 disabled:text-ink-subtle disabled:opacity-45 disabled:hover:border-line"
             >
-              <ArrowCounterClockwise size={12} weight="bold" className="shrink-0" aria-hidden="true" />
-              <span className="text-trim hidden sm:inline">Undo</span>
+              <ArrowCounterClockwise size={13} weight="bold" className="shrink-0" aria-hidden="true" />
             </button>
-          ) : null}
+            <button
+              type="button"
+              onClick={onRedo}
+              disabled={!canRedo}
+              aria-label={canRedo && redoLabel ? `Redo: ${redoLabel}` : 'Redo'}
+              title={canRedo && redoLabel ? `Redo: ${redoLabel}` : 'Redo'}
+              className="inline-flex h-7 w-7 shrink-0 items-center justify-center rounded-full border border-line-strong bg-surface text-ink transition-colors hover:border-ink focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ink disabled:cursor-not-allowed disabled:border-line disabled:bg-surface-muted/60 disabled:text-ink-subtle disabled:opacity-45 disabled:hover:border-line"
+            >
+              <ArrowClockwise size={13} weight="bold" className="shrink-0" aria-hidden="true" />
+            </button>
+          </div>
         </div>
       </div>
 
@@ -718,36 +873,10 @@ export function QuestionsPane({
               {readyNote
                 ? readyNote
                 : loopStatus === 'ready'
-                  ? 'Paste a client follow-up below anytime to update scope, or export your brief.'
+                  ? 'Paste a client follow-up below anytime to update scope.'
                   : 'Paste a client follow-up below or re-check if you edited the brief.'}
             </p>
             <div className="mt-3 flex flex-wrap items-center justify-center gap-2">
-              {loopStatus === 'ready' ? (
-                <>
-                  <button
-                    type="button"
-                    onClick={() => void handleCopySummary()}
-                    className="inline-flex h-7 items-center gap-1.5 rounded-full bg-accent px-3 text-[11px] font-medium leading-none text-accent-fg transition-opacity hover:opacity-90 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ink"
-                  >
-                    {summaryCopy.copied ? (
-                      <Check size={12} weight="bold" aria-hidden="true" />
-                    ) : (
-                      <Copy size={12} weight="bold" aria-hidden="true" />
-                    )}
-                    <span className="text-trim">
-                      {summaryCopy.copied ? 'Summary copied' : 'Copy Summary'}
-                    </span>
-                  </button>
-                  <button
-                    type="button"
-                    onClick={onOpenExport}
-                    className="inline-flex h-7 items-center gap-1.5 rounded-full border border-line-strong bg-surface px-3 text-[11px] font-medium leading-none text-ink hover:border-ink focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ink"
-                  >
-                    <Export size={12} weight="bold" aria-hidden="true" />
-                    <span className="text-trim">Export</span>
-                  </button>
-                </>
-              ) : null}
               <button
                 type="button"
                 onClick={onRetryQuestions}

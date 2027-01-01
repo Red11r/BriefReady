@@ -283,4 +283,82 @@ describe('runUpdatePipeline', () => {
     expect(callAdaptionUpdate).toHaveBeenCalledTimes(1);
     expect(res.source).toBe('live');
   });
+
+  it('uses per-field Prism certainty so a hedged budget does not downgrade a firm timeline', async () => {
+    const res = await runUpdatePipeline(
+      makeUpdateRequest({
+        rawText: 'ceiling baad mein dekhte hain. add full build by tomorrow!!',
+        openQuestions: [],
+        existingChecklist: [],
+      }),
+      {
+        env: makeTestEnv(),
+        callSarvamUpdate: vi.fn(async () => ({
+          spans: [
+            {
+              id: 'sp-bud',
+              quote: 'ceiling baad mein dekhte hain',
+              offsetHint: 0,
+              kind: 'fact' as const,
+              linkedItemIds: ['f-bud'],
+            },
+            {
+              id: 'sp-time',
+              quote: 'by tomorrow!!',
+              offsetHint: 46,
+              kind: 'fact' as const,
+              linkedItemIds: ['f-time'],
+            },
+          ],
+          fields: [
+            {
+              id: 'f-bud',
+              key: 'budget' as const,
+              label: 'Budget',
+              value: 'Ceiling TBD',
+              origin: 'quote' as const,
+              spanIds: ['sp-bud'],
+              currencyConfirmed: false,
+            },
+            {
+              id: 'f-time',
+              key: 'timeline' as const,
+              label: 'Timeline',
+              value: 'Tomorrow',
+              origin: 'quote' as const,
+              spanIds: ['sp-time'],
+              currencyConfirmed: null,
+            },
+          ],
+          checklist: [],
+          exclusions: [],
+          answerCandidates: [],
+          ambiguousItems: [],
+          conflicts: [],
+        })),
+        evaluateUpdatePrism: vi.fn(async () => ({
+          available: true,
+          missedInfoScore: 0.1,
+          missedInfoFlagged: false,
+          currencyExplicitScore: 0.1,
+          currencyExplicit: false,
+          firmScore: 0.45,
+          firm: false,
+          correctionScore: 0.2,
+          correction: false,
+          candidateFlags: {},
+          fieldFirmFlags: {
+            budget: false,
+            timeline: true,
+          },
+        })),
+      },
+    );
+
+    const budget = res.fields.find((f) => f.key === 'budget');
+    const timeline = res.fields.find((f) => f.key === 'timeline');
+    expect(budget?.origin).toBe('needs_review');
+    expect(timeline?.origin).toBe('quote');
+    expect(res.prismFlags.tentativeSpanIds).toEqual(['sp-bud']);
+  });
 });

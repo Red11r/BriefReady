@@ -1,10 +1,13 @@
 import { describe, expect, it } from 'vitest';
 import type { BriefAnalysis, VerificationMeta } from '@/lib/contracts';
 import {
+  MAX_HISTORY_DEPTH,
+  SESSION_STORAGE_KEY,
   clearSessionState,
+  createInitialProjectsState,
   createInitialWorkspaceState,
   loadSessionState,
-  saveSessionState,
+  saveProjectsState,
   workspaceReducer,
 } from '@/lib/state';
 import { withMockSessionStorage } from '../helpers/session-storage';
@@ -77,7 +80,7 @@ describe('workspaceReducer & session-storage', () => {
         },
       });
 
-      saveSessionState(state);
+      storage.setItem(SESSION_STORAGE_KEY, JSON.stringify(state));
       const reloaded = loadSessionState();
       expect(reloaded).not.toBeNull();
       expect(reloaded?.rawText).toBe(state.rawText);
@@ -96,7 +99,8 @@ describe('workspaceReducer & session-storage', () => {
       expect(migrated?.sources[0].label).toBe('Source 1: Original brief');
       expect(migrated?.sources[0].text).toBe('Need an app for my gym');
       expect(migrated?.loopStatus).toBe('open');
-      expect(migrated?.undo).toBeNull();
+      expect(migrated?.undoStack).toEqual([]);
+      expect(migrated?.redoStack).toEqual([]);
 
       // Corrupt JSON rejected
       storage.setItem('briefready.session.v1', '{bad json');
@@ -133,15 +137,6 @@ describe('workspaceReducer & session-storage', () => {
 
       clearSessionState();
       expect(store.size).toBe(0);
-
-      // Quota error safely swallowed
-      setWindowStorage({
-        ...storage,
-        setItem: () => {
-          throw new Error('QuotaExceededError');
-        },
-      });
-      expect(() => saveSessionState(state)).not.toThrow();
     });
   });
 
@@ -242,20 +237,24 @@ describe('workspaceReducer & session-storage', () => {
     expect(state.sources).toHaveLength(2);
     expect(state.composerText).toBe('');
     expect(state.stagedSelections).toEqual({});
-    expect(state.undo).not.toBeNull();
+    expect(state.undoStack).toHaveLength(1);
+    expect(state.redoStack).toEqual([]);
 
     // Undo restores prior brief AND submitted composer text + staged chip!
     state = workspaceReducer(state, { type: 'UNDO_LAST_UPDATE' });
     expect(state.sources).toHaveLength(1);
     expect(state.composerText).toBe('Also add UPI later');
     expect(state.stagedSelections).toEqual({ 'q-1': 'o-b' });
-    expect(state.undo).toBeNull();
+    expect(state.undoStack).toEqual([]);
+    expect(state.redoStack).toHaveLength(1);
 
-    // Exclude checklist item (never deletes)
+    // Exclude checklist item (never deletes) — new committed mutation clears redoStack
     state = workspaceReducer(state, {
       type: 'TOGGLE_CHECKLIST_EXCLUDED',
       payload: { itemId: 'chk-1' },
     });
+    expect(state.redoStack).toEqual([]);
+    expect(state.undoStack).toHaveLength(1);
     expect(state.analysis?.checklist).toHaveLength(1);
     expect(state.analysis?.checklist[0].excluded).toBe(true);
 
@@ -281,5 +280,296 @@ describe('workspaceReducer & session-storage', () => {
     });
     expect(state.analysis?.questions[0].dismissed).toBe(false);
     expect(state.loopStatus).toBe('open');
+  });
+
+  it('supports multi-step undo/redo, preserves metadata and MERGE_QUESTIONS, guards no-ops, protects drafts, caps depth, and strips history on save', () => {
+    let state = workspaceReducer(createInitialWorkspaceState(), {
+      type: 'LOAD_ANALYSIS',
+      payload: {
+        rawText: 'Need an app for my gym',
+        analysis: {
+          ...MINIMAL_ANALYSIS,
+          checklist: [
+            {
+              id: 'chk-1',
+              label: 'Member check-in',
+              category: 'Core',
+              origin: 'quote',
+              spanIds: [],
+              status: 'confirmed',
+            },
+          ],
+          questions: [
+            {
+              id: 'q-1',
+              rank: 1,
+              prompt: 'Target budget?',
+              kind: 'missing',
+              tag: 'Budget',
+              linkedGapIds: ['miss-budget'],
+              options: [
+                { id: 'o-a', label: 'A', text: 'Under ₹50k' },
+                { id: 'o-b', label: 'B', text: '₹50k–₹1L' },
+              ],
+              selectedOptionId: null,
+              resolvedValue: null,
+            },
+          ],
+        },
+        verificationMeta: MINIMAL_META,
+        source: 'live',
+        phaseBStatus: 'ok',
+      },
+    });
+
+    // Step 1: Commit update with new verificationMeta and clearDraft
+    state = workspaceReducer(state, {
+      type: 'SET_COMPOSER_TEXT',
+      payload: { text: 'Budget is 80k' },
+    });
+    const updatedMeta: VerificationMeta = {
+      ...MINIMAL_META,
+      totalSpans: 2,
+      exactCount: 2,
+    };
+    state = workspaceReducer(state, {
+      type: 'COMMIT_UPDATE',
+      payload: {
+        analysis: { ...state.analysis! },
+        verificationMeta: updatedMeta,
+        clearDraft: true,
+        sourceEntry: {
+          id: 'src-2',
+          label: 'Source 2: Follow-up',
+          text: 'Budget is 80k',
+          submittedAt: '2026-12-31T12:00:00.000Z',
+          piiEntries: [],
+        },
+      },
+    });
+
+    // Phase B refreshes questions & phaseBStatus after commit (not a separate history step)
+    state = workspaceReducer(state, {
+      type: 'MERGE_QUESTIONS',
+      payload: {
+        questions: [
+          {
+            id: 'q-2',
+            rank: 2,
+            prompt: 'Timeline?',
+            kind: 'missing',
+            tag: 'Timeline',
+            linkedGapIds: ['miss-timeline'],
+            options: [
+              { id: 'q2-a', label: 'A', text: '1 month' },
+              { id: 'q2-b', label: 'B', text: '2 months' },
+            ],
+            selectedOptionId: null,
+            resolvedValue: null,
+          },
+        ],
+        phaseBStatus: 'skipped',
+        loopStatus: 'open',
+      },
+    });
+
+    // Step 2: Edit field
+    state = workspaceReducer(state, {
+      type: 'UPDATE_FIELD',
+      payload: { fieldKey: 'goal', value: 'Gym membership app' },
+    });
+
+    // Step 3: Dismiss the newly generated open question q-2
+    state = workspaceReducer(state, {
+      type: 'DISMISS_QUESTION',
+      payload: { questionId: 'q-2' },
+    });
+
+    expect(state.undoStack.map((s) => s.label)).toEqual([
+      'Update brief',
+      'Edit Goal',
+      'Dismiss question',
+    ]);
+
+    // Undo step 3 -> redoStack keeps it even across draft typing & chip toggles
+    state = workspaceReducer(state, { type: 'UNDO_LAST_UPDATE' });
+    expect(state.analysis?.questions.find((q) => q.id === 'q-2')?.dismissed).toBeFalsy();
+    expect(state.redoStack).toHaveLength(1);
+
+    state = workspaceReducer(state, {
+      type: 'SET_COMPOSER_TEXT',
+      payload: { text: 'Draft typed while undone' },
+    });
+    expect(state.redoStack).toHaveLength(1);
+
+    // Clear composer before testing empty-draft restore on commit undo
+    state = workspaceReducer(state, { type: 'CLEAR_STAGED_DRAFT' });
+    expect(state.redoStack).toHaveLength(1);
+
+    // Undo step 2 (Edit Goal) -> restores previous goal, does not touch draft
+    state = workspaceReducer(state, { type: 'UNDO_LAST_UPDATE' });
+    expect(state.analysis?.fields[0].value).toBe('Gym app');
+    expect(state.redoStack).toHaveLength(2);
+
+    // No-op confirm on already user_override field does not push history or wipe redoStack
+    const revBeforeNoop = state.revision;
+    state = workspaceReducer(state, {
+      type: 'UPDATE_FIELD',
+      payload: { fieldKey: 'budget', value: '80k' },
+    });
+    // Undo that budget edit so we have a redo entry again
+    state = workspaceReducer(state, { type: 'UNDO_LAST_UPDATE' });
+    const revAfterUndo = state.revision;
+    // Now f-goal is still 'quote' so confirm it once, then test second confirm is a no-op
+    state = workspaceReducer(state, {
+      type: 'CONFIRM_FIELD',
+      payload: { fieldId: 'f-goal' },
+    });
+    state = workspaceReducer(state, {
+      type: 'CONFIRM_CHECKLIST_ITEM',
+      payload: { itemId: 'chk-1' },
+    });
+    // Undo the checklist confirm so redoStack is non-empty, then re-confirm a user_override field
+    state = workspaceReducer(state, { type: 'UNDO_LAST_UPDATE' });
+    const revBeforeSecondConfirm = state.revision;
+    const undoLenBeforeNoop = state.undoStack.length;
+    const redoLenBeforeNoop = state.redoStack.length;
+    state = workspaceReducer(state, {
+      type: 'CONFIRM_FIELD',
+      payload: { fieldId: 'f-goal' },
+    });
+    expect(state.revision).toBe(revBeforeSecondConfirm);
+    expect(state.undoStack).toHaveLength(undoLenBeforeNoop);
+    expect(state.redoStack).toHaveLength(redoLenBeforeNoop);
+    expect(revAfterUndo).toBeGreaterThan(revBeforeNoop);
+
+    // Test fresh undo/redo across COMMIT_UPDATE + MERGE_QUESTIONS + draft protection
+    let fresh = workspaceReducer(createInitialWorkspaceState(), {
+      type: 'LOAD_ANALYSIS',
+      payload: {
+        rawText: 'Need an app for my gym',
+        analysis: {
+          ...MINIMAL_ANALYSIS,
+          checklist: [
+            {
+              id: 'chk-1',
+              label: 'Member check-in',
+              category: 'Core',
+              origin: 'quote',
+              spanIds: [],
+              status: 'confirmed',
+              excluded: false,
+            },
+          ],
+        },
+        verificationMeta: MINIMAL_META,
+        source: 'live',
+        phaseBStatus: 'ok',
+      },
+    });
+    fresh = workspaceReducer(fresh, {
+      type: 'SET_COMPOSER_TEXT',
+      payload: { text: 'Original follow-up' },
+    });
+    fresh = workspaceReducer(fresh, {
+      type: 'COMMIT_UPDATE',
+      payload: {
+        analysis: fresh.analysis!,
+        verificationMeta: updatedMeta,
+        clearDraft: true,
+        sourceEntry: {
+          id: 'src-2',
+          label: 'Source 2: Follow-up',
+          text: 'Original follow-up',
+          submittedAt: '2026-12-31T12:00:00.000Z',
+          piiEntries: [],
+        },
+      },
+    });
+    fresh = workspaceReducer(fresh, {
+      type: 'MERGE_QUESTIONS',
+      payload: {
+        questions: [
+          {
+            id: 'q-2',
+            rank: 1,
+            prompt: 'Timeline?',
+            kind: 'missing',
+            tag: 'Timeline',
+            linkedGapIds: ['miss-timeline'],
+            options: [
+              { id: 'q2-a', label: 'A', text: '1 month' },
+              { id: 'q2-b', label: 'B', text: '2 months' },
+            ],
+            selectedOptionId: null,
+            resolvedValue: null,
+          },
+        ],
+        phaseBStatus: 'skipped',
+        loopStatus: 'open',
+      },
+    });
+
+    // Undo restores verificationMeta, phaseBStatus, AND submitted draft (since current draft is empty)
+    fresh = workspaceReducer(fresh, { type: 'UNDO_LAST_UPDATE' });
+    expect(fresh.sources).toHaveLength(1);
+    expect(fresh.verificationMeta).toEqual(MINIMAL_META);
+    expect(fresh.phaseBStatus).toBe('ok');
+    expect(fresh.analysis?.questions).toHaveLength(0);
+    expect(fresh.composerText).toBe('Original follow-up');
+
+    // Redo restores updatedMeta, phaseBStatus='skipped', generated q-2, and clears unchanged restored draft
+    fresh = workspaceReducer(fresh, { type: 'REDO_LAST_UPDATE' });
+    expect(fresh.sources).toHaveLength(2);
+    expect(fresh.verificationMeta).toEqual(updatedMeta);
+    expect(fresh.phaseBStatus).toBe('skipped');
+    expect(fresh.analysis?.questions).toHaveLength(1);
+    expect(fresh.composerText).toBe('');
+
+    // Undo does NOT clobber a new non-empty draft typed after commit
+    fresh = workspaceReducer(fresh, {
+      type: 'SET_COMPOSER_TEXT',
+      payload: { text: 'New draft in progress' },
+    });
+    fresh = workspaceReducer(fresh, { type: 'UNDO_LAST_UPDATE' });
+    expect(fresh.sources).toHaveLength(1);
+    expect(fresh.composerText).toBe('New draft in progress');
+
+    // Stack caps at MAX_HISTORY_DEPTH
+    let capped = fresh;
+    for (let i = 0; i < MAX_HISTORY_DEPTH + 5; i += 1) {
+      capped = workspaceReducer(capped, {
+        type: 'UPDATE_FIELD',
+        payload: { fieldKey: 'goal', value: `Goal ${i}` },
+      });
+    }
+    expect(capped.undoStack).toHaveLength(MAX_HISTORY_DEPTH);
+    expect(capped.redoStack).toEqual([]);
+
+    // saveProjectsState strips undoStack & redoStack eagerly
+    const withRedo = workspaceReducer(capped, { type: 'UNDO_LAST_UPDATE' });
+    expect(withRedo.undoStack.length).toBeGreaterThan(0);
+    expect(withRedo.redoStack.length).toBe(1);
+    withMockSessionStorage(({ store }) => {
+      const baseProjects = createInitialProjectsState();
+      saveProjectsState({
+        ...baseProjects,
+        projects: [
+          { ...baseProjects.projects[0], workspace: withRedo },
+        ],
+      });
+      const serialized = Array.from(store.values())[0];
+      expect(serialized).not.toContain('"undoStack"');
+      expect(serialized).not.toContain('"redoStack"');
+    });
+
+    // RESET_TO_PASTE and CLEAR_SESSION clear both stacks
+    const reset = workspaceReducer(withRedo, { type: 'RESET_TO_PASTE' });
+    expect(reset.undoStack).toEqual([]);
+    expect(reset.redoStack).toEqual([]);
+
+    const cleared = workspaceReducer(withRedo, { type: 'CLEAR_SESSION' });
+    expect(cleared.undoStack).toEqual([]);
+    expect(cleared.redoStack).toEqual([]);
   });
 });

@@ -9,6 +9,7 @@
  * - `needs_review` ("Unverified") and `ai_suggestion` are strictly excluded
  *   from confirmed counts and score uplift until confirmed by the user.
  */
+import { FIELD_LABELS } from './constants';
 import type {
   BriefAnalysis,
   ClarifyingQuestion,
@@ -16,17 +17,9 @@ import type {
   MissingItem,
   ProjectType,
 } from './contracts';
+import { hasOpenEndedBudget } from './scope-clash';
 
-const FIELD_LABELS: Record<FieldKey, string> = {
-  goal: 'Goal',
-  audience: 'Audience',
-  platform: 'Platform',
-  budget: 'Budget',
-  timeline: 'Timeline',
-  deliverables: 'Deliverables',
-  tech_stack: 'Tech stack',
-  constraints: 'Constraints',
-};
+export const BUDGET_CEILING_GAP_ID = 'missing-budget-ceiling';
 
 export type ReadinessTone = 'verified' | 'unverified' | 'clash';
 
@@ -213,6 +206,29 @@ export function activeGaps(
           key === 'audience' || key === 'tech_stack' || key === 'constraints'
             ? 'info'
             : 'warning',
+      });
+    }
+
+    // Open-ended lower-bound budget (e.g. "₹15,000+", "above ₹15,000") keeps
+    // budget flexibility confirmed while tracking the revised upper ceiling as TBC.
+    const confirmedBudget = analysis.fields.find(
+      (f) =>
+        f.key === 'budget' &&
+        isConfirmedOrigin(f.origin) &&
+        hasNonEmptyValue(f.value),
+    );
+    if (
+      confirmedBudget &&
+      hasOpenEndedBudget(confirmedBudget.value) &&
+      !isSuppressed(BUDGET_CEILING_GAP_ID) &&
+      !activeMissing.some((m) => m.id === BUDGET_CEILING_GAP_ID)
+    ) {
+      synthesizedMissing.push({
+        id: BUDGET_CEILING_GAP_ID,
+        field: 'budget_ceiling',
+        label: 'Revised budget ceiling',
+        reason: `Open-ended lower-bound budget (${confirmedBudget.value!.trim()}) confirmed — upper budget ceiling is TBC.`,
+        severity: 'warning',
       });
     }
   }

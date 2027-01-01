@@ -4,8 +4,8 @@
  * Verified live contract:
  * - Endpoint: `POST https://api.sarvam.ai/v2/systemone`
  * - Auth: `Authorization: Bearer <key>`
- * - Request: `{ model, state, questions: Record<id, { type: 'noul' | 'choice', instructions, criteria? }> }`
- * - Response: top-level `{ answers: Record<id, { type: 'noul', noul: 0..1 } | { type: 'choice', ... }> }`
+ * - Request: `{ model, state, questions: Record<id, { type: 'noul', instructions }> }`
+ * - Response: top-level `{ answers: Record<id, { type: 'noul', noul: 0..1 }> }`
  *
  * Strict invariants:
  * - Timeout is always <= PRISM_TIMEOUT_MS (1,500ms).
@@ -32,27 +32,14 @@ export interface PrismNoulQuestion {
   instructions: string;
 }
 
-export interface PrismChoiceQuestion {
-  type: 'choice';
-  instructions: string;
-  criteria: Record<string, string>;
-}
-
-export type PrismQuestion = PrismNoulQuestion | PrismChoiceQuestion;
+export type PrismQuestion = PrismNoulQuestion;
 
 export interface PrismNoulAnswer {
   type: 'noul';
   noul: number;
 }
 
-export interface PrismChoiceAnswer {
-  type: 'choice';
-  choice?: string;
-  probabilities?: Record<string, number>;
-  confidence?: number;
-}
-
-export type PrismAnswer = PrismNoulAnswer | PrismChoiceAnswer;
+export type PrismAnswer = PrismNoulAnswer;
 
 export interface PrismRequestInput {
   state: string | Record<string, unknown>;
@@ -93,28 +80,6 @@ function parsePrismResponse(raw: unknown): PrismResponse | null {
     const ans = value as Record<string, unknown>;
     if (ans.type === 'noul' && isFiniteUnitScore(ans.noul)) {
       parsedAnswers[key] = { type: 'noul', noul: ans.noul };
-    } else if (ans.type === 'choice') {
-      const choiceAnswer: PrismChoiceAnswer = { type: 'choice' };
-      if (typeof ans.choice === 'string') {
-        choiceAnswer.choice = ans.choice;
-      }
-      if (isFiniteUnitScore(ans.confidence)) {
-        choiceAnswer.confidence = ans.confidence;
-      }
-      if (
-        ans.probabilities &&
-        typeof ans.probabilities === 'object' &&
-        !Array.isArray(ans.probabilities)
-      ) {
-        const probs: Record<string, number> = {};
-        for (const [k, p] of Object.entries(ans.probabilities as Record<string, unknown>)) {
-          if (isFiniteUnitScore(p)) {
-            probs[k] = p;
-          }
-        }
-        choiceAnswer.probabilities = probs;
-      }
-      parsedAnswers[key] = choiceAnswer;
     }
   }
 
@@ -287,6 +252,12 @@ export interface UpdatePrismCandidate {
   quote: string;
 }
 
+export interface UpdatePrismFieldCheck {
+  key: string;
+  value: string | null;
+  quote: string;
+}
+
 export interface UpdatePrismInput extends PrismCallCommonOptions {
   maskedMessage: string;
   extractedSummary: {
@@ -298,6 +269,7 @@ export interface UpdatePrismInput extends PrismCallCommonOptions {
   budgetQuotes: string[];
   answerCandidates: UpdatePrismCandidate[];
   hasFieldUpdates: boolean;
+  fieldChecks?: UpdatePrismFieldCheck[];
 }
 
 export interface UpdateCandidatePrismFlags {
@@ -320,6 +292,8 @@ export interface UpdatePrismResult {
   correctionScore: number | null;
   correction: boolean | null;
   candidateFlags: Record<string, UpdateCandidatePrismFlags>;
+  /** Per-field certainty verdicts when multiple fields are checked in one batch. */
+  fieldFirmFlags?: Record<string, boolean | null>;
 }
 
 /**
@@ -370,6 +344,20 @@ export async function evaluateUpdatePrism(
       type: 'noul',
       instructions:
         'Does clientMessage unambiguously replace or contradict a previous requirement/value (as opposed to only adding a brand-new unrelated detail or floating a tentative alternative)?',
+    };
+  }
+
+  // Per-field certainty checks when a message updates multiple fields so a
+  // hedged budget comment does not downgrade an unrelated firm deadline/scope.
+  const fieldChecks =
+    input.fieldChecks && input.fieldChecks.length >= 2
+      ? input.fieldChecks.slice(0, 6)
+      : [];
+  for (const fc of fieldChecks) {
+    const safeKey = `firm_${fc.key.replace(/[^a-zA-Z0-9_]/g, '_')}`;
+    questions[safeKey] = {
+      type: 'noul',
+      instructions: `Is the ${fc.key} statement "${fc.quote}" (value: "${fc.value ?? ''}") a firm, committed decision or concrete requirement — rather than hedged/tentative/deferred wording like "maybe", "probably", "might", "dekhte hain", or "baad mein"? Evaluate ONLY this ${fc.key} statement, not other clauses in clientMessage.`,
     };
   }
 
@@ -432,11 +420,23 @@ export async function evaluateUpdatePrism(
     };
   }
 
+  const fieldFirmFlags: Record<string, boolean | null> = {};
+  for (const fc of fieldChecks) {
+    const safeKey = `firm_${fc.key.replace(/[^a-zA-Z0-9_]/g, '_')}`;
+    const score = getNoulScore(response, safeKey);
+    fieldFirmFlags[fc.key] =
+      score === null ? null : score >= PRISM_FIRM_THRESHOLD;
+  }
+  const hasFieldFirmFlags = Object.values(fieldFirmFlags).some(
+    (v) => v !== null,
+  );
+
   const available =
     missedInfoScore !== null ||
     currencyExplicitScore !== null ||
     firmScore !== null ||
     correctionScore !== null ||
+    hasFieldFirmFlags ||
     Object.values(candidateFlags).some((f) => f.answersQuestionScore !== null);
 
   return {
@@ -457,6 +457,7 @@ export async function evaluateUpdatePrism(
         ? null
         : correctionScore >= PRISM_CORRECTION_THRESHOLD,
     candidateFlags,
+    ...(hasFieldFirmFlags ? { fieldFirmFlags } : {}),
   };
 }
 

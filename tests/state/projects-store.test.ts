@@ -11,7 +11,6 @@ import {
   loadProjectsState,
   projectsReducer,
   saveProjectsState,
-  saveSessionState,
   workspaceReducer,
 } from '@/lib/state';
 import { withMockSessionStorage } from '../helpers/session-storage';
@@ -290,7 +289,7 @@ describe('projects-store & multi-project persistence', () => {
       });
 
       // Migrate legacy v1 session automatically when v1 projects key is absent
-      saveSessionState(legacyWs);
+      storage.setItem(SESSION_STORAGE_KEY, JSON.stringify(legacyWs));
       expect(store.has(SESSION_STORAGE_KEY)).toBe(true);
       const migrated = loadProjectsState();
       expect(migrated).not.toBeNull();

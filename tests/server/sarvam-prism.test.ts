@@ -14,19 +14,13 @@ import {
 } from '@/lib/server/sarvam-prism';
 
 describe('sarvam-prism client (/v2/systemone contract)', () => {
-  it('sends Bearer auth, model, state, and questions and parses top-level answers (noul + choice)', async () => {
+  it('sends Bearer auth, model, state, and questions and parses top-level noul answers', async () => {
     const fetchMock = vi.fn(async (_url: string | URL | Request, _init?: RequestInit) => {
       return new Response(
         JSON.stringify({
           model: 'sarvam-prism',
           answers: {
             missed_info: { type: 'noul', noul: 0.22 },
-            routing: {
-              type: 'choice',
-              choice: 'currency',
-              confidence: 0.91,
-              probabilities: { currency: 0.91, scope: 0.09 },
-            },
           },
           usage: { input_tokens: 42, output_tokens: 0 },
         }),
@@ -40,14 +34,6 @@ describe('sarvam-prism client (/v2/systemone contract)', () => {
       state: { brief: 'test' },
       questions: {
         missed_info: { type: 'noul', instructions: 'Anything missed?' },
-        routing: {
-          type: 'choice',
-          instructions: 'Pick category',
-          criteria: {
-            currency: 'Missing currency symbol',
-            scope: 'Missing deliverable',
-          },
-        },
       },
       fetchImpl: fetchMock as unknown as typeof fetch,
     });
@@ -61,18 +47,9 @@ describe('sarvam-prism client (/v2/systemone contract)', () => {
     );
     const sentBody = JSON.parse(String(init?.body));
     expect(sentBody.model).toBe('sarvam-prism');
-    expect(sentBody.questions.routing.criteria).toEqual({
-      currency: 'Missing currency symbol',
-      scope: 'Missing deliverable',
-    });
+    expect(sentBody.questions.missed_info.type).toBe('noul');
 
     expect(getNoulScore(result, 'missed_info')).toBe(0.22);
-    expect(result?.answers.routing).toEqual({
-      type: 'choice',
-      choice: 'currency',
-      confidence: 0.91,
-      probabilities: { currency: 0.91, scope: 0.09 },
-    });
   });
 
   it('is strictly fail-safe on missing key, HTTP error, malformed JSON, and timeout/abort', async () => {
@@ -221,5 +198,49 @@ describe('sarvam-prism client (/v2/systemone contract)', () => {
     });
     expect(ready.available).toBe(true);
     expect(ready.ready).toBe(false);
+
+    // Batched per-field certainty verdicts evaluate each field independently.
+    const multiField = await evaluateUpdatePrism({
+      apiKey: 'sk-test',
+      maskedMessage: 'ceiling baad mein dekhte hain, add Swiggy clone by tomorrow!!',
+      extractedSummary: {
+        fields: [
+          { key: 'budget', value: 'flexible' },
+          { key: 'timeline', value: 'tomorrow' },
+        ],
+        checklist: [],
+        exclusions: [],
+        ambiguousTerms: [],
+      },
+      budgetQuotes: ['ceiling baad mein dekhte hain'],
+      hasFieldUpdates: true,
+      fieldChecks: [
+        { key: 'budget', value: 'flexible', quote: 'ceiling baad mein dekhte hain' },
+        { key: 'timeline', value: 'tomorrow', quote: 'by tomorrow!!' },
+      ],
+      answerCandidates: [],
+      fetchImpl: (async (_url, init) => {
+        const body = JSON.parse(String(init?.body));
+        expect(body.questions.firm_budget).toBeDefined();
+        expect(body.questions.firm_timeline).toBeDefined();
+        return new Response(
+          JSON.stringify({
+            answers: {
+              missed_info: { type: 'noul', noul: 0.1 },
+              currency_explicit: { type: 'noul', noul: 0.2 },
+              firm: { type: 'noul', noul: 0.45 },
+              firm_budget: { type: 'noul', noul: 0.25 },
+              firm_timeline: { type: 'noul', noul: 0.94 },
+              correction: { type: 'noul', noul: 0.85 },
+            },
+          }),
+          { status: 200 },
+        );
+      }) as typeof fetch,
+    });
+    expect(multiField.fieldFirmFlags).toEqual({
+      budget: false,
+      timeline: true,
+    });
   });
 });

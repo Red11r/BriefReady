@@ -7,6 +7,7 @@
  * Verifies every quote strictly against THIS new message only.
  */
 import {
+  normalizeText,
   PHASE_A_SARVAM_FALLBACK_MS,
   PRISM_TIMEOUT_MS,
   SERVER_BUDGET_MS,
@@ -41,12 +42,12 @@ import {
 } from './llm-sarvam';
 import {
   applyCurrencyExplicitFlag,
-  makeUniqueId,
   mergeVerifiedAdditions,
   MIN_MISSED_INFO_RETRY_REMAINING_MS,
-  normalizeIdList,
+  normalizeCoreExtraction,
   normalizeNullableId,
   PipelineError,
+  recomputeVerificationMeta,
   runExtraction,
   sanitizeVerifiedFields,
 } from './pipeline';
@@ -85,46 +86,7 @@ function defaultAdaptionUpdate(
 }
 
 function normalizeUpdateExtraction(raw: UpdateExtraction): UpdateExtraction {
-  const usedSpanIds = new Set<string>();
-  const spans = raw.spans
-    .filter((s) => s.id.trim().length > 0 && s.quote.trim().length > 0)
-    .map((s) => ({
-      ...s,
-      id: makeUniqueId(s.id, usedSpanIds),
-      offsetHint:
-        s.offsetHint !== null && Number.isFinite(s.offsetHint) && s.offsetHint >= 0
-          ? Math.floor(s.offsetHint)
-          : null,
-      linkedItemIds: normalizeIdList(s.linkedItemIds),
-    }));
-
-  const usedEntityIds = new Set<string>();
-  const fields = raw.fields
-    .filter((f) => f.id.trim().length > 0 && f.label.trim().length > 0)
-    .map((f) => ({
-      ...f,
-      id: makeUniqueId(f.id, usedEntityIds),
-      label: f.label.trim(),
-      value: f.value !== null && f.value.trim().length === 0 ? null : f.value,
-      spanIds: normalizeIdList(f.spanIds),
-      currencyConfirmed:
-        typeof f.currencyConfirmed === 'boolean' ? f.currencyConfirmed : null,
-    }));
-
-  const checklist = raw.checklist
-    .filter(
-      (c) =>
-        c.id.trim().length > 0 &&
-        c.label.trim().length > 0 &&
-        c.category.trim().length > 0,
-    )
-    .map((c) => ({
-      ...c,
-      id: makeUniqueId(c.id, usedEntityIds),
-      label: c.label.trim(),
-      category: c.category.trim(),
-      spanIds: normalizeIdList(c.spanIds),
-    }));
+  const core = normalizeCoreExtraction(raw);
 
   const exclusions = raw.exclusions
     .filter((e) => e.targetLabel.trim().length > 0)
@@ -145,44 +107,14 @@ function normalizeUpdateExtraction(raw: UpdateExtraction): UpdateExtraction {
       spanId: normalizeNullableId(a.spanId),
     }));
 
-  const ambiguousItems = raw.ambiguousItems
-    .filter((a) => a.id.trim().length > 0 && a.term.trim().length > 0)
-    .map((a) => ({
-      ...a,
-      id: makeUniqueId(a.id, usedEntityIds),
-      term: a.term.trim(),
-      reason: a.reason.trim() || 'Wording is ambiguous and needs clarification.',
-      spanId: normalizeNullableId(a.spanId),
-    }));
-
-  const conflicts = raw.conflicts
-    .filter(
-      (cf) =>
-        cf.id.trim().length > 0 &&
-        cf.title.trim().length > 0 &&
-        cf.summary.trim().length > 0,
-    )
-    .map((cf) => ({
-      ...cf,
-      id: makeUniqueId(cf.id, usedEntityIds),
-      title: cf.title.trim(),
-      summary: cf.summary.trim(),
-      rawClaims: cf.rawClaims
-        .filter((rc) => rc.claim.trim().length > 0)
-        .map((rc) => ({
-          claim: rc.claim.trim(),
-          spanId: normalizeNullableId(rc.spanId),
-        })),
-    }));
-
   return {
-    spans,
-    fields,
-    checklist,
+    spans: core.spans,
+    fields: core.fields,
+    checklist: core.checklist,
     exclusions,
     answerCandidates,
-    ambiguousItems,
-    conflicts,
+    ambiguousItems: core.ambiguousItems,
+    conflicts: core.conflicts,
   };
 }
 
@@ -225,10 +157,6 @@ function verifyExclusions(
   });
 }
 
-function normKey(s: string): string {
-  return s.trim().toLowerCase().replace(/\s+/g, ' ');
-}
-
 function mergeUpdateExtras(
   baseExclusions: readonly UpdateExclusionDelta[],
   retryExclusions: readonly UpdateExclusionDelta[],
@@ -240,11 +168,11 @@ function mergeUpdateExtras(
   addedExtras: number;
 } {
   const exclusions = [...baseExclusions];
-  const seenExcl = new Set(exclusions.map((e) => normKey(e.targetLabel)));
+  const seenExcl = new Set(exclusions.map((e) => normalizeText(e.targetLabel)));
   let addedExtras = 0;
   for (const e of retryExclusions) {
     if (e.origin !== 'quote') continue;
-    const key = normKey(e.targetLabel);
+    const key = normalizeText(e.targetLabel);
     if (seenExcl.has(key)) continue;
     seenExcl.add(key);
     exclusions.push(e);
@@ -364,6 +292,16 @@ export async function runUpdatePipeline(
       quote: pc.quote,
     })),
     hasFieldUpdates: fields.length > 0,
+    fieldChecks: fields.map((f) => ({
+      key: f.key,
+      value: f.value,
+      quote:
+        f.spanIds
+          .map((id) => spans.find((s) => s.id === id)?.quote ?? null)
+          .find((q): q is string => typeof q === 'string') ??
+        f.value ??
+        f.label,
+    })),
     apiKey: env.sarvamApiKey,
     model: env.sarvamPrismModel,
     timeoutMs: prismTimeoutMs,
@@ -490,17 +428,7 @@ export async function runUpdatePipeline(
           };
         }
 
-        verificationMeta = {
-          ...verificationMeta,
-          totalSpans: spans.length,
-          exactCount: spans.filter((s) => s.verificationStatus === 'exact').length,
-          normalizedCount: spans.filter(
-            (s) => s.verificationStatus === 'normalized',
-          ).length,
-          unverifiedCount: spans.filter(
-            (s) => s.verificationStatus === 'unverified',
-          ).length,
-        };
+        verificationMeta = recomputeVerificationMeta(verificationMeta, spans);
       } catch {
         // Keep attempt-1 verified results intact on retry failure.
         sourceWarning = {
@@ -520,16 +448,23 @@ export async function runUpdatePipeline(
     }
   }
 
-  // Flag tentative wording (firm === false) -> NO retry; downgrade fields & mark tentativeSpanIds
-  if (prism.firm === false) {
-    for (const s of spans) {
-      if (s.verificationStatus !== 'unverified' && s.kind === 'fact') {
-        prismFlags.tentativeSpanIds.push(s.id);
-      }
-    }
-    fields = fields.map((f) =>
-      f.origin === 'quote' ? { ...f, origin: 'needs_review' } : f,
+  // Prefer per-field certainty so a hedged clause never downgrades firm fields.
+  const fieldFirmFlags = prism.fieldFirmFlags;
+  const hasPerFieldFirm = Boolean(
+    fieldFirmFlags && Object.values(fieldFirmFlags).some((v) => v !== null),
+  );
+  if (hasPerFieldFirm || prism.firm === false) {
+    const isFactSpan = (id: string) =>
+      spans.some((s) => s.id === id && s.verificationStatus !== 'unverified' && s.kind === 'fact');
+    const tentativeSpanSet = new Set<string>(
+      hasPerFieldFirm ? [] : spans.filter((s) => isFactSpan(s.id)).map((s) => s.id),
     );
+    fields = fields.map((f) => {
+      if (hasPerFieldFirm && fieldFirmFlags![f.key] !== false) return f;
+      if (hasPerFieldFirm) f.spanIds.filter(isFactSpan).forEach((id) => tentativeSpanSet.add(id));
+      return f.origin === 'quote' ? { ...f, origin: 'needs_review' } : f;
+    });
+    prismFlags.tentativeSpanIds.push(...tentativeSpanSet);
   }
 
   // Track unambiguous corrections (correction === true)

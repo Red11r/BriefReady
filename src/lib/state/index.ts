@@ -1,7 +1,9 @@
 export {
+  MAX_HISTORY_DEPTH,
   createInitialWorkspaceState,
   workspaceReducer,
   type WorkspaceAction,
+  type WorkspaceDraftSnapshot,
   type WorkspaceState,
   type WorkspaceUndoSnapshot,
 } from './workspace-reducer';
@@ -11,7 +13,6 @@ export {
   clearSessionState,
   loadSessionState,
   parseWorkspaceState,
-  saveSessionState,
 } from './session-storage';
 
 export {
