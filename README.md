@@ -2,9 +2,9 @@
 
 Turn a WhatsApp thread or email into an editable project brief. Check each claim against the source, ask the client about missing details, then update the same brief as replies arrive.
 
-**Team Unstable (NSUT)** · Dev Manchanda · Aarush Pandey · Agrim Garg · Sarthak Pal
+**Team Unstable (NSUT)** · Agrim Garg · Dev Manchanda · Sarthak Pal · Aarush Pandey
 
-**Live demo:** [BriefReady](https://briefready-unstable.vercel.app/) · **Repository:** [GitHub](https://github.com/Red11r/BriefReady) · **Privacy:** [privacy policy](https://briefready-unstable.vercel.app/privacy)
+**Live demo:** [BriefReady](https://briefready-unstable.vercel.app/) · **Repository:** [GitHub](https://github.com/Red11r/BriefReady) · **Privacy:** [Privacy Policy](https://briefready-unstable.vercel.app/privacy)
 
 ## Try the Round 2 workflow
 
@@ -35,5 +35,3 @@ The four built-in samples fill the editor with text. Analyzing a sample uses the
 - `npm run check` runs `npm run typecheck`, `npm test` and `npm run build` in sequence. Use `npm run start` to serve a production build.
 - [App routes](src/app) and [workspace UI](src/components/workspace) use Next.js App Router and React. [Core logic](src/lib) handles evidence, merging, scoring and exports. [Server modules](src/lib/server) handle provider calls.
 - See the [Round 2 plan and Round 3 proposals](docs/plan.md), [open tasks](docs/tasks.md), [product principles](PRODUCT.md) and [design system](DESIGN.md).
-
-Built with AI-assisted coding.
