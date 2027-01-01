@@ -4,7 +4,7 @@ Turn a WhatsApp thread or email into an editable project brief. Check each claim
 
 **Team Unstable (NSUT)** · Agrim Garg · Dev Manchanda · Sarthak Pal · Aarush Pandey
 
-**Live demo:** [BriefReady](https://briefready-unstable.vercel.app/) · **Repository:** [GitHub](https://github.com/Red11r/BriefReady) · **Privacy:** [Privacy Policy](https://briefready-unstable.vercel.app/privacy)
+**Live demo:** [BriefReady](https://briefready-unstable.vercel.app/) · **Privacy:** [Privacy Policy](https://briefready-unstable.vercel.app/privacy)
 
 ## Try the Round 2 workflow
 

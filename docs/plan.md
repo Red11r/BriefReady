@@ -47,10 +47,7 @@ Phase B uses field values and origins, checklist items, conflict summaries, acti
 ## Submission
 
 - **Live deployment:** [BriefReady](https://briefready-unstable.vercel.app/)
-- **Source repository:** [github.com/Red11r/BriefReady](https://github.com/Red11r/BriefReady)
 - **Privacy page:** [briefready-unstable.vercel.app/privacy](https://briefready-unstable.vercel.app/privacy)
-
-The rubric allocates 30 points to workflow, 25 to technical reliability, 20 to progress, 15 to Round 3 proposals and 10 to usability. Track the [submission checklist](tasks.md#submission) in one place.
 
 ### Team credits
 
