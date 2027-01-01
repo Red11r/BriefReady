@@ -200,6 +200,33 @@ describe('collectPerches', () => {
     expect(rimPerch.y2).toBe(520);
   });
 
+  it('collects the bottom edge of the top workspace ribbon even when its top is at y=0', () => {
+    const body = new MockElement({ tagName: 'BODY', rect: { left: 0, top: 0, right: 1200, bottom: 800 } });
+    const topRibbon = new MockElement({
+      tagName: 'HEADER',
+      attrs: { 'data-pet-perch': 'ribbon' },
+      rect: { left: 264, top: 0, right: 1200, bottom: 56 },
+      parentElement: body,
+    });
+
+    vi.stubGlobal('window', { innerWidth: 1200, innerHeight: 800 });
+    vi.stubGlobal('document', {
+      body,
+      documentElement: body,
+      getAnimations: () => [],
+      querySelectorAll: (sel: string) => (sel === '[data-pet-perch]' ? [topRibbon] : []),
+    });
+    vi.stubGlobal('getComputedStyle', (el: MockElement) => el.style);
+
+    const { perches } = collectPerches();
+    expect(perches).toHaveLength(1);
+    expect(perches[0]!.kind).toBe('ribbon');
+    expect(perches[0]!.x1).toBe(264);
+    expect(perches[0]!.x2).toBe(1200);
+    expect(perches[0]!.y1).toBe(56);
+    expect(perches[0]!.y2).toBe(56);
+  });
+
   it('skips ancestor style reads for card-tilted and skips rect reads for disallowed fallback elements', () => {
     const body = new MockElement({ tagName: 'BODY', rect: { left: 0, top: 0, right: 1200, bottom: 800 } });
     const clippedParent = new MockElement({

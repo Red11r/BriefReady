@@ -271,8 +271,8 @@ function pushPerchForElement(
   const clipped = clipRectToAncestors(toPetRect(rawRect), clips);
   if (!clipped) return;
 
-  // Bottom rim landmark (e.g., composer box bottom border) stays stable when input grows upward.
-  if (kind === 'rim-bottom') {
+  // Bottom-edge landmarks: composer box bottom border and stationary top ribbon (`top: 0, bottom: 56`).
+  if (kind === 'rim-bottom' || kind === 'ribbon') {
     const y = clipped.bottom;
     if (y < 24 || y > vh - 8 || clipped.right - clipped.left < 32) return;
     out.push({
@@ -284,7 +284,7 @@ function pushPerchForElement(
       tiltDeg: 0,
       radius: 0,
       kind,
-      label: 'bottom rim',
+      label: kind === 'rim-bottom' ? 'bottom rim' : 'ribbon',
     });
     return;
   }
