@@ -18,7 +18,10 @@ import {
 import { useSlidingIndicator } from '@/components/ui/useSlidingIndicator';
 import { BriefExportDrawer } from '@/components/workspace/results/BriefExportDrawer';
 import { BriefPane } from '@/components/workspace/results/BriefPane';
-import { QuestionsPane } from '@/components/workspace/results/QuestionsPane';
+import {
+  QuestionsPane,
+  type QuestionJumpTarget,
+} from '@/components/workspace/results/QuestionsPane';
 import {
   SourcePane,
   type SpanJumpTarget,
@@ -204,6 +207,8 @@ export function TriPaneWorkspace() {
   const [mobileTab, setMobileTab] = useState<MobileTabId>('brief');
   const [exportOpen, setExportOpen] = useState(false);
   const [jumpTarget, setJumpTarget] = useState<SpanJumpTarget | null>(null);
+  const [questionJumpTarget, setQuestionJumpTarget] =
+    useState<QuestionJumpTarget | null>(null);
   const [paneFractions, setPaneFractions] = useState<PaneFractions>(
     DEFAULT_PANE_FRACTIONS,
   );
@@ -533,6 +538,15 @@ export function TriPaneWorkspace() {
     }));
   }, []);
 
+  const handleJumpToQuestion = useCallback((questionId: string) => {
+    setMobileTab('questions');
+    setCollapsed((prev) => (prev[2] ? [prev[0], prev[1], false] : prev));
+    setQuestionJumpTarget((prev) => ({
+      questionId,
+      nonce: (prev?.nonce ?? 0) + 1,
+    }));
+  }, []);
+
   const expandedIndices = [0, 1, 2].filter((i) => !collapsed[i]);
   const collapsedCount = 3 - expandedIndices.length;
   const expandedShareSum =
@@ -566,6 +580,7 @@ export function TriPaneWorkspace() {
       analysis={analysis}
       readiness={readiness}
       source={state.source}
+      sources={state.sources}
       dismissedGapIds={state.dismissedGapIds}
       onUpdateField={(fieldKey, value) =>
         dispatch({
@@ -594,7 +609,8 @@ export function TriPaneWorkspace() {
       onDismissGap={(gapId) =>
         dispatch({ type: 'DISMISS_GAP', payload: { gapId } })
       }
-      onJumpToSpan={(spanId) => handleJumpToSpan(spanId)}
+      onJumpToSpan={(spanId, sourceId) => handleJumpToSpan(spanId, sourceId)}
+      onJumpToQuestion={(questionId) => handleJumpToQuestion(questionId)}
       onOpenExport={() => setExportOpen(true)}
     />
   );
@@ -656,6 +672,7 @@ export function TriPaneWorkspace() {
       onUndo={undoLastUpdate}
       onRedo={redoLastUpdate}
       onJumpToSpan={(spanId) => handleJumpToSpan(spanId)}
+      questionJumpTarget={questionJumpTarget}
     />
   );
 

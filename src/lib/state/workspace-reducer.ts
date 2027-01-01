@@ -8,7 +8,7 @@
  * (`user_override`), exclusions, conflict resolution, and question lifecycle actions.
  */
 import { resolvePendingConflict } from '@/lib/brief-merge';
-import { FIELD_LABELS } from '@/lib/constants';
+import { FIELD_LABELS, normalizeText } from '@/lib/constants';
 import type {
   BriefAnalysis,
   ClarifyingQuestion,
@@ -631,10 +631,17 @@ export function workspaceReducer(
       const fields = [...state.analysis.fields];
 
       if (idx !== -1) {
+        const nextValue = trimmed && trimmed.length > 0 ? trimmed : null;
+        const valueChanged =
+          normalizeText(fields[idx].value ?? '') !==
+          normalizeText(nextValue ?? '');
         fields[idx] = {
           ...fields[idx],
-          value: trimmed && trimmed.length > 0 ? trimmed : null,
+          value: nextValue,
           origin: 'user_override',
+          ...(valueChanged
+            ? { spanIds: [], sourceQuestionId: undefined }
+            : {}),
           ...(currencyConfirmed !== undefined ? { currencyConfirmed } : {}),
         };
       } else {

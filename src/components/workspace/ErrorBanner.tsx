@@ -3,15 +3,18 @@
 import {
   ArrowCounterClockwise,
   Database,
+  NotePencil,
   WarningOctagon,
   X,
 } from '@phosphor-icons/react';
+import { InfoTip } from '@/components/header/InfoTip';
 
 export interface ErrorBannerProps {
   message: string;
   retryable?: boolean;
   onRetry: () => void;
   onTrySample: () => void;
+  onStartManual?: () => void;
   onDismiss?: () => void;
 }
 
@@ -20,6 +23,7 @@ export function ErrorBanner({
   retryable = true,
   onRetry,
   onTrySample,
+  onStartManual,
   onDismiss,
 }: ErrorBannerProps) {
   return (
@@ -74,6 +78,23 @@ export function ErrorBanner({
           <Database size={13} weight="regular" aria-hidden="true" />
           <span>Try a sample</span>
         </button>
+
+        {onStartManual ? (
+          <div className="inline-flex items-center gap-1">
+            <button
+              type="button"
+              onClick={onStartManual}
+              className="inline-flex items-center gap-1.5 rounded-full border border-line-strong bg-surface/60 px-3.5 py-1.5 text-xs font-medium text-ink transition-colors hover:bg-surface focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ink"
+            >
+              <NotePencil size={13} weight="regular" aria-hidden="true" />
+              <span>Start manual brief</span>
+            </button>
+            <InfoTip
+              label="About manual brief"
+              content="Opens an empty brief with your text saved in Source so you can fill fields manually without AI extraction."
+            />
+          </div>
+        ) : null}
       </div>
     </div>
   );

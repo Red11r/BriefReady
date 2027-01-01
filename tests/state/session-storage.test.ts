@@ -572,4 +572,81 @@ describe('workspaceReducer & session-storage', () => {
     expect(cleared.undoStack).toEqual([]);
     expect(cleared.redoStack).toEqual([]);
   });
+
+  it('clears spanIds and sourceQuestionId on value-changing manual edits but preserves them on confirm', () => {
+    let state = workspaceReducer(createInitialWorkspaceState(), {
+      type: 'LOAD_ANALYSIS',
+      payload: {
+        rawText: 'Budget 50k',
+        analysis: {
+          isProjectRequest: true,
+          detectedProjectType: 'website',
+          spans: [
+            {
+              id: 'sp-1',
+              sourceId: 'src-1',
+              quote: 'Budget 50k',
+              start: 0,
+              end: 10,
+              offsetHint: 0,
+              kind: 'fact',
+              linkedItemIds: ['f-budget'],
+              verificationStatus: 'exact',
+            },
+          ],
+          ambiguousItems: [],
+          missingItems: [],
+          fields: [
+            {
+              id: 'f-budget',
+              key: 'budget',
+              label: 'Budget',
+              value: '50k',
+              origin: 'quote',
+              spanIds: ['sp-1'],
+              sourceQuestionId: 'q-1',
+            },
+          ],
+          checklist: [],
+          questions: [],
+          conflicts: [],
+        },
+        verificationMeta: {
+          totalSpans: 1,
+          exactCount: 1,
+          normalizedCount: 0,
+          unverifiedCount: 0,
+          downgradedItemIds: [],
+          durationMs: 1,
+          clashRuleCount: 4,
+        },
+        source: 'live',
+        phaseBStatus: 'skipped',
+      },
+    });
+
+    // Confirm preserves provenance links
+    state = workspaceReducer(state, {
+      type: 'CONFIRM_FIELD',
+      payload: { fieldId: 'f-budget' },
+    });
+    expect(state.analysis?.fields[0].spanIds).toEqual(['sp-1']);
+    expect(state.analysis?.fields[0].sourceQuestionId).toBe('q-1');
+
+    // Editing to the identical value keeps provenance links
+    state = workspaceReducer(state, {
+      type: 'UPDATE_FIELD',
+      payload: { fieldKey: 'budget', value: '  50k  ' },
+    });
+    expect(state.analysis?.fields[0].spanIds).toEqual(['sp-1']);
+    expect(state.analysis?.fields[0].sourceQuestionId).toBe('q-1');
+
+    // Editing to a different manual value clears provenance links
+    state = workspaceReducer(state, {
+      type: 'UPDATE_FIELD',
+      payload: { fieldKey: 'budget', value: '75k INR' },
+    });
+    expect(state.analysis?.fields[0].spanIds).toEqual([]);
+    expect(state.analysis?.fields[0].sourceQuestionId).toBeUndefined();
+  });
 });

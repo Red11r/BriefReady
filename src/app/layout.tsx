@@ -28,12 +28,27 @@ const jetbrainsMono = JetBrains_Mono({
 });
 
 export const metadata: Metadata = {
+  metadataBase: new URL('https://briefready-unstable.vercel.app'),
   title: {
     default: 'BriefReady',
     template: '%s · BriefReady',
   },
   description:
     'Turn messy WhatsApp and email briefs into verified specs, blocker-ranked questions, and clean exports.',
+  openGraph: {
+    title: 'BriefReady',
+    description:
+      'Turn messy WhatsApp and email briefs into verified specs, blocker-ranked questions, and clean exports.',
+    url: 'https://briefready-unstable.vercel.app',
+    siteName: 'BriefReady',
+    type: 'website',
+  },
+  twitter: {
+    card: 'summary',
+    title: 'BriefReady',
+    description:
+      'Turn messy WhatsApp and email briefs into verified specs, blocker-ranked questions, and clean exports.',
+  },
 };
 
 export const viewport: Viewport = {

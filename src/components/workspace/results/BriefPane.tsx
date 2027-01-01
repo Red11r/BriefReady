@@ -23,6 +23,7 @@ import type {
   BriefField,
   FieldKey,
   ResponseSource,
+  SourceEntry,
 } from '@/lib/contracts';
 import {
   activeGaps,
@@ -43,6 +44,7 @@ export interface BriefPaneProps {
   analysis: BriefAnalysis;
   readiness: ReadinessBreakdown;
   source: ResponseSource | null;
+  sources?: readonly SourceEntry[];
   dismissedGapIds: readonly string[];
   onUpdateField: (fieldKey: FieldKey, value: string | null) => void;
   onConfirmField: (fieldId: string) => void;
@@ -50,7 +52,8 @@ export interface BriefPaneProps {
   onConfirmChecklistItem: (itemId: string) => void;
   onAddChecklistItem: (label: string) => void;
   onDismissGap: (gapId: string) => void;
-  onJumpToSpan: (spanId: string) => void;
+  onJumpToSpan: (spanId: string, sourceId?: string) => void;
+  onJumpToQuestion?: (questionId: string) => void;
   onOpenExport: () => void;
 }
 
@@ -58,6 +61,7 @@ export function BriefPane({
   analysis,
   readiness,
   source,
+  sources = [],
   dismissedGapIds,
   onUpdateField,
   onConfirmField,
@@ -66,6 +70,7 @@ export function BriefPane({
   onAddChecklistItem,
   onDismissGap,
   onJumpToSpan,
+  onJumpToQuestion,
   onOpenExport,
 }: BriefPaneProps) {
   const [editingKey, setEditingKey] = useState<FieldKey | null>(null);
@@ -77,6 +82,43 @@ export function BriefPane({
   const active = activeGaps(analysis, { dismissedGapIds });
 
   const spansById = new Map(analysis.spans.map((s) => [s.id, s]));
+  const questionsById = new Map(analysis.questions.map((q) => [q.id, q]));
+  const sourceLabelsById = new Map(sources.map((entry) => [entry.id, entry.label]));
+
+  function resolveSpanTooltip(spanId: string): string {
+    const span = spansById.get(spanId);
+    const label = span?.sourceId ? sourceLabelsById.get(span.sourceId) : undefined;
+    if (label) return `Jump to ${label}`;
+    return 'Jump to source quote';
+  }
+
+  function resolveSourceTarget(item: {
+    spanIds: readonly string[];
+    sourceQuestionId?: string;
+  }): { title: string; onClick: () => void } | null {
+    if (item.sourceQuestionId && onJumpToQuestion) {
+      const q = questionsById.get(item.sourceQuestionId);
+      if (q) {
+        return {
+          title: q.tag
+            ? `Jump to answered question (${q.tag})`
+            : 'Jump to answered question',
+          onClick: () => onJumpToQuestion(q.id),
+        };
+      }
+    }
+
+    for (let i = item.spanIds.length - 1; i >= 0; i -= 1) {
+      const span = spansById.get(item.spanIds[i]);
+      if (!span) continue;
+      return {
+        title: resolveSpanTooltip(span.id),
+        onClick: () => onJumpToSpan(span.id, span.sourceId),
+      };
+    }
+
+    return null;
+  }
 
   const fieldsByKey = new Map<FieldKey, BriefField>();
   for (const field of analysis.fields) {
@@ -153,7 +195,7 @@ export function BriefPane({
           >
             {readiness.score}%
           </span>
-          {source === 'fallback' ? <FallbackBadge label="Demo fallback" /> : null}
+          {source === 'fallback' ? <FallbackBadge label="Manual brief" /> : null}
         </div>
 
         <button
@@ -262,7 +304,8 @@ export function BriefPane({
               const field = fieldsByKey.get(key) ?? null;
               const isEditing = editingKey === key;
               const hasValue = hasNonEmptyValue(field?.value);
-              const firstSpanId = field?.spanIds[0] ?? null;
+              const sourceTarget =
+                field && hasValue ? resolveSourceTarget(field) : null;
               const isCurrencyTbc =
                 key === 'budget' &&
                 hasValue &&
@@ -364,12 +407,11 @@ export function BriefPane({
                           </button>
                         ) : null}
 
-                        {firstSpanId &&
-                        field?.origin === 'quote' ? (
+                        {sourceTarget ? (
                           <button
                             type="button"
-                            onClick={() => onJumpToSpan(firstSpanId)}
-                            title="Jump to source quote"
+                            onClick={sourceTarget.onClick}
+                            title={sourceTarget.title}
                             className="inline-flex h-6 items-center rounded-full px-1.5 text-[10.5px] leading-none text-ink-subtle transition-colors hover:bg-surface-muted hover:text-ink focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ink"
                           >
                             <span className="text-trim">Src</span>
@@ -462,7 +504,7 @@ export function BriefPane({
             <ul className="divide-y divide-line">
               {analysis.checklist.map((item) => {
                 const isExcluded = Boolean(item.excluded);
-                const firstSpanId = item.spanIds[0] ?? null;
+                const sourceTarget = resolveSourceTarget(item);
 
                 return (
                   <li
@@ -518,11 +560,11 @@ export function BriefPane({
                         </button>
                       ) : null}
 
-                      {firstSpanId && item.origin === 'quote' ? (
+                      {sourceTarget ? (
                         <button
                           type="button"
-                          onClick={() => onJumpToSpan(firstSpanId)}
-                          title="Jump to source quote"
+                          onClick={sourceTarget.onClick}
+                          title={sourceTarget.title}
                           className="inline-flex h-6 items-center rounded-full px-1.5 text-[10.5px] text-ink-subtle hover:bg-surface-muted hover:text-ink focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ink"
                         >
                           Src
@@ -625,7 +667,13 @@ export function BriefPane({
                     {item.spanId ? (
                       <button
                         type="button"
-                        onClick={() => onJumpToSpan(item.spanId!)}
+                        onClick={() =>
+                          onJumpToSpan(
+                            item.spanId!,
+                            spansById.get(item.spanId!)?.sourceId,
+                          )
+                        }
+                        title={resolveSpanTooltip(item.spanId)}
                         className="rounded-full px-1.5 py-0.5 text-[10.5px] text-badge-unverified-fg hover:bg-void/40 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ink"
                       >
                         Src

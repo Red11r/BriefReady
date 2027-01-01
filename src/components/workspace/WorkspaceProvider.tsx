@@ -56,6 +56,7 @@ import {
 } from '@/lib/pii';
 import { activeGaps, isQuestionResolved } from '@/lib/readiness';
 import { getSampleById, SAMPLES } from '@/lib/samples';
+import { CLASH_RULE_COUNT } from '@/lib/scope-clash';
 import {
   clearProjectsState,
   createInitialProjectsState,
@@ -1813,6 +1814,66 @@ export function WorkspaceProvider({ children }: { children: ReactNode }) {
     };
   }, [isWorkspaceScrollLocked]);
 
+  const handleStartManualBrief = useCallback(() => {
+    const text = lastSubmittedText || draftText;
+    const piiResult = maskPii(text, getMaskOptions(state));
+    const targetProjectId = activeProject.id;
+
+    updateProjectRun(targetProjectId, (prev) => ({
+      ...prev,
+      isAnalyzing: false,
+      loaderState: INITIAL_LOADER_STATE,
+      activeMaskedCount: piiResult.counts.total,
+      analyzeError: null,
+      updateError: null,
+      lastUpdateSummary: null,
+    }));
+
+    dispatch({
+      type: 'LOAD_ANALYSIS',
+      payload: {
+        rawText: text,
+        analysis: {
+          isProjectRequest: true,
+          detectedProjectType: state.projectTypeOverride,
+          spans: [],
+          ambiguousItems: [],
+          missingItems: [],
+          fields: [],
+          checklist: [],
+          questions: [],
+          conflicts: [],
+        },
+        verificationMeta: {
+          totalSpans: 0,
+          exactCount: 0,
+          normalizedCount: 0,
+          unverifiedCount: 0,
+          downgradedItemIds: [],
+          durationMs: 0,
+          clashRuleCount: CLASH_RULE_COUNT,
+        },
+        source: 'fallback',
+        phaseBStatus: 'skipped',
+        piiEntries: piiResult.piiEntries,
+        projectTypeOverride: state.projectTypeOverride,
+      },
+    });
+
+    if (pathname !== '/workspace') {
+      router.push('/workspace');
+    }
+  }, [
+    activeProject.id,
+    dispatch,
+    draftText,
+    lastSubmittedText,
+    pathname,
+    router,
+    state,
+    updateProjectRun,
+  ]);
+
   const errorBannerNode = analyzeError ? (
     <ErrorBanner
       message={analyzeError.message}
@@ -1827,6 +1888,7 @@ export function WorkspaceProvider({ children }: { children: ReactNode }) {
         const first = SAMPLES[0];
         if (first) handleSelectSample(first.id);
       }}
+      onStartManual={handleStartManualBrief}
       onDismiss={() =>
         updateProjectRun(activeProject.id, (prev) => ({
           ...prev,

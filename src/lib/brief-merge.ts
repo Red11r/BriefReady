@@ -186,6 +186,9 @@ export interface ShorthandMatch {
   optionId: string;
   label: 'A' | 'B' | 'C';
   text: string;
+  token?: string;
+  start?: number;
+  end?: number;
 }
 
 export interface ShorthandParseResult {
@@ -194,6 +197,50 @@ export interface ShorthandParseResult {
 }
 
 const SHORTHAND_TOKEN_RE = /^\s*(\d+)\s*[\).:\-]?\s*([ABCabc])\s*$/;
+
+function splitWithOffsets(
+  input: string,
+  separator: RegExp,
+  baseOffset = 0,
+): Array<{ raw: string; start: number; end: number }> {
+  const result: Array<{ raw: string; start: number; end: number }> = [];
+  const re = new RegExp(separator.source, separator.flags.includes('g') ? separator.flags : `${separator.flags}g`);
+  let cursor = 0;
+  let match: RegExpExecArray | null;
+  while ((match = re.exec(input)) !== null) {
+    if (match.index > cursor) {
+      const slice = input.slice(cursor, match.index);
+      const lead = slice.length - slice.trimStart().length;
+      const trail = slice.length - slice.trimEnd().length;
+      const start = cursor + lead;
+      const end = match.index - trail;
+      if (end > start) {
+        result.push({
+          raw: input.slice(start, end),
+          start: baseOffset + start,
+          end: baseOffset + end,
+        });
+      }
+    }
+    cursor = match.index + match[0].length;
+    if (match[0].length === 0) break;
+  }
+  if (cursor < input.length) {
+    const slice = input.slice(cursor);
+    const lead = slice.length - slice.trimStart().length;
+    const trail = slice.length - slice.trimEnd().length;
+    const start = cursor + lead;
+    const end = input.length - trail;
+    if (end > start) {
+      result.push({
+        raw: input.slice(start, end),
+        start: baseOffset + start,
+        end: baseOffset + end,
+      });
+    }
+  }
+  return result;
+}
 
 /**
  * Resolve concise client shorthand replies like `"1B, 2A"` or `"1) B; 2) A"`
@@ -209,30 +256,32 @@ export function parseShorthandReplies(
 ): ShorthandParseResult | null {
   if (!snapshot || snapshot.items.length === 0) return null;
 
-  const trimmed = text.trim();
-  if (!trimmed) return null;
+  if (!text.trim()) return null;
 
   // Reject messages that clearly look like normal prose.
-  const rawParts = trimmed
-    .split(/(?:[,;\n]+|\s+and\s+)/i)
-    .map((part) => part.trim())
-    .filter(Boolean);
+  const rawParts = splitWithOffsets(text, /(?:[,;\n]+|\s+and\s+)/gi);
 
   if (rawParts.length === 0) return null;
 
-  const pairs: Array<{ index: number; label: 'A' | 'B' | 'C' }> = [];
+  const pairs: Array<{
+    index: number;
+    label: 'A' | 'B' | 'C';
+    token: string;
+    start: number;
+    end: number;
+  }> = [];
   for (const part of rawParts) {
     // Allow space-separated tokens like "1B 2A" as well.
-    const subParts = SHORTHAND_TOKEN_RE.test(part)
+    const subParts = SHORTHAND_TOKEN_RE.test(part.raw)
       ? [part]
-      : part.split(/\s+/).filter(Boolean);
+      : splitWithOffsets(part.raw, /\s+/g, part.start);
     for (const sub of subParts) {
-      const m = SHORTHAND_TOKEN_RE.exec(sub);
+      const m = SHORTHAND_TOKEN_RE.exec(sub.raw);
       if (!m) return null;
       const index = Number.parseInt(m[1], 10);
       const label = m[2].toUpperCase() as 'A' | 'B' | 'C';
       if (!Number.isFinite(index) || index <= 0) return null;
-      pairs.push({ index, label });
+      pairs.push({ index, label, token: sub.raw, start: sub.start, end: sub.end });
     }
   }
 
@@ -286,6 +335,9 @@ export function parseShorthandReplies(
       optionId: currentOpt.id,
       label: currentOpt.label,
       text: currentOpt.text,
+      token: pair.token,
+      start: pair.start,
+      end: pair.end,
     });
   }
 
@@ -511,6 +563,7 @@ export function mergeBriefTurn(
           ...existing,
           value: nextValue,
           origin,
+          sourceQuestionId: question.id,
           spanIds:
             origin === 'quote'
               ? Array.from(new Set([...existing.spanIds, ...spanIds]))
@@ -524,6 +577,7 @@ export function mergeBriefTurn(
           label: FIELD_LABELS[targetKey],
           value: nextValue,
           origin,
+          sourceQuestionId: question.id,
           spanIds: origin === 'quote' ? [...spanIds] : [],
           ...(action === 'set_currency' ? { currencyConfirmed: true } : {}),
         });
@@ -566,6 +620,11 @@ export function mergeBriefTurn(
           ...existing,
           excluded: wantExcluded,
           origin,
+          sourceQuestionId: question.id,
+          spanIds:
+            origin === 'quote'
+              ? Array.from(new Set([...existing.spanIds, ...spanIds]))
+              : [...existing.spanIds],
           status: wantExcluded ? existing.status : 'confirmed',
         };
         appliedChecklistIds.add(existing.id);
@@ -577,6 +636,7 @@ export function mergeBriefTurn(
           label: effect.value.trim(),
           category: 'Scope',
           origin,
+          sourceQuestionId: question.id,
           spanIds: origin === 'quote' ? [...spanIds] : [],
           status: 'confirmed',
           excluded: false,
@@ -697,7 +757,28 @@ export function mergeBriefTurn(
 
   // 2. Apply local copied-order shorthand replies ("1B, 2A")
   for (const match of input.shorthandSelections ?? []) {
-    applyOptionSelection(match.questionId, match.optionId, 'quote');
+    const matchSpanIds: string[] = [];
+    if (
+      sourceId &&
+      match.token !== undefined &&
+      match.start !== undefined &&
+      match.end !== undefined
+    ) {
+      const shSpanId = makeUniqueId(`sp-sh-${match.questionId}`, usedSpanIds);
+      spans.push({
+        id: shSpanId,
+        sourceId,
+        quote: match.token,
+        start: match.start,
+        end: match.end,
+        offsetHint: match.start,
+        kind: 'fact',
+        linkedItemIds: [match.questionId],
+        verificationStatus: 'exact',
+      });
+      matchSpanIds.push(shSpanId);
+    }
+    applyOptionSelection(match.questionId, match.optionId, 'quote', matchSpanIds);
   }
 
   // 3. Merge verified follow-up text deltas
@@ -764,6 +845,7 @@ export function mergeBriefTurn(
               id: makeUniqueId(incoming.id, usedFieldIds),
               value: nextValue,
               origin: nextOrigin,
+              sourceQuestionId: undefined,
               spanIds: mappedSpanIds,
               currencyConfirmed: nextCurrencyConfirmed,
             });
@@ -776,6 +858,7 @@ export function mergeBriefTurn(
               ...existing,
               value: nextValue,
               origin: nextOrigin,
+              sourceQuestionId: undefined,
               spanIds: Array.from(
                 new Set([...existing.spanIds, ...mappedSpanIds]),
               ),
@@ -809,6 +892,7 @@ export function mergeBriefTurn(
             id: makeUniqueId(incoming.id, usedFieldIds),
             value: incomingValue,
             origin: 'needs_review',
+            sourceQuestionId: undefined,
             spanIds: mappedSpanIds,
             currencyConfirmed: incomingCurrencyConfirmed,
           });
@@ -821,6 +905,7 @@ export function mergeBriefTurn(
             ...existing,
             value: incomingValue,
             origin: 'needs_review',
+            sourceQuestionId: undefined,
             spanIds: Array.from(
               new Set([...existing.spanIds, ...mappedSpanIds]),
             ),
@@ -875,6 +960,7 @@ export function mergeBriefTurn(
           ...existing,
           value: incomingValue,
           origin: 'quote',
+          sourceQuestionId: undefined,
           spanIds: Array.from(new Set([...existing.spanIds, ...mappedSpanIds])),
           currencyConfirmed:
             incomingCurrencyConfirmed !== undefined
@@ -889,6 +975,7 @@ export function mergeBriefTurn(
           id: makeUniqueId(incoming.id, usedFieldIds),
           value: incomingValue,
           origin: 'quote',
+          sourceQuestionId: undefined,
           spanIds: mappedSpanIds,
           currencyConfirmed: incomingCurrencyConfirmed,
         });
@@ -928,6 +1015,8 @@ export function mergeBriefTurn(
           ...existing,
           origin: existing.origin === 'user_override' ? 'user_override' : 'quote',
           status: existing.origin === 'user_override' ? existing.status : 'confirmed',
+          sourceQuestionId:
+            existing.origin === 'user_override' ? existing.sourceQuestionId : undefined,
           spanIds: Array.from(new Set([...existing.spanIds, ...mappedSpanIds])),
         };
         changedKeys.add('checklist');
@@ -945,6 +1034,7 @@ export function mergeBriefTurn(
             : incoming.origin === 'ai_suggestion'
               ? 'tbc'
               : 'needs_review',
+          sourceQuestionId: undefined,
           spanIds: mappedSpanIds,
           excluded: false,
         });
@@ -989,6 +1079,7 @@ export function mergeBriefTurn(
         checklist[idx] = {
           ...existing,
           excluded: true,
+          sourceQuestionId: undefined,
           spanIds: mappedSpanId
             ? Array.from(new Set([...existing.spanIds, mappedSpanId]))
             : existing.spanIds,
@@ -1002,6 +1093,7 @@ export function mergeBriefTurn(
           category: 'Excluded',
           origin: 'quote',
           status: 'confirmed',
+          sourceQuestionId: undefined,
           spanIds: mappedSpanId ? [mappedSpanId] : [],
           excluded: true,
         });
@@ -1164,6 +1256,27 @@ export function mergeBriefTurn(
           respondedAt: now,
           prismNote: verdict.note ?? undefined,
         };
+        if (mappedSpanId) {
+          for (let i = 0; i < fields.length; i += 1) {
+            const f = fields[i];
+            if (!f.spanIds.includes(mappedSpanId)) continue;
+            const matchesQuestion =
+              question.linkedGapIds.some(
+                (gapId) => getCoreFieldForGap(gapId, missingItems) === f.key,
+              ) ||
+              (question.kind === 'currency' && f.key === 'budget');
+            if (matchesQuestion) {
+              fields[i] = { ...f, sourceQuestionId: question.id };
+            }
+          }
+          for (let i = 0; i < checklist.length; i += 1) {
+            const c = checklist[i];
+            if (!c.spanIds.includes(mappedSpanId)) continue;
+            if (question.linkedGapIds.includes(c.id)) {
+              checklist[i] = { ...c, sourceQuestionId: question.id };
+            }
+          }
+        }
         answeredQuestionIds.add(question.id);
       }
     }
@@ -1286,6 +1399,7 @@ export function resolvePendingConflict(
         ...f,
         value: target.incomingValue,
         origin: 'user_override' as const,
+        sourceQuestionId: target.questionIds[0],
         spanIds: target.incomingSpanId
           ? Array.from(new Set([...f.spanIds, target.incomingSpanId]))
           : f.spanIds,
@@ -1301,6 +1415,7 @@ export function resolvePendingConflict(
         excluded: exclude,
         status: exclude ? item.status : 'confirmed',
         origin: 'user_override' as const,
+        sourceQuestionId: target.questionIds[0],
         spanIds: target.incomingSpanId
           ? Array.from(new Set([...item.spanIds, target.incomingSpanId]))
           : item.spanIds,
@@ -1342,6 +1457,7 @@ export function resolvePendingConflict(
                 ...nextFields[idx],
                 value: val,
                 origin: 'user_override',
+                sourceQuestionId: q.id,
                 ...(action === 'set_currency' ? { currencyConfirmed: true } : {}),
               };
             } else {
@@ -1351,6 +1467,7 @@ export function resolvePendingConflict(
                 label: FIELD_LABELS[key],
                 value: val,
                 origin: 'user_override',
+                sourceQuestionId: q.id,
                 spanIds: [],
                 ...(action === 'set_currency' ? { currencyConfirmed: true } : {}),
               });
@@ -1365,6 +1482,7 @@ export function resolvePendingConflict(
                 ...nextChecklist[idx],
                 excluded: action === 'exclude',
                 origin: 'user_override',
+                sourceQuestionId: q.id,
                 status: action === 'exclude' ? nextChecklist[idx].status : 'confirmed',
               };
               appliedChecklist.add(nextChecklist[idx].id);

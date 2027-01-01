@@ -211,6 +211,7 @@ export const BriefFieldSchema = z.object({
   origin: OriginSchema,
   spanIds: z.array(z.string().min(1)),
   currencyConfirmed: z.boolean().optional(),
+  sourceQuestionId: z.string().min(1).optional(),
 });
 export type BriefField = z.infer<typeof BriefFieldSchema>;
 
@@ -222,6 +223,7 @@ export const ChecklistItemSchema = z.object({
   origin: OriginSchema,
   spanIds: z.array(z.string().min(1)),
   status: ChecklistStatusSchema,
+  sourceQuestionId: z.string().min(1).optional(),
 });
 export type ChecklistItem = z.infer<typeof ChecklistItemSchema>;
 

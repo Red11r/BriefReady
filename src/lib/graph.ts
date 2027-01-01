@@ -132,18 +132,25 @@ export function serializeBriefExport(input: SerializeBriefInput): BriefExport {
         isQuote ? verifiedSpanIds.has(id) : validSpanIds.has(id),
       ),
     );
+    const sourceQuestionId =
+      field.sourceQuestionId && validQuestionIds.has(field.sourceQuestionId)
+        ? field.sourceQuestionId
+        : undefined;
+    const nextField =
+      sourceQuestionId !== undefined
+        ? { ...field, spanIds, sourceQuestionId }
+        : { ...field, spanIds };
+    if (sourceQuestionId === undefined && 'sourceQuestionId' in nextField) {
+      delete nextField.sourceQuestionId;
+    }
     if (isQuote && spanIds.length === 0) {
       newlyDowngradedIds.push(field.id);
       return {
-        ...field,
+        ...nextField,
         origin: 'needs_review' as const,
-        spanIds,
       };
     }
-    return {
-      ...field,
-      spanIds,
-    };
+    return nextField;
   });
 
   const checklist = analysis.checklist.map((item) => {
@@ -153,19 +160,26 @@ export function serializeBriefExport(input: SerializeBriefInput): BriefExport {
         isQuote ? verifiedSpanIds.has(id) : validSpanIds.has(id),
       ),
     );
+    const sourceQuestionId =
+      item.sourceQuestionId && validQuestionIds.has(item.sourceQuestionId)
+        ? item.sourceQuestionId
+        : undefined;
+    const nextItem =
+      sourceQuestionId !== undefined
+        ? { ...item, spanIds, sourceQuestionId }
+        : { ...item, spanIds };
+    if (sourceQuestionId === undefined && 'sourceQuestionId' in nextItem) {
+      delete nextItem.sourceQuestionId;
+    }
     if (isQuote && spanIds.length === 0) {
       newlyDowngradedIds.push(item.id);
       return {
-        ...item,
+        ...nextItem,
         origin: 'needs_review' as const,
         status: 'needs_review' as const,
-        spanIds,
       };
     }
-    return {
-      ...item,
-      spanIds,
-    };
+    return nextItem;
   });
 
   const ambiguousItems = analysis.ambiguousItems.map((item) => {
@@ -371,6 +385,7 @@ export function computeKnowledgeGraphSummary(
   const answeredQuestions = activeQuestions.filter(isQuestionResolved).length;
 
   const validSpanIds = new Set(analysis.spans.map((s) => s.id));
+  const validQuestionIds = new Set(activeQuestions.map((q) => q.id));
   const validGapIds = new Set<string>([
     ...analysis.missingItems.map((m) => m.id),
     ...analysis.ambiguousItems.map((a) => a.id),
@@ -382,9 +397,15 @@ export function computeKnowledgeGraphSummary(
   let edges = 0;
   for (const field of analysis.fields) {
     edges += new Set(field.spanIds.filter((id) => validSpanIds.has(id))).size;
+    if (field.sourceQuestionId && validQuestionIds.has(field.sourceQuestionId)) {
+      edges += 1;
+    }
   }
   for (const item of analysis.checklist) {
     edges += new Set(item.spanIds.filter((id) => validSpanIds.has(id))).size;
+    if (item.sourceQuestionId && validQuestionIds.has(item.sourceQuestionId)) {
+      edges += 1;
+    }
   }
   for (const amb of analysis.ambiguousItems) {
     if (amb.spanId && validSpanIds.has(amb.spanId)) edges += 1;

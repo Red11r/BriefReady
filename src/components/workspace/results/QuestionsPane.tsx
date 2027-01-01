@@ -62,6 +62,11 @@ function getQuestionTag(question: ClarifyingQuestion): string {
   return 'Detail';
 }
 
+export interface QuestionJumpTarget {
+  questionId: string;
+  nonce: number;
+}
+
 export interface QuestionsPaneProps {
   analysis: BriefAnalysis;
   readiness: ReadinessBreakdown;
@@ -98,6 +103,7 @@ export interface QuestionsPaneProps {
   onUndo: () => void;
   onRedo: () => void;
   onJumpToSpan: (spanId: string) => void;
+  questionJumpTarget?: QuestionJumpTarget | null;
 }
 
 export function QuestionsPane({
@@ -133,6 +139,7 @@ export function QuestionsPane({
   onUndo,
   onRedo,
   onJumpToSpan,
+  questionJumpTarget = null,
 }: QuestionsPaneProps) {
   const [answeredOpen, setAnsweredOpen] = useState(false);
   const [skippedOpen, setSkippedOpen] = useState(false);
@@ -148,6 +155,7 @@ export function QuestionsPane({
   const expandedDialogRef = useRef<HTMLDialogElement | null>(null);
   const expandedTextareaRef = useRef<HTMLTextAreaElement | null>(null);
   const flashTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const scrollTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const expandedTitleId = useId();
   const safeCopyId = expandedTitleId.replace(/:/g, '');
   const copyPopoverId = `copy-menu-${safeCopyId}`;
@@ -309,37 +317,86 @@ export function QuestionsPane({
   useEffect(
     () => () => {
       if (flashTimerRef.current) clearTimeout(flashTimerRef.current);
+      if (scrollTimerRef.current) clearTimeout(scrollTimerRef.current);
     },
     [],
   );
 
-  function scrollToQuestionCard(questionId: string) {
-    const isAnswered = answeredQuestions.some((q) => q.id === questionId);
-    if (isAnswered) {
-      setAnsweredOpen(true);
-      setEditingAnsweredId(questionId);
-    }
-    setHighlightedQId(questionId);
-    requestAnimationFrame(() => {
-      const root = scrollAreaRef.current;
-      if (!root) return;
-      const el = root.querySelector<HTMLElement>(
-        `[data-question-id="${CSS.escape(questionId)}"]`,
-      );
-      if (!el) return;
+  const scrollToQuestionCard = useCallback(
+    (questionId: string, options?: { expandEdit?: boolean }) => {
+      const isAnswered = answeredQuestions.some((q) => q.id === questionId);
+      const isSkipped = skippedQuestions.some((q) => q.id === questionId);
+      let openingAccordion = false;
+      if (isAnswered) {
+        if (!answeredOpen) {
+          setAnsweredOpen(true);
+          openingAccordion = true;
+        }
+        if (options?.expandEdit) {
+          setEditingAnsweredId(questionId);
+        }
+      } else if (isSkipped && !skippedOpen) {
+        setSkippedOpen(true);
+        openingAccordion = true;
+      }
+
+      setHighlightedQId(questionId);
+
       const prefersReduced =
         typeof window !== 'undefined' &&
         window.matchMedia('(prefers-reduced-motion: reduce)').matches;
-      el.scrollIntoView({
+
+      const doScroll = () => {
+        const root = scrollAreaRef.current;
+        if (!root) return;
+        const el = root.querySelector<HTMLElement>(
+          `[data-question-id="${CSS.escape(questionId)}"]`,
+        );
+        if (!el) return;
+        el.scrollIntoView({
+          behavior: prefersReduced ? 'auto' : 'smooth',
+          block: 'center',
+        });
+      };
+
+      if (scrollTimerRef.current) clearTimeout(scrollTimerRef.current);
+      if (openingAccordion && !prefersReduced) {
+        scrollTimerRef.current = setTimeout(doScroll, 220);
+      } else {
+        requestAnimationFrame(doScroll);
+      }
+
+      if (flashTimerRef.current) clearTimeout(flashTimerRef.current);
+      flashTimerRef.current = setTimeout(() => {
+        setHighlightedQId((curr) => (curr === questionId ? null : curr));
+      }, 2200);
+    },
+    [answeredOpen, answeredQuestions, skippedOpen, skippedQuestions],
+  );
+
+  useEffect(() => {
+    if (!questionJumpTarget) return;
+    scrollToQuestionCard(questionJumpTarget.questionId);
+    // Intentionally trigger only when a new jump target arrives.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [questionJumpTarget]);
+
+  const prevLoopStatusRef = useRef<WorkspaceLoopStatus>(loopStatus);
+  useEffect(() => {
+    const prev = prevLoopStatusRef.current;
+    prevLoopStatusRef.current = loopStatus;
+    if (loopStatus === 'generating_questions' && prev !== 'generating_questions') {
+      const root = scrollAreaRef.current;
+      if (!root || root.scrollTop <= 0) return;
+      const prefersReduced =
+        typeof window !== 'undefined' &&
+        window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+      root.scrollTo({
+        top: 0,
         behavior: prefersReduced ? 'auto' : 'smooth',
-        block: 'center',
       });
-    });
-    if (flashTimerRef.current) clearTimeout(flashTimerRef.current);
-    flashTimerRef.current = setTimeout(() => {
-      setHighlightedQId((curr) => (curr === questionId ? null : curr));
-    }, 1800);
-  }
+    }
+  }, [loopStatus]);
 
   async function handleCopyWa() {
     hideCopyMenu();
@@ -625,6 +682,23 @@ export function QuestionsPane({
         scrollClassName="p-2.5"
         contentClassName="space-y-3"
       >
+        {/* Inline next-step loader at top so it's always visible while open questions exist */}
+        {loopStatus === 'generating_questions' ? (
+          <div
+            role="status"
+            aria-live="polite"
+            className="min-h-[6.5rem] rounded-xl border border-line bg-surface-muted/45 p-3.5"
+          >
+            <p className="text-[12px] font-medium text-ink-muted">
+              Checking updated brief for follow-up questions…
+            </p>
+            <div className="mt-3 space-y-2">
+              <div className="loader-shimmer h-3.5 w-3/4 rounded-full bg-surface-elevated" />
+              <div className="loader-shimmer h-8 w-full rounded-lg bg-surface-elevated" />
+            </div>
+          </div>
+        ) : null}
+
         {/* Pending conflicts (user_override / staged chip protection) */}
         {pendingConflicts.length > 0 ? (
           <section aria-label="Pending conflicts" className="space-y-2.5">
@@ -800,23 +874,6 @@ export function QuestionsPane({
           </section>
         ) : null}
 
-        {/* Inline next-step loader (fixed-height shimmer — zero layout shift) */}
-        {loopStatus === 'generating_questions' ? (
-          <div
-            role="status"
-            aria-live="polite"
-            className="min-h-[6.5rem] rounded-xl border border-line bg-surface-muted/45 p-3.5"
-          >
-            <p className="text-[12px] font-medium text-ink-muted">
-              Checking updated brief for follow-up questions…
-            </p>
-            <div className="mt-3 space-y-2">
-              <div className="loader-shimmer h-3.5 w-3/4 rounded-full bg-surface-elevated" />
-              <div className="loader-shimmer h-8 w-full rounded-lg bg-surface-elevated" />
-            </div>
-          </div>
-        ) : null}
-
         {/* Phase B error + retry (also catches initial /api/analyze Phase B failure!) */}
         {loopStatus === 'error' ||
         questionsError ||
@@ -927,7 +984,10 @@ export function QuestionsPane({
                       q.resolvedValue ?? q.clientResponse ?? 'Answered';
                     const originVariant =
                       q.answerOrigin === 'quote' ? 'quote' : 'user_override';
-                    const firstSpanId = q.answerSpanIds?.[0] ?? null;
+                    const latestSpanId =
+                      q.answerSpanIds && q.answerSpanIds.length > 0
+                        ? q.answerSpanIds[q.answerSpanIds.length - 1]
+                        : null;
                     const isEditing = editingAnsweredId === q.id;
                     const isDimmed =
                       editingAnsweredId !== null && !isEditing;
@@ -953,10 +1013,10 @@ export function QuestionsPane({
                         <div className="mt-2 flex flex-wrap items-center justify-between gap-2">
                           <div className="flex flex-wrap items-center gap-1.5">
                             <StatusBadge variant={originVariant} />
-                            {firstSpanId ? (
+                            {latestSpanId ? (
                               <button
                                 type="button"
-                                onClick={() => onJumpToSpan(firstSpanId)}
+                                onClick={() => onJumpToSpan(latestSpanId)}
                                 className="inline-flex h-6 items-center rounded-full px-2 text-[10.5px] leading-none text-ink-subtle hover:bg-surface-muted hover:text-ink focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ink"
                               >
                                 <span className="text-trim">View source</span>
@@ -1229,7 +1289,9 @@ export function QuestionsPane({
                 >
                   <button
                     type="button"
-                    onClick={() => scrollToQuestionCard(chip.questionId)}
+                    onClick={() =>
+                      scrollToQuestionCard(chip.questionId, { expandEdit: true })
+                    }
                     className="text-trim truncate hover:underline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ink"
                   >
                     {`Q${chip.rank} · ${chip.label}`}
@@ -1339,7 +1401,7 @@ export function QuestionsPane({
                     type="button"
                     onClick={() => {
                       closeExpandedComposer();
-                      scrollToQuestionCard(chip.questionId);
+                      scrollToQuestionCard(chip.questionId, { expandEdit: true });
                     }}
                     className="text-trim truncate hover:underline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ink"
                   >

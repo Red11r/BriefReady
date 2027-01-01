@@ -1,17 +1,19 @@
 # Round 2 tasks
 
-## Submission
+## Remaining
 
-- [ ] Run `npm run check` on the release revision. Check that only `.env.example` is tracked among environment files and review the four contributors’ commit history.
-- [ ] Test a cold start in a private browser window on Vercel using the [README walkthrough](../README.md#try-the-round-2-workflow). Add the public URL to the README.
-- [ ] Update the PDF with real screenshots, links, the walkthrough, Round 1 progress, verification and masking, readiness, [Round 3 proposals](plan.md#round-3-proposals) (2 of 3 confirmed), provider caveats and AI coding disclosure.
-- [ ] Confirm the [team credits](plan.md#draft-team-credits) after submission.
+- [ ] Test a cold start in a private browser window on [BriefReady](https://briefready-unstable.vercel.app/) using the [README walkthrough](../README.md#try-the-round-2-workflow).
+- [ ] Update the submission PDF with screenshots, links (`https://briefready-unstable.vercel.app/` and `https://github.com/Red11r/BriefReady`), walkthrough, verification and masking, readiness, [Round 3 proposals](plan.md#round-3-proposals), provider caveats, and AI coding disclosure.
 
-## Follow-up
+## Optional polish
 
-- [ ] Check the manual recovery path on analysis failure. Error messages mention a manual brief, but the workspace has no visible action to start one.
-- [ ] Optional desktop enhancement — draw connectors between the selected item and its evidence.
+- [ ] Desktop enhancement — draw connectors between the selected item and its evidence.
 
-## Completed checks
+## Completed
 
-The team recorded live English and Hinglish reply tests, partial answers, corrections, provider outages, and the Sarvam account and pricing review as complete.
+- [x] Deployed live app to [briefready-unstable.vercel.app](https://briefready-unstable.vercel.app/) and linked it in [README.md](../README.md) and [docs/plan.md](plan.md#submission).
+- [x] Verified only `.env.example` is tracked among environment files (`git ls-files '.env*'`).
+- [x] Verified Sarvam workspace retention and training settings match [docs/plan.md](plan.md#privacy-and-routing) and the privacy page.
+- [x] Finalized [team credits](plan.md#team-credits).
+- [x] Completed live English and Hinglish reply tests, partial answers, corrections, provider outage handling, and Sarvam account/pricing review.
+- [x] Passed `npm run check` (`tsc --noEmit && vitest run && next build`) on the release working tree.

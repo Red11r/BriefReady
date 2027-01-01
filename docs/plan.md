@@ -1,6 +1,6 @@
 # BriefReady — Round 2
 
-Team Unstable · NSUT
+Team Unstable · NSUT · [Live demo](https://briefready-unstable.vercel.app/) · [GitHub](https://github.com/Red11r/BriefReady)
 
 ## Round 2 scope
 
@@ -9,7 +9,7 @@ Team Unstable · NSUT
 1. **Analyze.** Paste a brief or load one of four sample prompts. Phase A extracts claims and verbatim evidence. Non-project input gets an empty state. Unknown details stay Missing/TBC.
 2. **Verify.** Exact or normalized source matches support verified quotes. Unmatched evidence becomes `needs_review` and earns no confirmed credit. Values can be normalized separately from quotes. For example, “aadha lakh” gives `50,000 (currency TBC)` until the currency is explicit.
 3. **Clarify.** Phase B ranks A/B/C questions. **Copy WA** and **Copy Email** save the question order so the browser can interpret unambiguous replies like `1B, 2A`. Selections stay staged until **Update brief**.
-4. **Merge and repeat.** Choices can be applied locally. Free text goes through update extraction and verification against that message. Clear answers update the brief. Ambiguous answers can leave questions open. Conflicting changes can require **Keep current** or **Use new**. Edits and confirmations carry `user_override`. Bounded in-memory **Undo** and **Redo** stacks let users step through committed changes (and restore submitted drafts when the composer is empty) until reload.
+4. **Merge and repeat.** Choices can be applied locally. Shorthand replies like `1B, 2A` record exact highlight spans on their follow-up source entry. Free text goes through update extraction and verification against that message. Clear answers update the brief. Ambiguous answers can leave questions open. Conflicting changes can require **Keep current** or **Use new**. Edits and confirmations carry `user_override`. Each brief item shows a single **Src** button pointing to where its current value came from (original brief, latest follow-up quote, or answered question); manual edits clear stale links and omit **Src**. Follow-up question checks show a loading skeleton at the top of **Questions**. Bounded in-memory **Undo** and **Redo** stacks let users step through committed changes (and restore submitted drafts when the composer is empty) until reload.
 5. **Recover.** Failed extraction keeps the draft and selections for retry. Users can apply selected answers separately. Question generation can be retried independently of extraction.
 6. **Export.** The drawer offers masked or original `brief.json`. The graph schematic uses current counts. The graph and other handoff tabs are labeled Round 3 previews.
 
@@ -36,22 +36,23 @@ Phase B uses field values and origins, checklist items, conflict summaries, acti
 
 ## Round 3 proposals
 
-### Confirmed (2 of 3)
+### Confirmed (3 of 3)
 
 | Area | Round 2 baseline | Confirmed addition |
 | --- | --- | --- |
-| Handoff & exports | JSON export and a static graph preview | Explore dependencies and critical paths interactively. Generate PRD, technical specification and GitHub Issues exports. |
-| Accounts, persistence & client questionnaire link | Session-only browser state with no auth or DB; replies are pasted back manually | Add database persistence and user auth. Let users share a minimal, lightly branded client link (modeled on the rightmost questions pane) with the questions and a free-text input field. Clients can answer all, skip some, or add text; the link stays reusable (not one-time) so they can reopen it later. |
-
-### Open slots (1 of 3 TBD)
-
-- **Slot 3 — TBD** *(unconfirmed candidate: Scope conflicts — semantic contradiction detection and precision/recall evaluation on 25+ messy briefs, extending the four deterministic Scope-Clash rules).*
+| Handoff & exports | JSON export and a static graph preview | Interactive dependency/critical-path graph plus grounded PRD.md, SPEC.md and GitHub Issues exports (client-side graph + dedicated `/api/export` route). |
+| Supabase persistence, auth & reusable client link | Session-only browser state with no auth or DB; replies are pasted back manually | Postgres + Auth + RLS for projects/versions, plus a minimal, lightly branded reusable share link (modeled on the rightmost questions pane) with questions and free-text input so clients can answer all, skip some, add text, or reopen later without copy-paste. |
+| Pipeline reliability upgrade & eval suite | Combined `/api/analyze` budget, 4 deterministic Scope-Clash rules, and offline unit tests | Decoupled Phase A/B requests, targeted quote-repair retry, broader Prism grounding checks, and hybrid semantic Scope-Clash detection — verified by a 25+ brief precision/recall eval script run locally or in GitHub Actions. |
 
 ## Submission
 
+- **Live deployment:** [BriefReady](https://briefready-unstable.vercel.app/)
+- **Source repository:** [github.com/Red11r/BriefReady](https://github.com/Red11r/BriefReady)
+- **Privacy page:** [briefready-unstable.vercel.app/privacy](https://briefready-unstable.vercel.app/privacy)
+
 The rubric allocates 30 points to workflow, 25 to technical reliability, 20 to progress, 15 to Round 3 proposals and 10 to usability. Track the [submission checklist](tasks.md#submission) in one place.
 
-### Draft team credits
+### Team credits
 
 - **Dev Manchanda** led architecture, API reliability and deployment. Built analysis, verification, masking, clash rules and JSON export.
 - **Agrim Garg** designed structured extraction and prompt safeguards. Built schema prompts, question generation and sample fixtures.

@@ -1239,4 +1239,157 @@ describe('brief-merge', () => {
       ),
     ).toBe(true);
   });
+
+  it('tracks sourceQuestionId across option chips, shorthand spans, direct quotes, free-text answers, and conflict resolution', () => {
+    const base = makeBaseAnalysis();
+
+    // 1. Staged option chips set sourceQuestionId
+    const chipRes = mergeBriefTurn({
+      analysis: base,
+      stagedSelections: { 'q-curr': 'opt-inr', 'q-time': 'opt-4w' },
+      now: '2027-01-01T10:00:00.000Z',
+    });
+    expect(chipRes.analysis.fields.find((f) => f.key === 'budget')?.sourceQuestionId).toBe(
+      'q-curr',
+    );
+    expect(chipRes.analysis.fields.find((f) => f.key === 'timeline')?.sourceQuestionId).toBe(
+      'q-time',
+    );
+
+    // 2. Shorthand reply captures exact offsets and creates a verified span on sourceId
+    const snapshot = buildCopiedQuestionsSnapshot(base.questions);
+    const shorthand = parseShorthandReplies('1B, 2A', snapshot, base.questions);
+    expect(shorthand?.ambiguous).toBe(false);
+    expect(shorthand?.matched[0]).toMatchObject({ token: '1B', start: 0, end: 2 });
+    expect(shorthand?.matched[1]).toMatchObject({ token: '2A', start: 4, end: 6 });
+
+    const shRes = mergeBriefTurn({
+      analysis: base,
+      shorthandSelections: shorthand?.matched,
+      sourceId: 'src-2',
+      now: '2027-01-01T10:01:00.000Z',
+    });
+    const shSpans = shRes.analysis.spans.filter((s) => s.sourceId === 'src-2');
+    expect(shSpans).toHaveLength(2);
+    expect(shSpans[0]).toMatchObject({
+      quote: '1B',
+      start: 0,
+      end: 2,
+      verificationStatus: 'exact',
+    });
+    const qCurrSh = shRes.analysis.questions.find((q) => q.id === 'q-curr');
+    expect(qCurrSh?.answerSpanIds).toEqual([shSpans[0].id]);
+    expect(shRes.analysis.fields.find((f) => f.key === 'budget')?.sourceQuestionId).toBe(
+      'q-curr',
+    );
+
+    // 3. Direct follow-up quote (no question verdict) clears sourceQuestionId
+    const directRes = mergeBriefTurn({
+      analysis: base,
+      updateDelta: makeUpdateDelta({
+        sourceId: 'src-3',
+        spans: [
+          {
+            id: 'sp-direct',
+            sourceId: 'src-3',
+            quote: 'Timeline is 6 weeks',
+            start: 0,
+            end: 19,
+            offsetHint: 0,
+            kind: 'fact',
+            linkedItemIds: ['f-timeline'],
+            verificationStatus: 'exact',
+          },
+        ],
+        fields: [
+          {
+            id: 'f-timeline',
+            key: 'timeline',
+            label: 'Timeline',
+            value: '6 weeks',
+            origin: 'quote',
+            spanIds: ['sp-direct'],
+          },
+        ],
+      }),
+      now: '2027-01-01T10:02:00.000Z',
+    });
+    const directTimeline = directRes.analysis.fields.find((f) => f.key === 'timeline');
+    expect(directTimeline?.sourceQuestionId).toBeUndefined();
+    expect(directTimeline?.spanIds).toContain('sp-direct');
+
+    // 4. Free-text custom answer sharing the same span links field.sourceQuestionId
+    const freeRes = mergeBriefTurn({
+      analysis: base,
+      updateDelta: makeUpdateDelta({
+        sourceId: 'src-4',
+        spans: [
+          {
+            id: 'sp-time-free',
+            sourceId: 'src-4',
+            quote: 'Need it before Diwali',
+            start: 0,
+            end: 21,
+            offsetHint: 0,
+            kind: 'fact',
+            linkedItemIds: ['f-timeline'],
+            verificationStatus: 'exact',
+          },
+        ],
+        fields: [
+          {
+            id: 'f-timeline',
+            key: 'timeline',
+            label: 'Timeline',
+            value: 'Before Diwali',
+            origin: 'quote',
+            spanIds: ['sp-time-free'],
+          },
+        ],
+        answerVerdicts: [
+          {
+            questionId: 'q-time',
+            optionId: null,
+            value: 'Before Diwali',
+            spanId: 'sp-time-free',
+            verdict: 'accepted',
+            isCorrection: false,
+            note: null,
+          },
+        ],
+      }),
+      now: '2027-01-01T10:03:00.000Z',
+    });
+    expect(freeRes.analysis.fields.find((f) => f.key === 'timeline')?.sourceQuestionId).toBe(
+      'q-time',
+    );
+
+    // 5. Resolving a raw quote conflict clears stale sourceQuestionId
+    const conflictCleared = resolvePendingConflict(
+      {
+        ...chipRes.analysis,
+        pendingConflicts: [
+          {
+            id: 'pc-raw',
+            targetType: 'field',
+            targetId: 'f-budget',
+            fieldKey: 'budget',
+            label: 'Budget',
+            currentValue: '50,000 (INR)',
+            incomingValue: '₹90k',
+            incomingAction: 'set',
+            incomingSpanId: 'sp-1',
+            questionIds: [],
+            gapIds: [],
+            incomingOrigin: 'quote',
+          },
+        ],
+      },
+      'pc-raw',
+      'use_new',
+    );
+    expect(
+      conflictCleared.analysis.fields.find((f) => f.key === 'budget')?.sourceQuestionId,
+    ).toBeUndefined();
+  });
 });

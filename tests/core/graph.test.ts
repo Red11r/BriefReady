@@ -473,4 +473,85 @@ describe('serializeBriefExport', () => {
     expect(exported.unresolvedItemIds).not.toContain('amb-confirmed');
     expect(exported.unresolvedItemIds).toContain('amb-open');
   });
+
+  it('sanitizes dangling sourceQuestionId and counts valid question provenance edges', () => {
+    const analysis = {
+      isProjectRequest: true,
+      detectedProjectType: 'website' as const,
+      spans: [],
+      ambiguousItems: [],
+      missingItems: [],
+      fields: [
+        {
+          id: 'f-budget',
+          key: 'budget' as const,
+          label: 'Budget',
+          value: '50,000 (INR)',
+          origin: 'user_override' as const,
+          spanIds: [],
+          sourceQuestionId: 'q-1',
+        },
+        {
+          id: 'f-timeline',
+          key: 'timeline' as const,
+          label: 'Timeline',
+          value: '4 weeks',
+          origin: 'user_override' as const,
+          spanIds: [],
+          sourceQuestionId: 'q-missing',
+        },
+      ],
+      checklist: [
+        {
+          id: 'chk-1',
+          label: 'Admin dashboard',
+          category: 'Scope',
+          origin: 'user_override' as const,
+          spanIds: [],
+          status: 'confirmed' as const,
+          sourceQuestionId: 'q-1',
+        },
+      ],
+      questions: [
+        {
+          id: 'q-1',
+          rank: 1,
+          prompt: 'Which currency?',
+          linkedGapIds: [],
+          options: [
+            { id: 'q-1-a', label: 'A' as const, text: 'INR' },
+            { id: 'q-1-b', label: 'B' as const, text: 'USD' },
+          ],
+          selectedOptionId: 'q-1-a',
+          resolvedValue: 'INR',
+        },
+      ],
+      conflicts: [],
+    };
+
+    const exported = serializeBriefExport({
+      analysis,
+      verificationMeta: {
+        totalSpans: 0,
+        exactCount: 0,
+        normalizedCount: 0,
+        unverifiedCount: 0,
+        downgradedItemIds: [],
+        durationMs: 0,
+        clashRuleCount: 4,
+      },
+      source: 'live',
+      projectType: 'website',
+      readinessScore: 100,
+    });
+
+    expect(exported.fields.find((f) => f.id === 'f-budget')?.sourceQuestionId).toBe(
+      'q-1',
+    );
+    expect(
+      exported.fields.find((f) => f.id === 'f-timeline')?.sourceQuestionId,
+    ).toBeUndefined();
+    expect(exported.checklist[0].sourceQuestionId).toBe('q-1');
+    expect(computeKnowledgeGraphSummary(analysis).totalEdges).toBe(2);
+  });
 });
